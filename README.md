@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.45.1-00ff99?style=for-the-badge" alt="Version">
+  <img src="https://img.shields.io/badge/version-v0.45.2-00ff99?style=for-the-badge" alt="Version">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-00c8ff?style=for-the-badge" alt="Platform">
   <img src="https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python">
   <img src="https://img.shields.io/badge/UI-Arabic%20%2F%20English-ffb000?style=for-the-badge" alt="Arabic / English UI">
@@ -139,6 +139,12 @@
 - تحميل المكتبات الثقيلة (PDF/Excel/Word/CAD) عند الحاجة فقط، لبدء تشغيل أسرع.
 
 ---
+
+## الجديد في الإصدار v0.45.2
+
+- **إضافة مهمة من التقويم**: زر «＋ مهمة» في الشريط الجانبي والعلوي يفتح نافذة مهمة بتاريخ اليوم المعروض، وتظهر فورًا في التقويم.
+- **ظهور مضمون بعد الحفظ**: إذا كان تقويم «المهام» أو تقويم الموعد مخفيًا، يُعاد إظهاره تلقائيًا بعد الإضافة.
+- **نافذة تحديث أوضح**: «ما الجديد» أصبحت قائمة كاملة قابلة للتمرير بعناوين ونقاط منسّقة، بدون اقتطاع ودعم RTL.
 
 ## الجديد في الإصدار v0.45.1
 
@@ -303,7 +309,7 @@ winget install -e --id NSIS.NSIS
 وبعدها من مجلد المشروع:
 
 ```bat
-makensis /DAPP_VERSION=0.45.1 build_installer.nsi
+makensis /DAPP_VERSION=0.45.2 build_installer.nsi
 ```
 
 الناتج:

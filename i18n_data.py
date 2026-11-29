@@ -746,6 +746,10 @@ EN.update({
     'المرفقات والروابط: ': 'Attachments & links: ',
     'الأسبوع · ': 'Week · ',
     '＋ إضافة مهمة': '＋ Add task',
+    '☑ ＋ مهمة': '☑ ＋ Task',
+    '☑ مهمة': '☑ Task',
+    'إضافة مهمة': 'Add task',
+    'لا توجد مشاريع بعد. هل تريد إنشاء مشروع جديد الآن؟': 'No projects yet. Create a new project now?',
     '‹ التالي': '‹ Next',
     'السابق ›': 'Previous ›',
     'هاشتاج:': 'Tag:',
@@ -931,6 +935,9 @@ EN.update({
     'تعذر فحص التحديثات': 'Could not check for updates',
     '[ SYSTEM_UPDATE_AVAILABLE ] أهم من الشغل تظبيط الشغل، فحدّثني يا معلم!':
         '[ SYSTEM_UPDATE_AVAILABLE ] A new version is ready — update me, boss!',
+    '[ SYSTEM_UPDATE_AVAILABLE ] إصدار جديد من Rasd جاهز للتثبيت':
+        '[ SYSTEM_UPDATE_AVAILABLE ] A new Rasd version is ready to install',
+    'ما الجديد في هذا الإصدار:': "What's new in this release:",
     '[طنّشني ليوم]': '[Snooze for a day]',
     '[حدّثني الآن]': '[Update now]',
     'سيتم التحقق من سلامة الملف قبل تثبيته.': 'The file integrity is verified before installation.',

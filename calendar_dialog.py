@@ -368,6 +368,12 @@ class CalendarDialogMixin:
                             reminder_minutes=reminder_minutes)
             except (ValueError, sqlite3.Error) as exc:
                 return messagebox.showerror('حفظ الموعد', str(exc), parent=win)
+            try:
+                # لو كان التقويم المختار مخفيًا فلن يظهر الموعد بعد الحفظ.
+                if calendar_row['id'] not in store.visible_calendar_ids():
+                    store.set_calendar_visible(calendar_row['id'], True)
+            except (sqlite3.Error, KeyError, TypeError):
+                pass
             win.destroy()
             self._refresh_calendar_views()
 

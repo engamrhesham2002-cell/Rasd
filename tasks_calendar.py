@@ -93,6 +93,11 @@ class TasksCalendarMixin(CalendarDialogMixin):
                   activeforeground=BG_VOID, relief='solid', borderwidth=1,
                   font=(TERM_FONT, 11, 'bold'), padx=14, pady=8,
                   cursor='hand2').pack(fill='x', padx=12, pady=(12, 10))
+        tk.Button(sidebar, text=RLM + '☑ ＋ مهمة', command=self._calendar_create_task_clicked,
+                  bg=BG_HEADER, fg=ACCENT_AMBER, activebackground=ACCENT_AMBER,
+                  activeforeground=BG_VOID, relief='solid', borderwidth=1,
+                  font=(TERM_FONT, 10, 'bold'), padx=12, pady=6,
+                  cursor='hand2').pack(fill='x', padx=12, pady=(0, 12))
         self.task_calendar_mini_frame = tk.Frame(sidebar, bg=BG_PANEL)
         self.task_calendar_mini_frame.pack(fill='x', padx=8, pady=(0, 8))
         tk.Frame(sidebar, bg=BORDER_DIM, height=1).pack(fill='x', padx=12, pady=4)
@@ -124,19 +129,19 @@ class TasksCalendarMixin(CalendarDialogMixin):
         tk.Button(nav, text=RLM + 'اليوم', command=lambda: self._task_calendar_goto(date.today()),
                   bg=BG_HEADER, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX,
                   activeforeground=BG_VOID, relief='solid', borderwidth=1,
-                  font=(TERM_FONT, 9, 'bold'), padx=12, pady=5,
+                  font=(TERM_FONT, 9, 'bold'), padx=10, pady=5,
                   cursor='hand2').pack(side='right', padx=(0, 8))
         tk.Button(nav, text='‹', command=lambda: self._task_calendar_shift(-1),
                   bg=BG_HEADER, fg=FG_PRIMARY, activebackground=BG_SELECTED,
                   relief='solid', borderwidth=1, font=(TERM_FONT, 12, 'bold'),
-                  padx=10, pady=2, cursor='hand2').pack(side='right', padx=2)
+                  padx=8, pady=2, cursor='hand2').pack(side='right', padx=2)
         tk.Button(nav, text='›', command=lambda: self._task_calendar_shift(1),
                   bg=BG_HEADER, fg=FG_PRIMARY, activebackground=BG_SELECTED,
                   relief='solid', borderwidth=1, font=(TERM_FONT, 12, 'bold'),
-                  padx=10, pady=2, cursor='hand2').pack(side='right', padx=2)
+                  padx=8, pady=2, cursor='hand2').pack(side='right', padx=2)
         self.task_calendar_title = tk.StringVar()
         tk.Label(nav, textvariable=self.task_calendar_title, bg=BG_VOID, fg=ACCENT_CYAN,
-                 font=(TERM_FONT, 15, 'bold')).pack(side='right', padx=14)
+                 font=(TERM_FONT, 12, 'bold')).pack(side='right', padx=8)
 
         views = tk.Frame(parent, bg=BG_VOID)
         views.pack(side='left')
@@ -146,14 +151,19 @@ class TasksCalendarMixin(CalendarDialogMixin):
                                command=lambda m=mode: self._task_calendar_set_view(m),
                                bg=BG_HEADER, fg=FG_MUTED, activebackground=BG_SELECTED,
                                relief='solid', borderwidth=1, font=(TERM_FONT, 9),
-                               padx=10, pady=5, cursor='hand2')
+                               padx=7, pady=5, cursor='hand2')
             button.pack(side='left', padx=2)
             self._calendar_view_buttons[mode] = button
         tk.Button(views, text=RLM + '＋ إنشاء', command=self._calendar_create_clicked,
                   bg=BG_HEADER, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX,
                   activeforeground=BG_VOID, relief='solid', borderwidth=1,
-                  font=(TERM_FONT, 9, 'bold'), padx=12, pady=5,
-                  cursor='hand2').pack(side='left', padx=(10, 0))
+                  font=(TERM_FONT, 9, 'bold'), padx=8, pady=5,
+                  cursor='hand2').pack(side='left', padx=(8, 0))
+        tk.Button(views, text=RLM + '☑ مهمة', command=self._calendar_create_task_clicked,
+                  bg=BG_HEADER, fg=ACCENT_AMBER, activebackground=ACCENT_AMBER,
+                  activeforeground=BG_VOID, relief='solid', borderwidth=1,
+                  font=(TERM_FONT, 9, 'bold'), padx=7, pady=5,
+                  cursor='hand2').pack(side='left', padx=(3, 0))
 
     # ------------------------------------------------------------------
     # التنقل والعرض
@@ -166,6 +176,26 @@ class TasksCalendarMixin(CalendarDialogMixin):
             initial_date=self.task_calendar_date,
             initial_start=core.minutes_to_hhmm(start_minutes),
             initial_end=core.minutes_to_hhmm(end_minutes))
+
+    def _calendar_create_task_clicked(self):
+        """ينشئ مهمة مرتبطة بالتاريخ المعروض داخل التقويم مباشرة."""
+        target = getattr(self, 'task_calendar_date', date.today())
+        try:
+            # لو كان تقويم المهام مخفيًا فلن تظهر المهمة بعد الحفظ؛ نُظهره تلقائيًا.
+            tasks_id = store.tasks_calendar_id()
+            if tasks_id not in store.visible_calendar_ids():
+                store.set_calendar_visible(tasks_id, True)
+                self._task_calendar_draw(preserve_scroll=True)
+        except (sqlite3.Error, TypeError):
+            pass
+        if not self._task_project_names():
+            if messagebox.askyesno('إضافة مهمة',
+                                   'لا توجد مشاريع بعد. هل تريد إنشاء مشروع جديد الآن؟',
+                                   parent=self):
+                self.new_project()
+            return
+        self._task_task_dialog(initial_date=target,
+                               project=self.task_calendar_scope or None)
 
     def _task_calendar_set_view(self, mode):
         self.task_calendar_view = mode
@@ -544,9 +574,25 @@ class TasksCalendarMixin(CalendarDialogMixin):
         visual_span = list(reversed(span)) if rtl else list(span)
         gutter = 58
         count = max(1, len(visual_span))
-        available = max(self.task_calendar_main.winfo_width(), self.winfo_width() - 310, 720)
-        col_width = max(88, int((available - gutter) / count))
+        # نعتمد على العرض الفعلي للتقويم حتى لا تُقتطع الأعمدة (ومعها المهام)
+        # خارج الإطار عند أقل حجم للنافذة.
+        available = self.task_calendar_main.winfo_width()
+        if available <= 1:
+            available = max(360, self.winfo_width() - 310)
+        available = max(360, available - 16)
+        col_width = max(48, (available - gutter) // count)
         total_width = gutter + col_width * count
+        chip_font = tkfont.Font(family=TERM_FONT, size=7)
+
+        def fit_chip(text):
+            """يقصّ عنوان شريحة اليوم إلى سطر واحد يناسب عرض العمود."""
+            clean = ' '.join(str(text or '').split())
+            limit = max(20, col_width - 14)
+            if chip_font.measure(clean) <= limit:
+                return clean
+            while clean and chip_font.measure(clean + '…') > limit:
+                clean = clean[:-1]
+            return clean.rstrip() + '…'
         header_h = 50
 
         header = tk.Canvas(host, height=header_h, bg=BG_HEADER, highlightthickness=0)
@@ -640,9 +686,9 @@ class TasksCalendarMixin(CalendarDialogMixin):
                     tag = f'allday{visual}_{index}'
                     all_day.create_rectangle(x0 + 3, y0, x0 + col_width - 3, y0 + 15,
                                              fill=chip_bg, outline=color, tags=(tag,))
-                    all_day.create_text(x0 + col_width - 6, y0 + 7, text=RLM + str(item['title']),
+                    all_day.create_text(x0 + col_width - 6, y0 + 7, text=RLM + fit_chip(item['title']),
                                         anchor='e', fill=text_color, font=(TERM_FONT, 7),
-                                        width=col_width - 14, tags=(tag,))
+                                        tags=(tag,))
                     all_day.tag_bind(tag, '<ButtonPress-1>',
                                      lambda event, current=item, t=tag: self._calendar_allday_press(event, current, t))
                     all_day.tag_bind(tag, '<B1-Motion>', self._calendar_allday_motion)

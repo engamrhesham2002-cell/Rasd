@@ -55,18 +55,112 @@ class UpdatesMixin:
   mode,asset=self._release_asset(release)
   self._show_update_dialog(release,mode,asset)
 
+ def _release_inline_text(self,text):
+  """يُزيل تنسيق Markdown السطري مع إبقاء النص نفسه."""
+  value=str(text or '')
+  value=re.sub(r'!\[([^\]]*)\]\([^)]*\)',r'\1',value)
+  value=re.sub(r'\[([^\]]+)\]\([^)]*\)',r'\1',value)
+  value=re.sub(r'`+([^`]*)`+',r'\1',value)
+  value=re.sub(r'\*\*([^*]+)\*\*',r'\1',value)
+  value=re.sub(r'__([^_]+)__',r'\1',value)
+  value=re.sub(r'~~([^~]+)~~',r'\1',value)
+  value=re.sub(r'(?<![\w*])\*([^*\n]+)\*(?![\w*])',r'\1',value)
+  value=re.sub(r'<[^>]+>','',value)
+  return re.sub(r'[ \t]+',' ',value).strip()
+
+ def _release_note_lines(self,body):
+  """يحوّل Markdown ملاحظات الإصدار إلى قائمة (نوع، سطر) للعرض المنسّق."""
+  text=str(body or '').replace('\r\n','\n').replace('\r','\n').strip()
+  lines=[]
+  for raw in text.split('\n'):
+   stripped=raw.strip()
+   if not stripped:
+    if lines and lines[-1][0]!='blank':lines.append(('blank',''))
+    continue
+   if re.fullmatch(r'([-*_])\1{2,}',stripped):
+    lines.append(('meta','─'*30));continue
+   heading=re.match(r'^(#{1,6})\s+(.+)$',stripped)
+   if heading:
+    level=len(heading.group(1));title=self._release_inline_text(heading.group(2))
+    if level==1:continue
+    lines.append(('head' if level==2 else 'sub',title));continue
+   bullet=re.match(r'^[-*+]\s+(.+)$',stripped)
+   if bullet:
+    lines.append(('bullet',self._release_inline_text(bullet.group(1))));continue
+   numbered=re.match(r'^(\d+)[.)]\s+(.+)$',stripped)
+   if numbered:
+    lines.append(('bullet',numbered.group(1)+'. '+self._release_inline_text(numbered.group(2))));continue
+   lines.append(('body',self._release_inline_text(stripped)))
+  while lines and lines[0][0]=='blank':lines.pop(0)
+  while lines and lines[-1][0]=='blank':lines.pop()
+  return lines or [('body','يتضمن هذا الإصدار تحسينات وإصلاحات جديدة.')]
+
  def _show_update_dialog(self,release,mode,asset):
   if not self.winfo_exists():return
-  dialog=tk.Toplevel(self);dialog.title('تحديث Rasd');dialog.configure(bg=BG_VOID);dialog.resizable(False,False);dialog.transient(self);dialog.grab_set()
+  dialog=tk.Toplevel(self);dialog.title('تحديث Rasd');dialog.configure(bg=BG_VOID);dialog.resizable(True,True);dialog.minsize(600,560);dialog.transient(self);dialog.grab_set()
   card=tk.Frame(dialog,bg=BG_PANEL,highlightbackground=ACCENT_MATRIX,highlightthickness=1);card.pack(fill='both',expand=True,padx=14,pady=14)
-  tk.Label(card,text='[ SYSTEM_UPDATE_AVAILABLE ] أهم من الشغل تظبيط الشغل، فحدّثني يا معلم!',bg=BG_PANEL,fg=ACCENT_MATRIX,font=(TERM_FONT,11,'bold'),wraplength=470,justify='right').pack(fill='x',padx=20,pady=(20,7),anchor='e')
-  tk.Label(card,text=f'إصدار جديد متاح: {release["tag"]}   |   إصدارك الحالي: {APP_VERSION}',bg=BG_PANEL,fg=ACCENT_CYAN,font=(TERM_FONT,9,'bold'),justify='right').pack(fill='x',padx=20,pady=(0,10),anchor='e')
-  body=re.sub(r'[`*_#>]', '',release['body']).strip()
-  if len(body)>580:body=body[:577].rstrip()+'…'
-  tk.Label(card,text=body or 'يتضمن هذا الإصدار تحسينات وإصلاحات جديدة.',bg=BG_VOID,fg=FG_PRIMARY,font=(TERM_FONT,9),justify='right',anchor='ne',wraplength=465,height=6,padx=12,pady=10).pack(fill='x',padx=18,pady=(0,10))
+  tk.Label(card,text=RLM+'[ SYSTEM_UPDATE_AVAILABLE ] إصدار جديد من Rasd جاهز للتثبيت',bg=BG_PANEL,fg=ACCENT_MATRIX,font=(TERM_FONT,11,'bold'),wraplength=610,justify='right').pack(fill='x',padx=20,pady=(18,7),anchor='e')
+  tk.Label(card,text=RLM+f'إصدار جديد متاح: {release["tag"]}   |   إصدارك الحالي: {APP_VERSION}',bg=BG_PANEL,fg=ACCENT_CYAN,font=(TERM_FONT,9,'bold'),justify='right').pack(fill='x',padx=20,pady=(0,4),anchor='e')
+  tk.Label(card,text=RLM+'ما الجديد في هذا الإصدار:',bg=BG_PANEL,fg=ACCENT_AMBER,font=(TERM_FONT,9,'bold'),justify='right').pack(fill='x',padx=20,pady=(6,4),anchor='e')
+  notes_host=tk.Frame(card,bg=BG_VOID,highlightbackground=BORDER_DIM,highlightthickness=1)
+  notes_host.pack(fill='both',expand=True,padx=18,pady=(0,10))
+  notes_bar=ttk.Scrollbar(notes_host,orient='vertical')
+  notes_canvas=tk.Canvas(notes_host,bg=BG_VOID,highlightthickness=0,yscrollcommand=notes_bar.set)
+  notes_bar.configure(command=notes_canvas.yview)
+  notes_bar.pack(side='left',fill='y')
+  notes_canvas.pack(side='right',fill='both',expand=True)
+  notes_inner=tk.Frame(notes_canvas,bg=BG_VOID)
+  notes_window=notes_canvas.create_window((0,0),window=notes_inner,anchor='ne')
+  note_labels=[]
+  fit_state={'width':0}
+  def fit_notes(_event=None):
+   try:
+    canvas_width=notes_canvas.winfo_width()
+    if canvas_width<=1:canvas_width=600
+    if abs(canvas_width-fit_state['width'])<2:
+     notes_canvas.configure(scrollregion=notes_canvas.bbox('all'))
+     return
+    fit_state['width']=canvas_width
+    notes_canvas.itemconfigure(notes_window,width=max(240,canvas_width-2))
+    wrap=max(200,canvas_width-48)
+    for label in note_labels:
+     try:label.configure(wraplength=wrap)
+     except tk.TclError:pass
+    notes_canvas.configure(scrollregion=notes_canvas.bbox('all'))
+   except tk.TclError:pass
+  notes_inner.bind('<Configure>',fit_notes)
+  notes_canvas.bind('<Configure>',fit_notes)
+  def wheel_notes(event):
+   try:notes_canvas.yview_scroll(int(-1*(event.delta/120))*3,'units')
+   except tk.TclError:pass
+   return 'break'
+  for kind,line in self._release_note_lines(release.get('body')):
+   if kind=='blank':
+    tk.Frame(notes_inner,bg=BG_VOID,height=7).pack(fill='x');continue
+   if kind in ('head','sub'):
+    color=ACCENT_MATRIX if kind=='head' else ACCENT_CYAN
+    size=10 if kind=='head' else 9
+    label=tk.Label(notes_inner,text=RLM+line,bg=BG_VOID,fg=color,font=(TERM_FONT,size,'bold'),justify='right',anchor='e',wraplength=420)
+    label.pack(fill='x',padx=10,pady=(10 if kind=='head' else 6,3))
+   elif kind=='bullet':
+    label=tk.Label(notes_inner,text=RLM+'• '+line,bg=BG_VOID,fg=FG_PRIMARY,font=(TERM_FONT,9),justify='right',anchor='e',wraplength=420)
+    label.pack(fill='x',padx=10,pady=1)
+   elif kind=='meta':
+    label=tk.Label(notes_inner,text=RLM+line,bg=BG_VOID,fg=FG_MUTED,font=(TERM_FONT,9),justify='right',anchor='e')
+    label.pack(fill='x',padx=10,pady=4)
+   else:
+    label=tk.Label(notes_inner,text=RLM+line,bg=BG_VOID,fg=FG_PRIMARY,font=(TERM_FONT,9),justify='right',anchor='e',wraplength=420)
+    label.pack(fill='x',padx=10,pady=1)
+   note_labels.append(label)
+   label.bind('<MouseWheel>',wheel_notes)
+  notes_inner.bind('<MouseWheel>',wheel_notes)
+  notes_canvas.bind('<MouseWheel>',wheel_notes)
+  self._update_notes_canvas=notes_canvas
+  self._update_notes_inner=notes_inner
+  self.after_idle(fit_notes)
   if asset is None:
-   tk.Label(card,text='ملف التثبيت المناسب لهذا النوع من النسخ غير مرفوع بعد. يمكنك فتح صفحة الإصدار والتحميل يدويًا.',bg=BG_PANEL,fg=ACCENT_DANGER,font=(TERM_FONT,9),justify='right',wraplength=465).pack(fill='x',padx=20,pady=(0,8))
-  actions=tk.Frame(card,bg=BG_PANEL);actions.pack(fill='x',padx=18,pady=(8,18))
+   tk.Label(card,text=RLM+'ملف التثبيت المناسب لهذا النوع من النسخ غير مرفوع بعد. يمكنك فتح صفحة الإصدار والتحميل يدويًا.',bg=BG_PANEL,fg=ACCENT_DANGER,font=(TERM_FONT,9),justify='right',wraplength=610).pack(fill='x',padx=20,pady=(0,8),anchor='e')
+  actions=tk.Frame(card,bg=BG_PANEL);actions.pack(fill='x',padx=18,pady=(8,16))
   def dismiss():
    try:
     with connect() as c:c.execute("insert into app_settings(key,value) values('updates_snooze_until',?) on conflict(key) do update set value=excluded.value",(str(time.time()+86400),))
@@ -85,7 +179,13 @@ class UpdatesMixin:
   ttk.Button(actions,text='[طنّشني ليوم]',command=dismiss).pack(side='left',padx=3)
   if asset is not None:ttk.Button(actions,text='[حدّثني لما أشتغل تاني]',command=update_next).pack(side='right',padx=3)
   tk.Button(actions,text='[حدّثني الآن]',command=update_now,bg=BG_HEADER,fg=ACCENT_MATRIX,activebackground=ACCENT_MATRIX,activeforeground=BG_VOID,relief='solid',borderwidth=1,font=(TERM_FONT,9,'bold'),padx=12,pady=5,cursor='hand2').pack(side='right',padx=3)
-  dialog.protocol('WM_DELETE_WINDOW',dismiss);dialog.update_idletasks();dialog.geometry(f'520x{max(300,dialog.winfo_reqheight())}+{max(0,self.winfo_rootx()+(self.winfo_width()-520)//2)}+{max(0,self.winfo_rooty()+(self.winfo_height()-dialog.winfo_reqheight())//2)}')
+  dialog.protocol('WM_DELETE_WINDOW',dismiss)
+  dialog.update_idletasks()
+  width=700
+  height=min(820,max(640,dialog.winfo_reqheight()))
+  x=max(0,self.winfo_rootx()+(self.winfo_width()-width)//2)
+  y=max(0,self.winfo_rooty()+(self.winfo_height()-height)//2)
+  dialog.geometry(f'{width}x{height}+{x}+{y}')
 
  def _download_release_asset(self,asset):
   url=str(asset.get('browser_download_url') or '')

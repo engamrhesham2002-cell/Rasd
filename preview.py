@@ -142,7 +142,11 @@ class PreviewMixin:
 
  def paint_preview(self):
   if not getattr(self,'preview_base',None):return
-  canvas=self.preview_image;canvas.update_idletasks()
+  if getattr(self,'excel_visual_active',False) and getattr(self,'excel_visual_canvas',None) and self.excel_visual_canvas.winfo_exists():
+   canvas=self.excel_visual_canvas
+  else:
+   canvas=self.preview_image
+  canvas.update_idletasks()
   cw=max(260,canvas.winfo_width()-10);ch=max(220,canvas.winfo_height()-10)
   bw,bh=self.preview_base.size;scale=min(cw/max(1,bw),ch/max(1,bh))*self.preview_zoom
   w=max(80,min(2600,int(bw*scale)));h=max(80,min(2600,int(bh*scale)))
@@ -163,10 +167,10 @@ class PreviewMixin:
   return 'break'
 
  def zoom_preview(self,delta):
-  if getattr(self,'excel_preview_active',False):return self.zoom_excel_preview(1 if delta>0 else -1)
+  if getattr(self,'excel_preview_active',False) and not getattr(self,'excel_visual_active',False):return self.zoom_excel_preview(1 if delta>0 else -1)
   if getattr(self,'preview_base',None):self.preview_zoom=min(3.0,max(.45,round(self.preview_zoom+delta,2)));self.paint_preview()
 
  def change_pdf_page(self,delta):
   p=self.selected_path()
-  if not p or p.suffix.lower()!='.pdf':return
+  if not p or p.suffix.lower() not in ('.pdf','.xlsx','.xlsm','.xltx','.xltm','.xls','.xlsb'):return
   self.preview_page=max(0,self.preview_page+delta);self.request_preview(p)

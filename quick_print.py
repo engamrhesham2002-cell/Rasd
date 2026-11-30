@@ -38,6 +38,19 @@ _EXCEL_SCOPE_CHOICES = (
     ('all', 'كل الشيتات'),
 )
 
+_DUPLEX_CHOICES = (
+    ('simplex', 'وجه واحد فقط'),
+    ('long_edge', 'وش وضهر (قلب طويل)'),
+    ('short_edge', 'وش وضهر (قلب قصير)'),
+)
+
+_EXCEL_SCALE_CHOICES = (
+    ('original', 'إعدادات Excel الأصلية'),
+    ('fit_cols', 'ملاءمة الأعمدة في صفحة واحدة'),
+    ('fit_rows', 'ملاءمة الصفوف في صفحة واحدة'),
+    ('fit_page', 'ملاءمة الشيت في صفحة واحدة'),
+)
+
 
 def _choice_key(choices, displayed_text, fallback):
     text = str(displayed_text or '').strip()
@@ -298,13 +311,28 @@ class QuickPrintMixin:
         pages_mode_combo.bind('<<ComboboxSelected>>', sync_pages_state)
         sync_pages_state()
 
-        # 5. الملاءمة (للصور و PDF)
-        fit_section = tk.Frame(opts_col, bg=BG_PANEL)
-        fit_section.grid(row=5, column=0, sticky='ew', pady=(6, 4))
-        tk.Label(fit_section, text=RLM + 'ملاءمة المحتوى في الصفحة:', bg=BG_PANEL, fg=ACCENT_CYAN,
+        # 5. الوجهين (وش بس / وش وضهر) + الملاءمة
+        row_duplex_fit = tk.Frame(opts_col, bg=BG_PANEL)
+        row_duplex_fit.grid(row=5, column=0, sticky='ew', pady=(6, 4))
+        row_duplex_fit.grid_columnconfigure(0, weight=1)
+        row_duplex_fit.grid_columnconfigure(1, weight=1)
+
+        duplex_box = tk.Frame(row_duplex_fit, bg=BG_PANEL)
+        duplex_box.grid(row=0, column=1, sticky='ew', padx=(6, 0))
+        tk.Label(duplex_box, text=RLM + 'الطباعة على الوجهين:', bg=BG_PANEL, fg=ACCENT_CYAN,
+                 font=(TERM_FONT, 9, 'bold'), anchor='e').pack(fill='x', pady=(0, 2))
+        duplex_var = tk.StringVar(value=_DUPLEX_CHOICES[0][1])
+        duplex_combo = ttk.Combobox(duplex_box, textvariable=duplex_var,
+                                    values=tuple(lbl for _, lbl in _DUPLEX_CHOICES),
+                                    state='readonly', justify='right', style='Office.TCombobox')
+        duplex_combo.pack(fill='x')
+
+        fit_box = tk.Frame(row_duplex_fit, bg=BG_PANEL)
+        fit_box.grid(row=0, column=0, sticky='ew', padx=(0, 6))
+        tk.Label(fit_box, text=RLM + 'ملاءمة المحتوى:', bg=BG_PANEL, fg=ACCENT_CYAN,
                  font=(TERM_FONT, 9, 'bold'), anchor='e').pack(fill='x', pady=(0, 2))
         fit_var = tk.StringVar(value=_FIT_CHOICES[0][1])
-        fit_combo = ttk.Combobox(fit_section, textvariable=fit_var,
+        fit_combo = ttk.Combobox(fit_box, textvariable=fit_var,
                                  values=tuple(lbl for _, lbl in _FIT_CHOICES),
                                  state='readonly', justify='right', style='Office.TCombobox')
         fit_combo.pack(fill='x')
@@ -315,9 +343,10 @@ class QuickPrintMixin:
         excel_scope_var = tk.StringVar(value=_EXCEL_SCOPE_CHOICES[0][1])
         excel_sheet_var = tk.StringVar()
         excel_sheet_var._rasd_no_translate = True
-        excel_fit_cols_var = tk.BooleanVar(value=True)
+        excel_scale_var = tk.StringVar(value=_EXCEL_SCALE_CHOICES[0][1])
         excel_scope_combo = None
         excel_sheet_combo = None
+        excel_scale_combo = None
 
         if has_excel:
             excel_section.grid(row=6, column=0, sticky='ew', pady=(8, 4))
@@ -336,19 +365,26 @@ class QuickPrintMixin:
                                              state='readonly', justify='right', style='Office.TCombobox')
             excel_sheet_combo._rasd_no_translate = True
             excel_sheet_combo.pack(side='right', fill='x', expand=True, padx=(0, 6))
-            tk.Checkbutton(excel_section, text=RLM + 'ملاءمة كل الأعمدة في عرض صفحة واحدة',
-                           variable=excel_fit_cols_var, bg=BG_HEADER, activebackground=BG_HEADER,
-                           selectcolor=BG_VOID, fg=FG_PRIMARY, font=(TERM_FONT, 9), anchor='e',
-                           cursor='hand2').pack(fill='x', padx=10, pady=(2, 8))
+
+            scale_row = tk.Frame(excel_section, bg=BG_HEADER)
+            scale_row.pack(fill='x', padx=10, pady=(2, 8))
+            tk.Label(scale_row, text=RLM + 'التحجيم:', bg=BG_HEADER, fg=ACCENT_CYAN,
+                     font=(TERM_FONT, 9, 'bold')).pack(side='right', padx=(0, 6))
+            excel_scale_combo = ttk.Combobox(scale_row, textvariable=excel_scale_var,
+                                             values=tuple(lbl for _, lbl in _EXCEL_SCALE_CHOICES),
+                                             state='readonly', justify='right', style='Office.TCombobox')
+            excel_scale_combo.pack(side='right', fill='x', expand=True)
 
             def sync_excel_scope(_event=None, refresh=True):
                 sc = _choice_key(_EXCEL_SCOPE_CHOICES, excel_scope_combo.get(), 'active')
                 excel_sheet_combo.configure(state='readonly' if (sc == 'active' and sheets) else 'disabled')
                 if refresh:
+                    preview_page_state['page'] = 0
                     schedule_preview_refresh()
 
             excel_scope_combo.bind('<<ComboboxSelected>>', sync_excel_scope)
-            excel_sheet_combo.bind('<<ComboboxSelected>>', lambda _e: schedule_preview_refresh())
+            excel_sheet_combo.bind('<<ComboboxSelected>>', lambda _e: (preview_page_state.update(page=0), schedule_preview_refresh()))
+            excel_scale_combo.bind('<<ComboboxSelected>>', lambda _e: (preview_page_state.update(page=0), schedule_preview_refresh()))
             sync_excel_scope(refresh=False)
 
         # --- شريط الحالة والأزرار السفلي ---
@@ -404,6 +440,8 @@ class QuickPrintMixin:
             update_nav_controls()
             schedule_preview_refresh()
 
+        office_cache_dir = LOG / '.preview_cache' / 'office_print'
+
         def render_preview_async():
             if not win.winfo_exists():
                 return
@@ -416,22 +454,31 @@ class QuickPrintMixin:
             color_key = _choice_key(_COLOR_CHOICES, color_combo.get(), 'color')
             fit_key = _choice_key(_FIT_CHOICES, fit_combo.get(), 'fit')
             sheet_val = excel_sheet_var.get() if info['kind'] == 'Excel' else None
+            ex_scope = _choice_key(_EXCEL_SCOPE_CHOICES, excel_scope_combo.get(), 'active') if excel_scope_combo else 'active'
+            ex_scale = _choice_key(_EXCEL_SCALE_CHOICES, excel_scale_combo.get(), 'original') if excel_scale_combo else 'original'
             cw = max(260, preview_canvas.winfo_width() - 16)
             ch = max(280, preview_canvas.winfo_height() - 16)
+            if info['kind'] in ('Excel', 'Word'):
+                preview_note_var.set(RLM + 'جارٍ تجهيز معاينة الطباعة المطابقة...')
 
             def worker():
                 try:
-                    paper_img, note = pe.render_preview_page(
+                    paper_img, note, total_pages = pe.render_preview_page_ex(
                         info['path'], page_index=page_idx, sheet_name=sheet_val,
                         max_size=(cw, ch), fit_mode=fit_key, orientation=orient_key,
                         color_mode=color_key, paper_size=paper_key,
+                        excel_scope=ex_scope, excel_scale=ex_scale,
+                        cache_dir=office_cache_dir, use_office_com=True,
                     )
                 except Exception as exc:
-                    paper_img, note = None, str(exc)[:60]
+                    paper_img, note, total_pages = None, str(exc)[:60], 1
 
                 def apply():
                     if token != preview_token['seq'] or not win.winfo_exists():
                         return
+                    if total_pages and total_pages > 0:
+                        info['page_count'] = total_pages
+                        update_nav_controls()
                     preview_note_var.set(note or '')
                     preview_canvas.delete('all')
                     if paper_img is not None:
@@ -511,9 +558,11 @@ class QuickPrintMixin:
                 'paper_size': _choice_key(_PAPER_CHOICES, paper_combo.get(), 'default'),
                 'color_mode': _choice_key(_COLOR_CHOICES, color_combo.get(), 'color'),
                 'fit_mode': _choice_key(_FIT_CHOICES, fit_combo.get(), 'fit'),
+                'duplex': _choice_key(_DUPLEX_CHOICES, duplex_combo.get(), 'simplex'),
                 'excel_scope': _choice_key(_EXCEL_SCOPE_CHOICES, excel_scope_combo.get(), 'active') if excel_scope_combo else 'active',
                 'excel_sheet': excel_sheet_var.get() if has_excel else '',
-                'excel_fit_cols': bool(excel_fit_cols_var.get()),
+                'excel_scale': _choice_key(_EXCEL_SCALE_CHOICES, excel_scale_combo.get(), 'original') if excel_scale_combo else 'original',
+                'cache_dir': office_cache_dir,
             }
 
             set_app_setting('last_printer', printer)

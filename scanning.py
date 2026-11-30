@@ -151,6 +151,10 @@ class ScanningMixin:
     while True:
      item=self.previewq.get_nowait()
      try:
+      if item[0]=='excel_visual':
+       _,token,path,meta,names,sheet_name,image,page_idx,total,key=item
+       if token==self.preview_token and self.winfo_exists():self.render_excel_visual_preview(path,meta,names,sheet_name,image,page_idx,total,key)
+       continue
       if item[0]=='excel':
        _,token,path,meta,names,sheet_name,rows,start_row,total_rows,has_more,key=item
        if token==self.preview_token and self.winfo_exists():self.render_excel_preview(path,meta,names,sheet_name,rows,start_row,total_rows,has_more,key)

@@ -1,5 +1,115 @@
 # Rasd - دوال التحقق من التحديثات وجدولة التثبيت الآمن
 from common import *
+import ssl
+
+def build_ssl_context():
+ """ينشئ سياق SSL يعتمد مخزن شهادات Windows مع إضافة certifi إن كانت متوفرة."""
+ ctx = ssl.create_default_context()
+ try:
+  import certifi
+  ca_file = certifi.where()
+  if ca_file and Path(ca_file).is_file():
+   ctx.load_verify_locations(cafile=ca_file)
+ except Exception:
+  pass
+ return ctx
+
+def is_ssl_cert_error(exc):
+ """هل الخطأ ناتج عن تحقق شهادة SSL في OpenSSL (مثل مخزن شهادات ناقص على جهاز ويندوز)؟"""
+ chain = [exc, getattr(exc, 'reason', None), getattr(exc, '__cause__', None), getattr(exc, '__context__', None)]
+ for item in chain:
+  if isinstance(item, ssl.SSLError):
+   return True
+  text = str(item or '')
+  if 'CERTIFICATE_VERIFY_FAILED' in text or 'unable to get local issuer certificate' in text:
+   return True
+ return False
+
+_WIN_HTTPS_SCRIPT = r'''param([string]$JobPath)
+$ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 -bor 12288
+} catch { }
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$job = [System.IO.File]::ReadAllText($JobPath, $utf8) | ConvertFrom-Json
+$wc = New-Object System.Net.WebClient
+try {
+    if ($job.headers) {
+        foreach ($prop in $job.headers.PSObject.Properties) {
+            $wc.Headers.Add([string]$prop.Name, [string]$prop.Value)
+        }
+    }
+    $wc.DownloadFile([string]$job.url, [string]$job.dest)
+} finally {
+    $wc.Dispose()
+}
+'''
+
+def _win_schannel_download(url, dest_path, headers=None, timeout=180):
+ """تنزيل HTTPS آمن عبر Windows SChannel (مع التحقق الكامل من الشهادات وتحديث الجذور التلقائي)."""
+ if os.name != 'nt':
+  raise RuntimeError('Windows SChannel fallback is only available on Windows.')
+ with tempfile.TemporaryDirectory(prefix='rasd_https_') as tmp:
+  tmp_dir = Path(tmp)
+  job_file = tmp_dir / 'job.json'
+  ps_file = tmp_dir / 'fetch.ps1'
+  payload = {'url': str(url), 'dest': str(Path(dest_path).resolve()), 'headers': dict(headers or {})}
+  job_file.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+  ps_file.write_text(_WIN_HTTPS_SCRIPT, encoding='ascii')
+  flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
+  proc = subprocess.run(
+   [_powershell_exe(), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-WindowStyle', 'Hidden', '-File', str(ps_file), '-JobPath', str(job_file)],
+   capture_output=True, text=True, encoding='utf-8', errors='replace',
+   timeout=max(15, int(timeout)), creationflags=flags
+  )
+  if proc.returncode != 0 or not Path(dest_path).is_file():
+   detail = (proc.stderr or proc.stdout or '').strip()[:260]
+   raise RuntimeError(detail or 'Windows secure HTTPS request failed.')
+
+def https_get_bytes(url, headers=None, timeout=10, max_bytes=2_000_000):
+ """يقرأ استجابة HTTPS بالتحقق الكامل، مع بديل Windows SChannel لو فشل OpenSSL على شهادة محلية."""
+ req = urllib.request.Request(url, headers=dict(headers or {}))
+ try:
+  with urllib.request.urlopen(req, timeout=timeout, context=build_ssl_context()) as response:
+   return response.read(max_bytes)
+ except Exception as exc:
+  if os.name == 'nt' and is_ssl_cert_error(exc):
+   with tempfile.TemporaryDirectory(prefix='rasd_resp_') as tmp:
+    out_file = Path(tmp) / 'body.bin'
+    _win_schannel_download(url, out_file, headers=headers, timeout=max(20, timeout + 10))
+    return out_file.read_bytes()[:max_bytes]
+  raise
+
+def https_download_file(url, partial_path, headers=None, timeout=30, expected_size=None):
+ """ينزّل ملف HTTPS إلى partial_path ويعيد (written_bytes, sha256_hex) مع بديل SChannel عند خطأ الشهادة."""
+ partial = Path(partial_path)
+ req = urllib.request.Request(url, headers=dict(headers or {}))
+ try:
+  written = 0
+  digest = hashlib.sha256()
+  with urllib.request.urlopen(req, timeout=timeout, context=build_ssl_context()) as response, partial.open('wb') as output:
+   while True:
+    chunk = response.read(1024 * 1024)
+    if not chunk:
+     break
+    written += len(chunk)
+    if expected_size is not None and written > expected_size:
+     raise ValueError('ملف التحديث أكبر من الحجم المعلن.')
+    digest.update(chunk)
+    output.write(chunk)
+  return written, digest.hexdigest()
+ except Exception as exc:
+  if os.name == 'nt' and is_ssl_cert_error(exc):
+   try: partial.unlink(missing_ok=True)
+   except OSError: pass
+   _win_schannel_download(url, partial, headers=headers, timeout=max(300, timeout * 10))
+   written = partial.stat().st_size
+   if expected_size is not None and written > expected_size:
+    raise ValueError('ملف التحديث أكبر من الحجم المعلن.')
+   return written, file_sha256(partial)
+  raise
 
 def normalize_version(ver_str):
  """إزالة حرف v وأي مسافات لتسهيل المقارنة بدقة"""
@@ -17,12 +127,11 @@ def compare_versions(v1, v2):
 def check_for_updates_silently(current_version):
  try:
   url = "https://raw.githubusercontent.com/engamrhesham2002-cell/Rasd/main/version.json"
-  req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-  with urllib.request.urlopen(req, timeout=3) as response:
-   data = json.loads(response.read().decode('utf-8'))
-   latest_version = data.get('latest_version', current_version)
-   if compare_versions(latest_version, current_version) > 0:
-    return True, latest_version
+  raw = https_get_bytes(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=5, max_bytes=200_000)
+  data = json.loads(raw.decode('utf-8'))
+  latest_version = data.get('latest_version', current_version)
+  if compare_versions(latest_version, current_version) > 0:
+   return True, latest_version
  except Exception:
   pass
  return False, current_version

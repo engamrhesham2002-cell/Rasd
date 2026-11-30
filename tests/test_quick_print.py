@@ -167,9 +167,66 @@ class QuickPrintEngineTests(unittest.TestCase):
             self.assertEqual(i18n.tr('🖨 طباعة الآن'), '🖨 Print Now')
             self.assertEqual(i18n.tr('الطابعة:'), 'Printer:')
             self.assertEqual(i18n.tr('أبيض وأسود'), 'Black & White')
-            self.assertEqual(i18n.tr('ملاءمة كل الأعمدة في عرض صفحة واحدة'), 'Fit all columns on one page wide')
+            self.assertEqual(i18n.tr('الطباعة على الوجهين:'), 'Two-sided (Duplex):')
+            self.assertEqual(i18n.tr('وجه واحد فقط'), 'One-sided (Simplex)')
+            self.assertEqual(i18n.tr('وش وضهر (قلب طويل)'), 'Two-sided (Long edge)')
+            self.assertEqual(i18n.tr('إعدادات Excel الأصلية'), 'Original Excel layout')
         finally:
             i18n.set_language(prev)
+
+    def test_duplex_gdi_print_and_odd_copy_padding(self):
+        if os.name != 'nt':
+            self.skipTest('Windows only')
+        printers, _default = pe.list_printers()
+        if 'Microsoft Print to PDF' not in printers:
+            self.skipTest('Microsoft Print to PDF not available')
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            img_path = tmp_dir / 'duplex_page.png'
+            Image.new('RGB', (400, 600), (15, 80, 140)).save(img_path)
+            out_pdf = tmp_dir / 'duplex_out.pdf'
+            ok = pe.print_file(img_path, {
+                'printer': 'Microsoft Print to PDF',
+                'copies': 2,
+                'duplex': 'long_edge',
+                'orientation': 'portrait',
+                'output_path': str(out_pdf),
+            })
+            self.assertTrue(ok)
+            self.assertTrue(out_pdf.is_file() and out_pdf.stat().st_size > 500)
+            try:
+                import fitz
+                doc = fitz.open(str(out_pdf))
+                try:
+                    # 1 صفحة × نسختين وش وضهر -> صفحة1 + صفحة فاصلة فارغة + صفحة1 = 3 صفحات
+                    self.assertEqual(len(doc), 3)
+                finally:
+                    doc.close()
+            except ImportError:
+                pass
+
+    def test_ssl_cert_error_detection_and_schannel_fallback(self):
+        import ssl
+        import urllib.error
+        from unittest import mock
+        import update_utils
+
+        ssl_err = ssl.SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] unable to get local issuer certificate')
+        url_err = urllib.error.URLError(ssl_err)
+        self.assertTrue(update_utils.is_ssl_cert_error(ssl_err))
+        self.assertTrue(update_utils.is_ssl_cert_error(url_err))
+        self.assertFalse(update_utils.is_ssl_cert_error(ValueError('other error')))
+        ctx = update_utils.build_ssl_context()
+        self.assertIsNotNone(ctx)
+
+        def fake_schannel(url, dest, headers=None, timeout=60):
+            Path(dest).write_bytes(b'{"tag_name":"v0.45.6"}')
+
+        with mock.patch('urllib.request.urlopen', side_effect=url_err), \
+             mock.patch.object(update_utils, '_win_schannel_download', side_effect=fake_schannel) as patched:
+            data = update_utils.https_get_bytes('https://api.github.com/repos/engamrhesham2002-cell/Rasd/releases/latest')
+            self.assertIn(b'v0.45.6', data)
+            self.assertEqual(patched.call_count, 1)
 
 
 if __name__ == '__main__':

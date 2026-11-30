@@ -5,8 +5,9 @@ from storage import *
 
 class UpdatesMixin:
  def _fetch_latest_release(self):
-  request=urllib.request.Request(LATEST_RELEASE_API,headers={'Accept':'application/vnd.github+json','User-Agent':'Rasd-Desktop-Updater','X-GitHub-Api-Version':'2022-11-28'})
-  with urllib.request.urlopen(request,timeout=10) as response:data=json.loads(response.read(2_000_000).decode('utf-8'))
+  headers={'Accept':'application/vnd.github+json','User-Agent':'Rasd-Desktop-Updater','X-GitHub-Api-Version':'2022-11-28'}
+  raw=https_get_bytes(LATEST_RELEASE_API,headers=headers,timeout=10,max_bytes=2_000_000)
+  data=json.loads(raw.decode('utf-8'))
   if data.get('draft') or data.get('prerelease'):raise ValueError('GitHub returned a draft or prerelease as the latest release.')
   tag=str(data.get('tag_name',''))
   match=re.search(r'v?(\d+(?:\.\d+){1,3})',tag,re.IGNORECASE)
@@ -195,21 +196,11 @@ class UpdatesMixin:
   UPDATE_HOME.mkdir(parents=True,exist_ok=True);downloads=UPDATE_HOME/'downloads';downloads.mkdir(parents=True,exist_ok=True)
   name=Path(str(asset.get('name') or '')).name
   if not name.lower().endswith('.exe') or name!=str(asset.get('name') or ''):raise ValueError('اسم ملف التحديث غير صالح.')
-  target=downloads/name;partial=target.with_suffix(target.suffix+'.part');written=0
-  digest=hashlib.sha256()
+  target=downloads/name;partial=target.with_suffix(target.suffix+'.part')
   expected=str(asset.get('digest') or '').strip().lower()
-  request=urllib.request.Request(url,headers={'User-Agent':'Rasd-Desktop-Updater'})
   try:
-   with urllib.request.urlopen(request,timeout=30) as response,partial.open('wb') as output:
-    while True:
-     chunk=response.read(1024*1024)
-     if not chunk:break
-     written+=len(chunk)
-     if written>size:raise ValueError('ملف التحديث أكبر من الحجم المعلن.')
-     digest.update(chunk)
-     output.write(chunk)
+   written,actual=https_download_file(url,partial,headers={'User-Agent':'Rasd-Desktop-Updater'},timeout=30,expected_size=size)
    if written!=size:raise ValueError(f'اكتمل تنزيل {written:,} بايت فقط من أصل {size:,}.')
-   actual=digest.hexdigest()
    if expected.startswith('sha256:') and actual!=expected.split(':',1)[1]:
     raise ValueError('بصمة ملف التحديث لا تطابق البصمة المعلنة من GitHub؛ تم إلغاء التثبيت.')
    partial.replace(target);return target,actual

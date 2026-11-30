@@ -6,9 +6,19 @@ from storage import *
 class ExcelPreviewMixin:
  def hide_excel_preview(self):
   self.excel_preview_active=False
+  self.excel_visual_active=False
   frame=getattr(self,'excel_preview_frame',None)
   if frame and frame.winfo_exists():frame.grid_remove()
   if hasattr(self,'preview_image') and self.preview_image.winfo_exists():self.preview_image.grid()
+
+ def toggle_excel_preview_mode(self):
+  cur = getattr(self, 'excel_preview_mode', 'native')
+  self.excel_preview_mode = 'table' if cur == 'native' else 'native'
+  self.preview_page = 0
+  self.preview_zoom = 1.0
+  p = self.selected_path()
+  if p:
+   self.request_preview(p)
 
  def ensure_excel_preview_widgets(self):
   frame=getattr(self,'excel_preview_frame',None)
@@ -16,11 +26,16 @@ class ExcelPreviewMixin:
   host=self.preview_image.master
   frame=tk.Frame(host,bg=BG_PANEL,highlightbackground=BORDER_DIM,highlightthickness=1);frame.grid(row=1,column=0,sticky='nsew',padx=7,pady=7);frame.grid_rowconfigure(1,weight=1);frame.grid_columnconfigure(0,weight=1)
   top=tk.Frame(frame,bg=BG_HEADER);top.grid(row=0,column=0,columnspan=2,sticky='ew')
-  tk.Label(top,text='الشيت:',bg=BG_HEADER,fg=ACCENT_MATRIX,font=(TERM_FONT,8,'bold')).pack(side='right',padx=(8,3),pady=5)
+  tk.Label(top,text='الشيت:',bg=BG_HEADER,fg=ACCENT_MATRIX,font=(TERM_FONT,8,'bold')).pack(side='right',padx=(6,3),pady=5)
   self.excel_sheet_var=tk.StringVar(value='')
-  self.excel_sheet_box=ttk.Combobox(top,textvariable=self.excel_sheet_var,state='readonly',width=16,justify='right',style='Office.TCombobox');self.excel_sheet_box.pack(side='right',padx=3,pady=4);self.excel_sheet_box.bind('<<ComboboxSelected>>',self.change_excel_sheet)
-  self.excel_more_button=ttk.Button(top,text='[تحميل المزيد]',command=self.load_more_excel_rows);self.excel_more_button.pack(side='left',padx=4,pady=4)
-  self.excel_info_label=tk.Label(top,text='',bg=BG_HEADER,fg=ACCENT_CYAN,font=(TERM_FONT,8));self.excel_info_label.pack(side='left',padx=4)
+  self.excel_sheet_var._rasd_no_translate=True
+  self.excel_sheet_box=ttk.Combobox(top,textvariable=self.excel_sheet_var,state='readonly',width=13,justify='right',style='Office.TCombobox')
+  self.excel_sheet_box._rasd_no_translate=True
+  self.excel_sheet_box.pack(side='right',padx=2,pady=4);self.excel_sheet_box.bind('<<ComboboxSelected>>',self.change_excel_sheet)
+  self.excel_mode_button=ttk.Button(top,text='[جدول سريع]',command=self.toggle_excel_preview_mode)
+  self.excel_mode_button.pack(side='left',padx=3,pady=4)
+  self.excel_more_button=ttk.Button(top,text='[تحميل المزيد]',command=self.load_more_excel_rows)
+  self.excel_info_label=tk.Label(top,text='',bg=BG_HEADER,fg=ACCENT_CYAN,font=(TERM_FONT,8));self.excel_info_label.pack(side='left',padx=3)
   self.excel_font_size=getattr(self,'excel_font_size',9)
   style=ttk.Style(self);style.configure('ExcelPreview.Treeview',rowheight=24,font=(TERM_FONT,self.excel_font_size),background=BG_PANEL,fieldbackground=BG_PANEL,foreground=FG_PRIMARY);style.configure('ExcelPreview.Treeview.Heading',font=(TERM_FONT,max(8,self.excel_font_size),'bold'),background=BG_HEADER,foreground=ACCENT_MATRIX,padding=(5,4))
   tree=ttk.Treeview(frame,show='headings',selectmode='browse',style='ExcelPreview.Treeview');tree.grid(row=1,column=0,sticky='nsew')
@@ -29,7 +44,25 @@ class ExcelPreviewMixin:
   tree.configure(yscrollcommand=ybar.set,xscrollcommand=xbar.set)
   tree.bind('<Control-MouseWheel>',lambda e:(self.zoom_excel_preview(1 if e.delta>0 else -1),'break'))
   tree.bind('<Shift-MouseWheel>',lambda e:(tree.xview_scroll(-1 if e.delta>0 else 1,'units'),'break'))
-  self.excel_preview_frame=frame;self.excel_preview_tree=tree;return frame
+  vcanvas=tk.Canvas(frame,bg=BG_VOID,highlightthickness=0)
+  vcanvas._no_global_scroll=True
+  vcanvas.bind('<ButtonPress-1>',self.preview_pan_start)
+  vcanvas.bind('<B1-Motion>',self.preview_pan_move)
+  vcanvas.bind('<MouseWheel>',self.preview_wheel)
+  self.excel_preview_frame=frame;self.excel_preview_tree=tree;self.excel_preview_ybar=ybar;self.excel_preview_xbar=xbar;self.excel_visual_canvas=vcanvas
+  return frame
+
+ def render_excel_visual_preview(self,path,meta,names,sheet_name,image,page,total,key=None):
+  self.preview_image.grid_remove();frame=self.ensure_excel_preview_widgets();frame.grid()
+  self.excel_preview_active=True;self.excel_visual_active=True
+  self.excel_sheet_box.configure(values=names);self.excel_sheet_var.set(sheet_name);self.excel_sheet_name=sheet_name
+  self.excel_more_button.pack_forget()
+  self.excel_mode_button.configure(text='[جدول سريع]')
+  self.excel_info_label.configure(text=f'{page+1}/{total}')
+  self.excel_preview_tree.grid_remove();self.excel_preview_ybar.grid_remove();self.excel_preview_xbar.grid_remove()
+  self.excel_visual_canvas.grid(row=1,column=0,columnspan=2,rowspan=2,sticky='nsew')
+  self.preview_base=image;self.preview_pan=[0,0];self.paint_preview()
+  self.preview_meta.configure(text=meta)
 
  def zoom_excel_preview(self,step):
   self.excel_font_size=min(15,max(7,getattr(self,'excel_font_size',9)+step))
@@ -38,7 +71,7 @@ class ExcelPreviewMixin:
  def change_excel_sheet(self,e=None):
   p=self.selected_path()
   if not p:return
-  self.excel_sheet_name=self.excel_sheet_var.get();self.excel_row_limit=150;self.request_preview(p)
+  self.excel_sheet_name=self.excel_sheet_var.get();self.preview_page=0;self.excel_row_limit=150;self.request_preview(p)
 
  def load_more_excel_rows(self):
   p=self.selected_path()
@@ -127,7 +160,12 @@ class ExcelPreviewMixin:
   return names,sheet_name,rows,start_row,total_rows,has_more,f'الشيت: {sheet_name} · {len(names)} شيت'
 
  def render_excel_preview(self,path,meta,names,sheet_name,rows,start_row,total_rows,has_more,key=None):
-  self.preview_image.grid_remove();frame=self.ensure_excel_preview_widgets();frame.grid();self.excel_preview_active=True
+  self.preview_image.grid_remove();frame=self.ensure_excel_preview_widgets();frame.grid();self.excel_preview_active=True;self.excel_visual_active=False
+  if hasattr(self,'excel_visual_canvas'):self.excel_visual_canvas.grid_remove()
+  self.excel_preview_tree.grid(row=1,column=0,sticky='nsew')
+  if hasattr(self,'excel_preview_ybar'):self.excel_preview_ybar.grid(row=1,column=1,sticky='ns')
+  if hasattr(self,'excel_preview_xbar'):self.excel_preview_xbar.grid(row=2,column=0,sticky='ew')
+  self.excel_mode_button.configure(text='[عرض Excel]')
   self.excel_sheet_box.configure(values=names);self.excel_sheet_var.set(sheet_name);self.excel_sheet_name=sheet_name
   if has_more:self.excel_more_button.pack(side='left',padx=4,pady=4)
   else:self.excel_more_button.pack_forget()

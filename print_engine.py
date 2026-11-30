@@ -2,6 +2,7 @@
 # هذا الملف مستقل عن Tk حتى يسهل اختباره، ويعتمد على Win32 GDI32 وOffice COM وPIL وPyMuPDF.
 import csv
 import ctypes
+import hashlib
 import json
 import math
 import os
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import threading
 from ctypes import wintypes as wt
 from pathlib import Path
 
@@ -41,6 +43,16 @@ PAPER_MM = {
     'A3': (297, 420),
     'Letter': (216, 279),
 }
+
+DUPLEX_MODES = {
+    'simplex': 1,     # DMDUP_SIMPLEX (وجه واحد)
+    'long_edge': 2,   # DMDUP_VERTICAL (وش وضهر - قلب طويل)
+    'short_edge': 3,  # DMDUP_HORIZONTAL (وش وضهر - قلب قصير)
+}
+
+EXCEL_SCALE_MODES = ('original', 'fit_cols', 'fit_rows', 'fit_page')
+
+_OFFICE_EXPORT_LOCK = threading.Lock()
 
 _ARABIC_DIGITS = str.maketrans('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', '01234567890123456789')
 _ARABIC_TEXT_RE = re.compile(r'[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]')
@@ -538,13 +550,16 @@ def _paper_aspect(paper_size, orientation, content_w, content_h):
     return pw, ph
 
 
-def render_preview_page(path, page_index=0, sheet_name=None, max_size=(340, 440),
-                        fit_mode='fit', orientation='auto', color_mode='color', paper_size='default'):
-    """ينشئ صورة معاينة لشكل الورقة المطبوعة (مع الاتجاه والأبيض/أسود والملاءمة)."""
+def render_preview_page_ex(path, page_index=0, sheet_name=None, max_size=(340, 440),
+                           fit_mode='fit', orientation='auto', color_mode='color', paper_size='default',
+                           excel_scope='active', excel_scale='original', cache_dir=None, use_office_com=True):
+    """ينشئ صورة معاينة لشكل الورقة المطبوعة ويعيد (paper_image, note, total_pages)."""
     p = Path(path)
     kind = printable_kind(p)
     content = None
     note = ''
+    total_pages = 1
+    native_office_pdf = False
 
     try:
         if kind == 'PDF':
@@ -552,40 +567,87 @@ def render_preview_page(path, page_index=0, sheet_name=None, max_size=(340, 440)
                 import fitz
                 doc = fitz.open(str(p))
                 try:
-                    total = max(1, len(doc))
-                    idx = max(0, min(int(page_index), total - 1))
+                    total_pages = max(1, len(doc))
+                    idx = max(0, min(int(page_index), total_pages - 1))
                     page = doc[idx]
                     rect = page.rect
                     scale = min(1.5, 900.0 / max(1.0, max(rect.width, rect.height)))
                     pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
                     content = Image.frombytes('RGB', [pix.width, pix.height], pix.samples)
-                    note = f'صفحة {idx + 1} من {total}'
+                    note = f'صفحة {idx + 1} من {total_pages}'
                 finally:
                     doc.close()
             except Exception:
                 note = 'معاينة PDF المباشرة غير متاحة'
         elif kind == 'الصور':
             with Image.open(p) as im:
-                total = max(1, int(getattr(im, 'n_frames', 1) or 1))
-                idx = max(0, min(int(page_index), total - 1))
+                total_pages = max(1, int(getattr(im, 'n_frames', 1) or 1))
+                idx = max(0, min(int(page_index), total_pages - 1))
                 try:
                     im.seek(idx)
                 except EOFError:
                     pass
                 content = ImageOps.exif_transpose(im).convert('RGB')
                 content.thumbnail((1000, 1000), Image.Resampling.BILINEAR)
-                note = f'{im.width}×{im.height}' + (f' · صفحة {idx + 1}/{total}' if total > 1 else '')
+                note = f'{im.width}×{im.height}' + (f' · صفحة {idx + 1}/{total_pages}' if total_pages > 1 else '')
         elif kind == 'Excel':
-            used_sheet, rows = _read_excel_rows(p, sheet_name=sheet_name, max_rows=32, max_cols=8)
-            pages = _render_table_pages(p.name, used_sheet, rows, page_size_px=(1100, 1550))
-            content = pages[0] if pages else None
-            note = f'شيت: {used_sheet}'
+            pdf_path = None
+            if use_office_com and _has_fitz() and p.suffix.lower() not in ('.csv', '.tsv'):
+                pdf_path = export_office_to_pdf_cached(
+                    p, cache_dir=cache_dir, excel_scope=excel_scope, excel_sheet=sheet_name or '',
+                    excel_scale=excel_scale, orientation=orientation, paper_size=paper_size,
+                    color_mode=color_mode,
+                )
+            if pdf_path and pdf_path.is_file() and _has_fitz():
+                import fitz
+                doc = fitz.open(str(pdf_path))
+                try:
+                    total_pages = max(1, len(doc))
+                    idx = max(0, min(int(page_index), total_pages - 1))
+                    page = doc[idx]
+                    rect = page.rect
+                    scale = min(1.6, 1000.0 / max(1.0, max(rect.width, rect.height)))
+                    pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+                    content = Image.frombytes('RGB', [pix.width, pix.height], pix.samples)
+                    native_office_pdf = True
+                    sh_lbl = 'كل الشيتات' if excel_scope == 'all' else (sheet_name or 'Excel')
+                    note = f'معاينة Excel ({sh_lbl}) · صفحة {idx + 1} من {total_pages}'
+                finally:
+                    doc.close()
+            else:
+                used_sheet, rows = _read_excel_rows(p, sheet_name=sheet_name, max_rows=120, max_cols=12)
+                page_px = (1550, 1100) if orientation == 'landscape' else (1100, 1550)
+                pages = _render_table_pages(p.name, used_sheet, rows, page_size_px=page_px)
+                total_pages = max(1, len(pages))
+                idx = max(0, min(int(page_index), total_pages - 1))
+                content = pages[idx] if pages else None
+                note = f'شيت: {used_sheet} · صفحة {idx + 1} من {total_pages}'
         elif kind == 'Word':
-            if p.suffix.lower() == '.docx':
+            pdf_path = None
+            if use_office_com and _has_fitz():
+                pdf_path = export_office_to_pdf_cached(p, cache_dir=cache_dir)
+            if pdf_path and pdf_path.is_file() and _has_fitz():
+                import fitz
+                doc = fitz.open(str(pdf_path))
+                try:
+                    total_pages = max(1, len(doc))
+                    idx = max(0, min(int(page_index), total_pages - 1))
+                    page = doc[idx]
+                    rect = page.rect
+                    scale = min(1.5, 900.0 / max(1.0, max(rect.width, rect.height)))
+                    pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+                    content = Image.frombytes('RGB', [pix.width, pix.height], pix.samples)
+                    native_office_pdf = True
+                    note = f'معاينة Word · صفحة {idx + 1} من {total_pages}'
+                finally:
+                    doc.close()
+            elif p.suffix.lower() == '.docx':
                 try:
                     pages = _render_docx_pages(p, page_size_px=(1100, 1550))
-                    content = pages[0] if pages else None
-                    note = f'مستند Word · معاينة تقريبية ({len(pages)} صفحة)'
+                    total_pages = max(1, len(pages))
+                    idx = max(0, min(int(page_index), total_pages - 1))
+                    content = pages[idx] if pages else None
+                    note = f'مستند Word · معاينة تقريبية ({idx + 1}/{total_pages})'
                 except Exception:
                     note = 'سيُطبع بتنسيق Word الأصلي'
             else:
@@ -594,9 +656,13 @@ def render_preview_page(path, page_index=0, sheet_name=None, max_size=(340, 440)
         note = str(exc)[:80]
 
     cw, ch = content.size if content is not None else (210, 297)
-    pw, ph = _paper_aspect(paper_size, orientation, cw, ch)
+    # في حالة معاينة Excel/Word المصدّرة فعليًا من Office، الصفحة تحمل أبعاد واتجاه الورقة الحقيقي بالفعل
+    if native_office_pdf and content is not None:
+        pw, ph = cw, ch
+    else:
+        pw, ph = _paper_aspect(paper_size, orientation, cw, ch)
     max_w, max_h = max_size
-    ratio = min((max_w - 16) / pw, (max_h - 16) / ph)
+    ratio = min((max_w - 16) / max(1, pw), (max_h - 16) / max(1, ph))
     sheet_w = max(120, int(round(pw * ratio)))
     sheet_h = max(120, int(round(ph * ratio)))
 
@@ -606,22 +672,26 @@ def render_preview_page(path, page_index=0, sheet_name=None, max_size=(340, 440)
     if content is not None:
         if color_mode == 'grayscale':
             content = ImageOps.grayscale(content).convert('RGB')
-        pad = max(8, int(min(sheet_w, sheet_h) * 0.04))
-        inner_w = max(20, sheet_w - pad * 2)
-        inner_h = max(20, sheet_h - pad * 2)
-        if fit_mode == 'fill':
-            fitted = ImageOps.fit(content, (inner_w, inner_h), method=Image.Resampling.BILINEAR)
-            paper.paste(fitted, (pad, pad))
-        elif fit_mode == 'actual':
-            scale = min(1.0, inner_w / max(1, content.width), inner_h / max(1, content.height))
-            nw = max(10, int(content.width * scale * 0.85))
-            nh = max(10, int(content.height * scale * 0.85))
-            fitted = content.resize((nw, nh), Image.Resampling.BILINEAR)
-            paper.paste(fitted, ((sheet_w - nw) // 2, (sheet_h - nh) // 2))
+        if native_office_pdf:
+            fitted = content.resize((sheet_w, sheet_h), Image.Resampling.BILINEAR)
+            paper.paste(fitted, (0, 0))
         else:
-            fitted = content.copy()
-            fitted.thumbnail((inner_w, inner_h), Image.Resampling.BILINEAR)
-            paper.paste(fitted, ((sheet_w - fitted.width) // 2, (sheet_h - fitted.height) // 2))
+            pad = max(8, int(min(sheet_w, sheet_h) * 0.04))
+            inner_w = max(20, sheet_w - pad * 2)
+            inner_h = max(20, sheet_h - pad * 2)
+            if fit_mode == 'fill':
+                fitted = ImageOps.fit(content, (inner_w, inner_h), method=Image.Resampling.BILINEAR)
+                paper.paste(fitted, (pad, pad))
+            elif fit_mode == 'actual':
+                scale = min(1.0, inner_w / max(1, content.width), inner_h / max(1, content.height))
+                nw = max(10, int(content.width * scale * 0.85))
+                nh = max(10, int(content.height * scale * 0.85))
+                fitted = content.resize((nw, nh), Image.Resampling.BILINEAR)
+                paper.paste(fitted, ((sheet_w - nw) // 2, (sheet_h - nh) // 2))
+            else:
+                fitted = content.copy()
+                fitted.thumbnail((inner_w, inner_h), Image.Resampling.BILINEAR)
+                paper.paste(fitted, ((sheet_w - fitted.width) // 2, (sheet_h - fitted.height) // 2))
     else:
         title_font = _load_font(15, bold=True)
         body_font = _load_font(12, bold=False)
@@ -631,6 +701,19 @@ def render_preview_page(path, page_index=0, sheet_name=None, max_size=(340, 440)
             _draw_aligned_text(draw, 22, sheet_w - 22, sheet_h // 2 + 4, note[:48], body_font, fill=(100, 116, 139))
 
     draw.rectangle((0, 0, sheet_w - 1, sheet_h - 1), outline=(148, 163, 184), width=1)
+    return paper, note, total_pages
+
+
+def render_preview_page(path, page_index=0, sheet_name=None, max_size=(340, 440),
+                        fit_mode='fit', orientation='auto', color_mode='color', paper_size='default',
+                        excel_scope='active', excel_scale='original', cache_dir=None, use_office_com=False):
+    """ينشئ صورة معاينة لشكل الورقة المطبوعة (واجهة متوافقة تعيد (paper, note))."""
+    paper, note, _total = render_preview_page_ex(
+        path, page_index=page_index, sheet_name=sheet_name, max_size=max_size,
+        fit_mode=fit_mode, orientation=orientation, color_mode=color_mode, paper_size=paper_size,
+        excel_scope=excel_scope, excel_scale=excel_scale, cache_dir=cache_dir,
+        use_office_com=use_office_com,
+    )
     return paper, note
 
 
@@ -669,15 +752,18 @@ _DM_OFF_ORIENTATION = 76  # short dmOrientation
 _DM_OFF_PAPERSIZE = 78    # short dmPaperSize
 _DM_OFF_COPIES = 86       # short dmCopies
 _DM_OFF_COLOR = 92        # short dmColor
+_DM_OFF_DUPLEX = 94       # short dmDuplex
 
 _DM_ORIENTATION = 0x00000001
 _DM_PAPERSIZE = 0x00000002
 _DM_COPIES = 0x00000100
 _DM_COLOR = 0x00000800
+_DM_DUPLEX = 0x00001000
 
 
-def _build_devmode(winspool, printer_name, orientation='portrait', paper_size='default', copies=1, color_mode='color'):
-    """يحصل على DEVMODEW الأصلي للطابعة ويعدّل الاتجاه وحجم الورق واللون."""
+def _build_devmode(winspool, printer_name, orientation='portrait', paper_size='default',
+                   copies=1, color_mode='color', duplex='simplex'):
+    """يحصل على DEVMODEW الأصلي للطابعة ويعدّل الاتجاه وحجم الورق واللون والطباعة على الوجهين."""
     hprinter = wt.HANDLE()
     if not winspool.OpenPrinterW(printer_name, ctypes.byref(hprinter), None):
         return None
@@ -694,6 +780,7 @@ def _build_devmode(winspool, printer_name, orientation='portrait', paper_size='d
         dm_paper = ctypes.c_int16.from_buffer(buf, _DM_OFF_PAPERSIZE)
         dm_copies = ctypes.c_int16.from_buffer(buf, _DM_OFF_COPIES)
         dm_color = ctypes.c_int16.from_buffer(buf, _DM_OFF_COLOR)
+        dm_duplex = ctypes.c_int16.from_buffer(buf, _DM_OFF_DUPLEX)
 
         fields = dm_fields.value
         if orientation in ('portrait', 'landscape'):
@@ -708,6 +795,9 @@ def _build_devmode(winspool, printer_name, orientation='portrait', paper_size='d
         fields |= _DM_COPIES
         dm_color.value = 1 if color_mode == 'grayscale' else 2
         fields |= _DM_COLOR
+        duplex_code = DUPLEX_MODES.get(duplex or 'simplex', 1)
+        dm_duplex.value = duplex_code
+        fields |= _DM_DUPLEX
         dm_fields.value = fields
 
         # DM_IN_BUFFER | DM_OUT_BUFFER (8 | 2 = 10) للتحقق والتوحيد مع تعريف الطابعة
@@ -718,8 +808,9 @@ def _build_devmode(winspool, printer_name, orientation='portrait', paper_size='d
 
 
 def _gdi_print_images(images, printer_name, doc_name, orientation='auto', paper_size='default',
-                      copies=1, color_mode='color', fit_mode='fit', output_path=None, progress_cb=None):
-    """يطبع قائمة صور PIL مباشرة إلى طابعة ويندوز المختارة باستخدام GDI32."""
+                      copies=1, color_mode='color', fit_mode='fit', duplex='simplex',
+                      output_path=None, progress_cb=None):
+    """يطبع قائمة صور PIL مباشرة إلى طابعة ويندوز المختارة باستخدام GDI32 (مع دعم الوش والضهر)."""
     if os.name != 'nt':
         raise RuntimeError('الطباعة المباشرة مدعومة على نظام Windows فقط.')
     if not images:
@@ -762,7 +853,7 @@ def _gdi_print_images(images, printer_name, doc_name, orientation='auto', paper_
 
     first_w, first_h = images[0].size
     first_orient = orientation if orientation in ('portrait', 'landscape') else ('landscape' if first_w > first_h * 1.05 else 'portrait')
-    devmode = _build_devmode(winspool, printer_name, first_orient, paper_size, copies=1, color_mode=color_mode)
+    devmode = _build_devmode(winspool, printer_name, first_orient, paper_size, copies=1, color_mode=color_mode, duplex=duplex)
 
     hdc = gdi32.CreateDCW('WINSPOOL', str(printer_name), None, devmode)
     if not hdc:
@@ -773,6 +864,9 @@ def _gdi_print_images(images, printer_name, doc_name, orientation='auto', paper_
     copies = max(1, min(99, int(copies or 1)))
     total_steps = len(images) * copies
     step = 0
+    # عند الطباعة وش وضهر لعدد صفحات فردي مع أكثر من نسخة، نضيف صفحة فارغة بين النسخ
+    # حتى تبدأ كل نسخة جديدة على وجه ورقة جديدة ولا تُطبع على ظهر النسخة السابقة.
+    pad_between_copies = (duplex in ('long_edge', 'short_edge') and copies > 1 and (len(images) % 2 == 1))
 
     try:
         di = _DOCINFOW()
@@ -800,7 +894,7 @@ def _gdi_print_images(images, printer_name, doc_name, orientation='auto', paper_
                     iw, ih = page_img.size
                     desired_orient = orientation if orientation in ('portrait', 'landscape') else ('landscape' if iw > ih * 1.05 else 'portrait')
                     if desired_orient != current_orient:
-                        dm = _build_devmode(winspool, printer_name, desired_orient, paper_size, copies=1, color_mode=color_mode)
+                        dm = _build_devmode(winspool, printer_name, desired_orient, paper_size, copies=1, color_mode=color_mode, duplex=duplex)
                         if dm is not None:
                             gdi32.ResetDCW(hdc, dm)
                             current_orient = desired_orient
@@ -859,6 +953,9 @@ def _gdi_print_images(images, printer_name, doc_name, orientation='auto', paper_
                             bgra, ctypes.byref(bmi), 0, 0x00CC0020,  # DIB_RGB_COLORS, SRCCOPY
                         )
                     finally:
+                        gdi32.EndPage(hdc)
+                if pad_between_copies and copy_idx < copies - 1:
+                    if gdi32.StartPage(hdc) > 0:
                         gdi32.EndPage(hdc)
         finally:
             gdi32.EndDoc(hdc)
@@ -926,8 +1023,8 @@ try {
     }
     Write-Output 'OK'
 } finally {
-    if ($doc -ne $null) { try { $doc.Close($false) } catch { } }
-    if ($word -ne $null) { try { $word.Quit($false) } catch { } }
+    if ($doc -ne $null) { try { $doc.Close($false) } catch { }; try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($doc) | Out-Null } catch { } }
+    if ($word -ne $null) { try { $word.Quit($false) } catch { }; try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($word) | Out-Null } catch { } }
 }
 '''
 
@@ -941,37 +1038,64 @@ try {
     $excel = New-Object -ComObject Excel.Application
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
+    try { $excel.AskToUpdateLinks = $false } catch { }
+    try { $excel.EnableEvents = $false } catch { }
+    try { $excel.ScreenUpdating = $false } catch { }
     $wb = $excel.Workbooks.Open([string]$job.source, 0, $true)
 
     $targets = @()
     if ($job.excel_scope -eq 'all') {
-        foreach ($ws in $wb.Worksheets) { $targets += $ws }
+        foreach ($ws in $wb.Worksheets) {
+            if ($ws.Visible -eq -1) { $targets += $ws }
+        }
+        if ($targets.Count -eq 0) {
+            foreach ($ws in $wb.Worksheets) { $targets += $ws }
+        }
     } elseif ($job.excel_sheet) {
-        try { $targets += $wb.Worksheets.Item([string]$job.excel_sheet) } catch { $targets += $wb.ActiveSheet }
+        $found = $null
+        try { $found = $wb.Sheets.Item([string]$job.excel_sheet) } catch { }
+        if ($found -ne $null) { $targets += $found } else { $targets += $wb.ActiveSheet }
     } else {
         $targets += $wb.ActiveSheet
     }
 
-    foreach ($ws in $targets) {
-        try {
-            $ps = $ws.PageSetup
-            if ($job.orientation -eq 'landscape') { $ps.Orientation = 2 }
-            elseif ($job.orientation -eq 'portrait') { $ps.Orientation = 1 }
-            if ($job.paper_code -gt 0) { $ps.PaperSize = [int]$job.paper_code }
-            if ($job.color_mode -eq 'grayscale') { $ps.BlackAndWhite = $true }
-            if ($job.excel_fit_cols) {
-                $ps.Zoom = $false
-                $ps.FitToPagesWide = 1
-                $ps.FitToPagesTall = $false
-            }
-        } catch { }
+    $scaleMode = [string]$job.excel_scale
+    if (-not $scaleMode) { $scaleMode = 'original' }
+    $needsSetup = ($job.orientation -eq 'landscape' -or $job.orientation -eq 'portrait' -or $job.paper_code -gt 0 -or $job.color_mode -eq 'grayscale' -or $scaleMode -ne 'original')
+
+    if ($needsSetup) {
+        try { $excel.PrintCommunication = $false } catch { }
+        foreach ($ws in $targets) {
+            try {
+                $ps = $ws.PageSetup
+                if ($job.orientation -eq 'landscape') { $ps.Orientation = 2 }
+                elseif ($job.orientation -eq 'portrait') { $ps.Orientation = 1 }
+                if ($job.paper_code -gt 0) { $ps.PaperSize = [int]$job.paper_code }
+                if ($job.color_mode -eq 'grayscale') { $ps.BlackAndWhite = $true }
+                if ($scaleMode -eq 'fit_cols') {
+                    $ps.Zoom = $false
+                    $ps.FitToPagesWide = 1
+                    $ps.FitToPagesTall = $false
+                } elseif ($scaleMode -eq 'fit_rows') {
+                    $ps.Zoom = $false
+                    $ps.FitToPagesWide = $false
+                    $ps.FitToPagesTall = 1
+                } elseif ($scaleMode -eq 'fit_page') {
+                    $ps.Zoom = $false
+                    $ps.FitToPagesWide = 1
+                    $ps.FitToPagesTall = 1
+                }
+            } catch { }
+        }
+        try { $excel.PrintCommunication = $true } catch { }
     }
 
     if ($job.export_pdf) {
+        # xlTypePDF=0, Quality=xlQualityStandard(0), IncludeDocProperties=$true, IgnorePrintAreas=$false
         if ($job.excel_scope -eq 'all') {
-            $wb.ExportAsFixedFormat(0, [string]$job.export_pdf)
+            $wb.ExportAsFixedFormat(0, [string]$job.export_pdf, 0, $true, $false)
         } else {
-            $targets[0].ExportAsFixedFormat(0, [string]$job.export_pdf)
+            $targets[0].ExportAsFixedFormat(0, [string]$job.export_pdf, 0, $true, $false)
         }
     } else {
         $copies = [int]$job.copies
@@ -990,10 +1114,121 @@ try {
     }
     Write-Output 'OK'
 } finally {
-    if ($wb -ne $null) { try { $wb.Close($false) } catch { } }
-    if ($excel -ne $null) { try { $excel.Quit() } catch { } }
+    if ($wb -ne $null) { try { $wb.Close($false) } catch { }; try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($wb) | Out-Null } catch { } }
+    if ($excel -ne $null) { try { $excel.Quit() } catch { }; try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($excel) | Out-Null } catch { } }
+    [System.GC]::Collect()
+    [System.GC]::WaitForPendingFinalizers()
 }
 '''
+
+
+def _default_office_cache_dir():
+    base = Path(os.environ.get('LOCALAPPDATA', tempfile.gettempdir())) / 'Rasd' / 'office_preview_cache'
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def _prune_office_cache(cache_dir, max_files=60):
+    try:
+        pdfs = sorted(Path(cache_dir).glob('*.pdf'), key=lambda item: item.stat().st_mtime, reverse=True)
+        for old in pdfs[max_files:]:
+            try:
+                old.unlink(missing_ok=True)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def export_office_to_pdf_cached(path, cache_dir=None, excel_scope='active', excel_sheet='',
+                                excel_scale='original', orientation='auto', paper_size='default',
+                                color_mode='color'):
+    """يصدّر ملف Excel أو Word إلى PDF عبر Office COM (أو LibreOffice) مع كاش على القرص.
+
+    يحافظ على إعدادات الطباعة الأصلية في Excel بالكامل عند اختيار excel_scale='original'،
+    مما يطابق المعاينة والطباعة من داخل Microsoft Excel نفسه.
+    """
+    p = Path(path).resolve()
+    if not p.is_file():
+        return None
+    kind = printable_kind(p)
+    if kind not in ('Excel', 'Word'):
+        return None
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+
+    target_dir = Path(cache_dir) if cache_dir else _default_office_cache_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    key_raw = f'v2|{p}|{st.st_mtime_ns}|{st.st_size}|{kind}|{excel_scope}|{excel_sheet}|{excel_scale}|{orientation}|{paper_size}|{color_mode}'
+    cache_key = hashlib.sha1(key_raw.encode('utf-8')).hexdigest()
+    cached_pdf = target_dir / f'{cache_key}.pdf'
+    if cached_pdf.is_file() and cached_pdf.stat().st_size > 100:
+        return cached_pdf
+
+    with _OFFICE_EXPORT_LOCK:
+        if cached_pdf.is_file() and cached_pdf.stat().st_size > 100:
+            return cached_pdf
+        tmp_pdf = target_dir / f'{cache_key}.tmp.pdf'
+        try:
+            tmp_pdf.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+        if kind == 'Excel':
+            payload = {
+                'source': str(p),
+                'printer': '',
+                'copies': 1,
+                'orientation': orientation,
+                'paper_code': PAPER_SIZES.get(paper_size or 'default', 0),
+                'color_mode': color_mode,
+                'excel_scope': excel_scope or 'active',
+                'excel_sheet': excel_sheet or '',
+                'excel_scale': excel_scale or 'original',
+                'from_page': 0,
+                'to_page': 0,
+                'export_pdf': str(tmp_pdf),
+            }
+            try:
+                code, out, _err = _run_powershell_json(_EXCEL_COM_SCRIPT, payload)
+                if code == 0 and 'OK' in out and tmp_pdf.is_file() and tmp_pdf.stat().st_size > 100:
+                    tmp_pdf.replace(cached_pdf)
+                    _prune_office_cache(target_dir)
+                    return cached_pdf
+            except Exception:
+                pass
+        elif kind == 'Word':
+            payload = {
+                'source': str(p),
+                'printer': '',
+                'copies': 1,
+                'pages': '',
+                'export_pdf': str(tmp_pdf),
+            }
+            try:
+                code, out, _err = _run_powershell_json(_WORD_COM_SCRIPT, payload)
+                if code == 0 and 'OK' in out and tmp_pdf.is_file() and tmp_pdf.stat().st_size > 100:
+                    tmp_pdf.replace(cached_pdf)
+                    _prune_office_cache(target_dir)
+                    return cached_pdf
+            except Exception:
+                pass
+
+        try:
+            tmp_pdf.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+        # بديل LibreOffice إن لم يكن Microsoft Office متوفرًا
+        with tempfile.TemporaryDirectory(prefix='rasd_lo_') as lo_tmp:
+            converted = _convert_with_libreoffice(p, lo_tmp)
+            if converted and converted.is_file() and converted.stat().st_size > 100:
+                shutil.copy2(str(converted), str(cached_pdf))
+                _prune_office_cache(target_dir)
+                return cached_pdf
+    return None
 
 
 def _find_soffice():
@@ -1124,6 +1359,8 @@ def print_file(path, options=None, progress_cb=None):
     paper_size = str(opts.get('paper_size') or 'default')
     color_mode = str(opts.get('color_mode') or 'color')
     fit_mode = str(opts.get('fit_mode') or 'fit')
+    duplex = str(opts.get('duplex') or 'simplex')
+    cache_dir = opts.get('cache_dir')
     output_path = opts.get('output_path')
 
     # التحقق من صحة نطاق الصفحات مبكرًا
@@ -1133,7 +1370,7 @@ def print_file(path, options=None, progress_cb=None):
         pages = _load_image_pages_for_print(p, page_range)
         return _gdi_print_images(
             pages, printer, p.name, orientation=orientation, paper_size=paper_size,
-            copies=copies, color_mode=color_mode, fit_mode=fit_mode,
+            copies=copies, color_mode=color_mode, fit_mode=fit_mode, duplex=duplex,
             output_path=output_path, progress_cb=progress_cb
         )
 
@@ -1142,47 +1379,35 @@ def print_file(path, options=None, progress_cb=None):
             pages = _render_pdf_pages_for_print(p, page_range)
             return _gdi_print_images(
                 pages, printer, p.name, orientation=orientation, paper_size=paper_size,
-                copies=copies, color_mode=color_mode, fit_mode=fit_mode,
+                copies=copies, color_mode=color_mode, fit_mode=fit_mode, duplex=duplex,
                 output_path=output_path, progress_cb=progress_cb
             )
         return _shell_print_fallback(p, printer)
 
     if kind == 'Word':
-        use_pdf_bridge = _has_fitz()
-        with tempfile.TemporaryDirectory(prefix='rasd_word_') as tmp:
-            tmp_pdf = Path(tmp) / 'word_out.pdf'
+        if _has_fitz():
+            cached_pdf = export_office_to_pdf_cached(p, cache_dir=cache_dir)
+            if cached_pdf and cached_pdf.is_file():
+                pages = _render_pdf_pages_for_print(cached_pdf, page_range)
+                return _gdi_print_images(
+                    pages, printer, p.name, orientation=orientation, paper_size=paper_size,
+                    copies=copies, color_mode=color_mode, fit_mode=fit_mode, duplex=duplex,
+                    output_path=output_path, progress_cb=progress_cb
+                )
+        else:
             payload = {
                 'source': str(p),
                 'printer': printer,
                 'copies': copies,
                 'pages': page_range.translate(_ARABIC_DIGITS).replace('،', ','),
-                'export_pdf': str(tmp_pdf) if use_pdf_bridge else '',
+                'export_pdf': '',
             }
             try:
                 code, out, _err = _run_powershell_json(_WORD_COM_SCRIPT, payload)
                 if code == 0 and 'OK' in out:
-                    if use_pdf_bridge and tmp_pdf.is_file():
-                        pages = _render_pdf_pages_for_print(tmp_pdf, page_range)
-                        return _gdi_print_images(
-                            pages, printer, p.name, orientation=orientation, paper_size=paper_size,
-                            copies=copies, color_mode=color_mode, fit_mode=fit_mode,
-                            output_path=output_path, progress_cb=progress_cb
-                        )
                     return True
             except Exception:
                 pass
-
-            # بديل LibreOffice
-            converted = _convert_with_libreoffice(p, tmp)
-            if converted and converted.is_file():
-                if _has_fitz():
-                    pages = _render_pdf_pages_for_print(converted, page_range)
-                    return _gdi_print_images(
-                        pages, printer, p.name, orientation=orientation, paper_size=paper_size,
-                        copies=copies, color_mode=color_mode, fit_mode=fit_mode,
-                        output_path=output_path, progress_cb=progress_cb
-                    )
-                return _shell_print_fallback(converted, printer)
 
         # بديل python-docx + GDI (لا يحتاج Word أو LibreOffice)
         if p.suffix.lower() == '.docx':
@@ -1193,7 +1418,7 @@ def print_file(path, options=None, progress_cb=None):
                     pages = [pages[i - 1] for i in selected]
                 return _gdi_print_images(
                     pages, printer, p.name, orientation=orientation, paper_size=paper_size,
-                    copies=copies, color_mode=color_mode, fit_mode=fit_mode,
+                    copies=copies, color_mode=color_mode, fit_mode=fit_mode, duplex=duplex,
                     output_path=output_path, progress_cb=progress_cb
                 )
             except Exception:
@@ -1201,16 +1426,30 @@ def print_file(path, options=None, progress_cb=None):
         return _shell_print_fallback(p, printer)
 
     if kind == 'Excel':
-        use_pdf_bridge = _has_fitz()
         excel_scope = str(opts.get('excel_scope') or 'active')
         excel_sheet = str(opts.get('excel_sheet') or '')
-        excel_fit_cols = bool(opts.get('excel_fit_cols', True))
+        excel_scale = str(opts.get('excel_scale') or '').strip()
+        if not excel_scale:
+            excel_scale = 'fit_cols' if opts.get('excel_fit_cols') is True else 'original'
         parsed_pages = parse_page_range(page_range)
         from_page = min(parsed_pages) if parsed_pages else 0
         to_page = max(parsed_pages) if parsed_pages else 0
 
-        with tempfile.TemporaryDirectory(prefix='rasd_excel_') as tmp:
-            tmp_pdf = Path(tmp) / 'excel_out.pdf'
+        if _has_fitz():
+            cached_pdf = export_office_to_pdf_cached(
+                p, cache_dir=cache_dir, excel_scope=excel_scope, excel_sheet=excel_sheet,
+                excel_scale=excel_scale, orientation=orientation, paper_size=paper_size,
+                color_mode=color_mode,
+            )
+            if cached_pdf and cached_pdf.is_file():
+                pages = _render_pdf_pages_for_print(cached_pdf, page_range)
+                # صفحات Excel المصدَّرة من Office تحمل اتجاه كل ورقة فعليًا (عمودي/أفقي)
+                return _gdi_print_images(
+                    pages, printer, p.name, orientation='auto', paper_size=paper_size,
+                    copies=copies, color_mode=color_mode, fit_mode='fit', duplex=duplex,
+                    output_path=output_path, progress_cb=progress_cb
+                )
+        else:
             payload = {
                 'source': str(p),
                 'printer': printer,
@@ -1220,36 +1459,17 @@ def print_file(path, options=None, progress_cb=None):
                 'color_mode': color_mode,
                 'excel_scope': excel_scope,
                 'excel_sheet': excel_sheet,
-                'excel_fit_cols': excel_fit_cols,
+                'excel_scale': excel_scale,
                 'from_page': from_page,
                 'to_page': to_page,
-                'export_pdf': str(tmp_pdf) if use_pdf_bridge else '',
+                'export_pdf': '',
             }
             try:
                 code, out, _err = _run_powershell_json(_EXCEL_COM_SCRIPT, payload)
                 if code == 0 and 'OK' in out:
-                    if use_pdf_bridge and tmp_pdf.is_file():
-                        pages = _render_pdf_pages_for_print(tmp_pdf, page_range)
-                        return _gdi_print_images(
-                            pages, printer, p.name, orientation=orientation, paper_size=paper_size,
-                            copies=copies, color_mode=color_mode, fit_mode=fit_mode,
-                            output_path=output_path, progress_cb=progress_cb
-                        )
                     return True
             except Exception:
                 pass
-
-            # بديل LibreOffice
-            converted = _convert_with_libreoffice(p, tmp)
-            if converted and converted.is_file():
-                if _has_fitz():
-                    pages = _render_pdf_pages_for_print(converted, page_range)
-                    return _gdi_print_images(
-                        pages, printer, p.name, orientation=orientation, paper_size=paper_size,
-                        copies=copies, color_mode=color_mode, fit_mode=fit_mode,
-                        output_path=output_path, progress_cb=progress_cb
-                    )
-                return _shell_print_fallback(converted, printer)
 
         # بديل الرسم الجدولي المدمج (لا يحتاج Excel أو LibreOffice)
         try:
@@ -1261,7 +1481,7 @@ def print_file(path, options=None, progress_cb=None):
                 pages = [pages[i - 1] for i in selected]
             return _gdi_print_images(
                 pages, printer, p.name, orientation=orientation, paper_size=paper_size,
-                copies=copies, color_mode=color_mode, fit_mode=fit_mode,
+                copies=copies, color_mode=color_mode, fit_mode=fit_mode, duplex=duplex,
                 output_path=output_path, progress_cb=progress_cb
             )
         except Exception:

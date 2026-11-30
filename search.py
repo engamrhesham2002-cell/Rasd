@@ -78,7 +78,7 @@ class SearchMixin:
   for label,kind in [('ملفات المجلدات','folder'),('ملفات المشروع','project')]:
    tk.Button(rail,text='▦  '+label,command=lambda k=kind:search_exit(k),anchor='e',bg=BG_VOID,fg=FG_PRIMARY,activebackground=BG_HOVER,activeforeground=ACCENT_MATRIX,relief='flat',font=(TERM_FONT,9),padx=11,pady=5,cursor='hand2').pack(fill='x',padx=6,pady=1)
   tk.Label(rail,text='[ الوصول السريع ]',bg=BG_VOID,fg=FG_MUTED,font=(TERM_FONT,8,'bold')).pack(anchor='e',padx=12,pady=(7,2))
-  for label,kind in [('المفضلة','favorites'),('آخر ما فتحته','opened'),('أضيف حديثًا','added'),('سجل التغييرات','changes'),('الملفات المرتبطة','relations'),('سلة المهملات','recycle_bin')]:
+  for label,kind in [('المفضلة','favorites'),('آخر ما فتحته','opened'),('أضيف حديثًا','added'),('سجل التغييرات','changes'),('شجرة الملفات المرتبطة','relations'),('سلة المهملات','recycle_bin')]:
    tk.Button(rail,text='•  '+label,command=lambda k=kind:search_exit(k),anchor='e',bg=BG_VOID,fg=FG_PRIMARY,activebackground=BG_HOVER,activeforeground=ACCENT_MATRIX,relief='flat',font=(TERM_FONT,9),padx=11,pady=4,cursor='hand2').pack(fill='x',padx=6,pady=1)
   with connect() as c:
    search_specialties=sorted({r[0] for r in c.execute('select tag from folder_specialty_catalog where project=? union select distinct tag from folder_tags where project=?',(self.project,self.project))})

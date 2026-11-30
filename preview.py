@@ -59,33 +59,8 @@ class PreviewMixin:
   self.request_preview(p)
 
  def find_related_project_files(self,path):
-  p=Path(path)
-  if not self.project or p.is_dir():return []
-  stem=re.sub(r'[\s_\-]+',' ',p.stem).strip().casefold()
-  if len(stem)<2:return []
-  
-  cached = getattr(self, '_project_files_mem_cache', None)
-  if not cached or cached[0] != self.project:
-   with connect() as c:
-    rows = c.execute('select path,name from files where project=?',(self.project,)).fetchall()
-   cached = (self.project, [(r['path'], r['name']) for r in rows if r['path'] and r['name']])
-   self._project_files_mem_cache = cached
-  
-  p_norm = os.path.normcase(str(p))
-  exact=[];partial=[]
-  for row_path, row_name in cached[1]:
-   if os.path.normcase(row_path) == p_norm:
-    continue
-   if is_task_internal_artifact(row_path):
-    continue
-   other_stem = re.sub(r'[\s_\-]+',' ',Path(row_name).stem).strip().casefold()
-   if other_stem == stem:
-    exact.append(Path(row_path))
-   elif len(stem)>=4 and (stem in other_stem or other_stem in stem):
-    partial.append(Path(row_path))
-  
-  candidates = (exact + partial)[:12]
-  return [cand for cand in candidates if cand.is_file()][:8]
+  # تم إلغاء الربط التلقائي بتشابه الأسماء؛ شريط المعاينة يعرض الملفات المرتبطة يدويًا فقط
+  return []
 
  def request_preview(self,p):
   self.preview_token+=1;token=self.preview_token;page=self.preview_page
@@ -99,8 +74,7 @@ class PreviewMixin:
   with connect() as c:
    open_row=c.execute('select last_open from files where path=?',(str(p.resolve()),)).fetchone()
    tags=[r[0] for r in c.execute('select tag from tags where path=? order by tag',(str(p.resolve()),))]
-  related=self.find_related_project_files(p) if p.is_file() else []
-  self.render_related_strip(p,related)
+  self.render_related_strip(p,[])
   
   kind_txt = 'مجلد' if p.is_dir() else classify(p.suffix.lower())
   size_txt = sizefmt(self.indexed_folder_size(p)) if p.is_dir() else sizefmt(st.st_size)
@@ -116,9 +90,6 @@ class PreviewMixin:
   ]
   if tags:
    meta_lines.append(f"الهاشتاجات: {' '.join('#'+x for x in tags)}")
-  if related:
-   rel_names = ' ، '.join(f"\u200e{x.name}\u200f" for x in related[:3])
-   meta_lines.append(f"ملفات مرتبطة بالاسم: {rel_names}")
   meta = self._rtl_lines(meta_lines)
 
   key=(str(p.resolve()),st.st_mtime_ns,st.st_size,page,getattr(self,'excel_sheet_name',None),getattr(self,'excel_row_limit',150))

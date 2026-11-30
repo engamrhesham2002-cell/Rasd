@@ -587,67 +587,152 @@ class FileOpsMixin:
   threading.Thread(target=_copy_worker, daemon=True).start()
 
  def manage_file_links(self, path):
+  import relation_store as rstore
   path = Path(path).resolve()
   str_path = str(path)
-  
+
+  def _canon_rel(val):
+   raw = str(val or '').strip()
+   for spec in rstore.RELATION_TYPES:
+    if raw == spec or raw == tr(spec):
+     return spec
+   return raw or rstore.DEFAULT_RELATION
+
   win = tk.Toplevel(self); win.title('إدارة ربط الملفات'); win.transient(self); win.resizable(False, False); win.configure(bg=BG_VOID)
-  tk.Label(win, text='[ <-> شبكة الملفات المرتبطة ]', bg=BG_VOID, fg=ACCENT_MATRIX, font=(TERM_FONT, 12, 'bold')).pack(anchor='e', padx=16, pady=(14, 4))
-  tk.Label(win, text=f'الملف: {path.name}\nاربط هذا الملف بملفات أخرى لتظهر معاً في المعاينة في نفس اللحظة.', bg=BG_VOID, fg=FG_MUTED, font=(TERM_FONT, 9), justify='right').pack(anchor='e', padx=16, pady=(0,8))
-  
+  tk.Label(win, text='[ <-> ربط الملفات بشجرة العلاقات ]', bg=BG_VOID, fg=ACCENT_MATRIX, font=(TERM_FONT, 12, 'bold')).pack(anchor='e', padx=16, pady=(14, 4))
+  sub_lbl = tk.Label(win, text=f'{path.name}', bg=BG_VOID, fg=ACCENT_CYAN, font=(TERM_FONT, 9, 'bold'), justify='right')
+  sub_lbl._rasd_no_translate = True
+  sub_lbl.pack(anchor='e', padx=16, pady=(0, 2))
+  tk.Label(win, text='أي ملف تربطه هنا يُحفظ مباشرةً في شجرة الملفات المرتبطة ويظهر في شريط المعاينة.', bg=BG_VOID, fg=FG_MUTED, font=(TERM_FONT, 8), justify='right').pack(anchor='e', padx=16, pady=(0, 8))
+
+  # اختيار الشجرة ونوع العلاقة عند إضافة رابط جديد
+  opts = tk.Frame(win, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
+  opts.pack(fill='x', padx=16, pady=(0, 6))
+  opts.grid_columnconfigure(0, weight=1)
+
+  tree_choices = []  # [(tree_id or '__new__', display_label)]
+  tree_var = tk.StringVar()
+  tree_var._rasd_no_translate = True
+  tk.Label(opts, text=RLM + 'الشجرة:', bg=BG_PANEL, fg=FG_PRIMARY, font=(TERM_FONT, 8, 'bold')).grid(row=0, column=1, sticky='e', padx=8, pady=6)
+  tree_cb = ttk.Combobox(opts, textvariable=tree_var, state='readonly', width=34, justify='right', style='Office.TCombobox')
+  tree_cb._rasd_no_translate = True
+  tree_cb.grid(row=0, column=0, sticky='ew', padx=(8, 4), pady=6)
+
+  tk.Label(opts, text=RLM + 'نوع العلاقة:', bg=BG_PANEL, fg=FG_PRIMARY, font=(TERM_FONT, 8, 'bold')).grid(row=1, column=1, sticky='e', padx=8, pady=(0, 6))
+  rel_var = tk.StringVar(value=rstore.DEFAULT_RELATION)
+  rel_cb = ttk.Combobox(opts, textvariable=rel_var, values=rstore.RELATION_TYPES, width=34, justify='right', style='Office.TCombobox')
+  rel_cb.grid(row=1, column=0, sticky='ew', padx=(8, 4), pady=(0, 6))
+
+  def refresh_tree_choices(select_tid=None):
+   tree_choices.clear()
+   file_trees = rstore.trees_for_file(self.project, path)
+   file_tids = {t['tree_id'] for t in file_trees}
+   all_trees = rstore.list_trees(self.project)
+   for t in file_trees:
+    tree_choices.append((t['tree_id'], f"★ {t['name']}"))
+   for t in all_trees:
+    if t['tree_id'] not in file_tids:
+     tree_choices.append((t['tree_id'], t['name']))
+   tree_choices.append(('__new__', f"+ {tr('شجرة جديدة')} ({path.stem})"))
+   tree_cb.configure(values=[lbl for _, lbl in tree_choices])
+   idx = 0
+   if select_tid:
+    for i, (tid, _) in enumerate(tree_choices):
+     if tid == select_tid:
+      idx = i; break
+   tree_cb.current(idx)
+
   list_frame = tk.Frame(win, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
   list_frame.pack(fill='both', expand=True, padx=16, pady=4)
   
-  tree = ttk.Treeview(list_frame, columns=('name', 'path'), show='headings', height=6)
-  tree.heading('name', text='الملف المرتبط'); tree.heading('path', text='المسار')
-  tree.column('name', width=180, anchor='e'); tree.column('path', width=220, anchor='e')
+  tree = ttk.Treeview(list_frame, columns=('name', 'rel', 'tree_name', 'path'), show='headings', height=6)
+  tree.heading('name', text='الملف المرتبط')
+  tree.heading('rel', text='العلاقة')
+  tree.heading('tree_name', text='الشجرة')
+  tree.heading('path', text='المسار')
+  tree.column('name', width=155, anchor='e')
+  tree.column('rel', width=90, anchor='center')
+  tree.column('tree_name', width=130, anchor='e')
+  tree.column('path', width=175, anchor='e')
   
   ybar = ttk.Scrollbar(list_frame, orient='vertical', command=tree.yview)
   tree.configure(yscrollcommand=ybar.set)
   tree.pack(side='right', fill='both', expand=True); ybar.pack(side='left', fill='y')
-  
-  def refresh_links():
+
+  row_meta = {}
+
+  def refresh_links(select_tid=None):
+   refresh_tree_choices(select_tid=select_tid)
    for iid in tree.get_children(): tree.delete(iid)
+   row_meta.clear()
+   seen_keys = set()
+
+   # 1) الروابط من نظام شجرة الملفات المرتبطة
+   for item in rstore.linked_files_for_path(self.project, path):
+    linked_p = item['path']
+    try: rel = linked_p.relative_to(self.root).as_posix()
+    except Exception: rel = str(linked_p)
+    rtype = item.get('relation_type') or rstore.DEFAULT_RELATION
+    tname = item.get('tree_name') or ''
+    iid = tree.insert('', 'end', values=(linked_p.name, tr(rtype) if rtype in rstore.RELATION_TYPES else rtype, tname, rel))
+    row_meta[iid] = {'path': str(linked_p), 'tree_id': item.get('tree_id'), 'legacy': False}
+    seen_keys.add(os.path.normcase(str(linked_p)))
+
+   # 2) أي روابط قديمة متبقية في file_links
    with connect() as c:
     links = c.execute("SELECT path2 FROM file_links WHERE path1=? UNION SELECT path1 FROM file_links WHERE path2=?", (str_path, str_path)).fetchall()
    for r in links:
     linked_p = Path(r[0])
-    if linked_p.exists():
+    if linked_p.exists() and os.path.normcase(str(linked_p.resolve())) not in seen_keys:
      try: rel = linked_p.relative_to(self.root).as_posix()
-     except: rel = str(linked_p)
-     tree.insert('', 'end', values=(linked_p.name, rel), tags=(str(linked_p),))
-  
+     except Exception: rel = str(linked_p)
+     iid = tree.insert('', 'end', values=(linked_p.name, tr(rstore.DEFAULT_RELATION), tr('رابط مباشر'), rel))
+     row_meta[iid] = {'path': str(linked_p.resolve()), 'tree_id': None, 'legacy': True}
+
   refresh_links()
   
   btn_frame = tk.Frame(win, bg=BG_VOID); btn_frame.pack(fill='x', padx=16, pady=10)
   
+  def _refresh_explorer_after_link():
+   self._last_related_sig = None
+   self.populate()
+   if getattr(self, 'preview_current_path', None) and os.path.normcase(str(Path(self.preview_current_path).resolve())) == os.path.normcase(str_path):
+    self.render_related_strip(path, [])
+
   def add_link():
    chosen = filedialog.askopenfilenames(parent=win, initialdir=str(self.root), title='اختر الملفات للربط')
    if not chosen: return
-   with connect() as c:
-    for c_path in chosen:
-     c_path = str(Path(c_path).resolve())
-     if c_path == str_path: continue
-     p1, p2 = min(str_path, c_path), max(str_path, c_path)
-     c.execute("INSERT OR IGNORE INTO file_links(project, path1, path2) VALUES(?,?,?)", (self.project, p1, p2))
-   self.log_activity('ربط ملفات', f'تم ربط {len(chosen)} ملف بـ {path.name}', path=path)
-   refresh_links()
-   self.populate()
-   if getattr(self, 'preview_current_path', None) == str_path:
-    self.preview_selected(self.file_tree)
+   ci = tree_cb.current()
+   chosen_tid = tree_choices[ci][0] if 0 <= ci < len(tree_choices) else '__new__'
+   rtype = _canon_rel(rel_var.get())
+   tid, count = rstore.link_files_from_explorer(
+    self.project,
+    path,
+    chosen,
+    relation_type=rtype,
+    tree_id=None if chosen_tid == '__new__' else chosen_tid,
+    create_new_tree=(chosen_tid == '__new__'),
+   )
+   if count:
+    self.log_activity('ربط ملفات', f'تم ربط {count} ملف بـ {path.name} ({rtype})', path=path)
+   refresh_links(select_tid=tid)
+   _refresh_explorer_after_link()
 
   def remove_link():
    sel = tree.selection()
    if not sel: return messagebox.showinfo('تنبيه', 'حدد ملفاً لفك الربط.', parent=win)
+   meta = row_meta.get(sel[0], {})
    linked_name = tree.item(sel[0])['values'][0]
-   linked_path = tree.item(sel[0])['tags'][0]
+   linked_path = meta.get('path', '')
+   if not linked_path:
+    return
+   rstore.unlink_files_from_explorer(self.project, path, linked_path, tree_id=meta.get('tree_id'))
    p1, p2 = min(str_path, linked_path), max(str_path, linked_path)
    with connect() as c:
     c.execute("DELETE FROM file_links WHERE path1=? AND path2=?", (p1, p2))
    self.log_activity('فك ارتباط', f'تم فك ارتباط الملف مع {linked_name}', path=path)
    refresh_links()
-   self.populate()
-   if getattr(self, 'preview_current_path', None) == str_path:
-    self.preview_selected(self.file_tree)
+   _refresh_explorer_after_link()
 
   def open_in_mindmap():
    win.destroy()
@@ -655,7 +740,7 @@ class FileOpsMixin:
     self.show_relations_view(self.project, focus_file=path)
 
   ttk.Button(btn_frame, text='[− فك الارتباط المحدد]', command=remove_link).pack(side='right', padx=4)
-  tk.Button(btn_frame, text='[🕸 شجرة العلاقات]', command=open_in_mindmap, bg=BG_PANEL, fg=ACCENT_CYAN, relief='solid', borderwidth=1, font=(TERM_FONT, 9, 'bold'), padx=9, cursor='hand2').pack(side='left', padx=4)
+  tk.Button(btn_frame, text='[🕸 شجرة الملفات المرتبطة]', command=open_in_mindmap, bg=BG_PANEL, fg=ACCENT_CYAN, relief='solid', borderwidth=1, font=(TERM_FONT, 9, 'bold'), padx=9, cursor='hand2').pack(side='left', padx=4)
   tk.Button(btn_frame, text='[＋ ربط بملف جديد]', command=add_link, bg=BG_HEADER, fg=ACCENT_MATRIX, relief='solid', borderwidth=1, font=(TERM_FONT, 9, 'bold'), padx=10, cursor='hand2').pack(side='left', padx=4)
   
   win.geometry(f'+{self.winfo_rootx() + 50}+{self.winfo_rooty() + 50}')

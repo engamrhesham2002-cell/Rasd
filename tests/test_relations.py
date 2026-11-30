@@ -275,11 +275,36 @@ class RelationMindmapTests(unittest.TestCase):
         self.assertIn(os.path.normcase(str(self.f_sub.resolve())), all_paths)
         self.assertNotIn(os.path.normcase(str(self.f_spec.resolve())), all_paths)
 
+    def test_explorer_link_and_unlink_syncs_directly_with_trees(self):
+        # الربط من الـ File Explorer ينشئ شجرة تلقائيًا ويربط الملفات بها
+        tid, added = rstore.link_files_from_explorer(
+            self.proj, self.f_arch, [self.f_boq, self.f_spec], relation_type='يُحدّث'
+        )
+        self.assertEqual(added, 2)
+        tree = rstore.get_tree(tid)
+        self.assertEqual(len(tree['nodes']), 3)
+        self.assertEqual(len(tree['edges']), 2)
+
+        # إضافة رابط إضافي لنفس الملف بدون تحديد شجرة يستخدم نفس الشجرة تلقائيًا
+        tid2, added2 = rstore.link_files_from_explorer(
+            self.proj, self.f_arch, [self.f_sub], relation_type='مرفق مع'
+        )
+        self.assertEqual(tid2, tid)
+        self.assertEqual(added2, 1)
+        self.assertEqual(len(rstore.get_tree(tid)['nodes']), 4)
+
+        # فك الربط يحذف الرابط والعقدة المعزولة من الشجرة
+        removed = rstore.unlink_files_from_explorer(self.proj, self.f_arch, self.f_sub, tree_id=tid)
+        self.assertEqual(removed, 1)
+        self.assertEqual(len(rstore.get_tree(tid)['nodes']), 3)
+        self.assertEqual(len(rstore.get_tree(tid)['edges']), 2)
+
     def test_english_translations_for_relations(self):
         prev = i18n.get_language()
         try:
             i18n.set_language('en')
-            self.assertEqual(i18n.tr('🕸  الملفات المرتبطة'), '🕸  Related Files')
+            self.assertEqual(i18n.tr('🕸  شجرة الملفات المرتبطة'), '🕸  Related Files Tree')
+            self.assertEqual(i18n.tr('🕸 شجرة الملفات المرتبطة'), '🕸 Related Files Tree')
             self.assertEqual(i18n.tr('يُحدّث'), 'Updates')
             self.assertEqual(i18n.tr('مبني على'), 'Based on')
             self.assertEqual(i18n.tr('مرفق مع'), 'Attached to')

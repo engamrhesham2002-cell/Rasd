@@ -326,6 +326,90 @@ def all_linked_paths(project=None):
     return out
 
 
+def link_files_from_explorer(project, source_path, target_paths, relation_type=DEFAULT_RELATION, tree_id=None, create_new_tree=False):
+    """يربط ملفًا من مستكشف الملفات بملف أو أكثر داخل شجرة علاقات (تظهر فورًا في الخريطة الذهنية وشريط المعاينة)."""
+    ensure_relation_schema()
+    src = Path(source_path).resolve()
+    src_norm = os.path.normcase(str(src))
+    clean_targets = []
+    seen = {src_norm}
+    for tp in (target_paths or []):
+        try:
+            p = Path(tp).resolve()
+        except OSError:
+            continue
+        k = os.path.normcase(str(p))
+        if k not in seen:
+            seen.add(k)
+            clean_targets.append(p)
+    if not clean_targets:
+        return tree_id, 0
+
+    tid = tree_id
+    if create_new_tree or not tid:
+        if not create_new_tree:
+            existing_trees = trees_for_file(project, src)
+            if existing_trees:
+                tid = existing_trees[0]['tree_id']
+        if not tid:
+            tid = create_tree(project, f'شجرة {src.stem}', root_file_path=src)
+
+    src_nid = add_node(tid, src)
+    added = 0
+    for tp in clean_targets:
+        dst_nid = add_node(tid, tp)
+        if dst_nid != src_nid:
+            add_edge(tid, src_nid, dst_nid, relation_type=relation_type or DEFAULT_RELATION)
+            added += 1
+    return tid, added
+
+
+def unlink_files_from_explorer(project, source_path, target_path, tree_id=None):
+    """يفك الربط بين ملفين داخل شجرة محددة (أو كل أشجار المشروع)، ويزيل العقدة الطرفية إن أصبحت معزولة."""
+    ensure_relation_schema()
+    src_norm = os.path.normcase(str(Path(source_path).resolve()))
+    dst_norm = os.path.normcase(str(Path(target_path).resolve()))
+    src_rel = _compute_rel_path(project, source_path).casefold()
+    dst_rel = _compute_rel_path(project, target_path).casefold()
+
+    target_trees = [get_tree(tree_id)] if tree_id else [get_tree(t['tree_id']) for t in list_trees(project)]
+    removed_edges = 0
+    for tree in target_trees:
+        if not tree:
+            continue
+        tid = tree['tree_id']
+        src_ids = {
+            n['node_id'] for n in tree['nodes']
+            if os.path.normcase(n['resolved_path']) == src_norm or (src_rel and (n.get('rel_path') or '').casefold() == src_rel)
+        }
+        dst_ids = {
+            n['node_id'] for n in tree['nodes']
+            if os.path.normcase(n['resolved_path']) == dst_norm or (dst_rel and (n.get('rel_path') or '').casefold() == dst_rel)
+        }
+        if not src_ids or not dst_ids:
+            continue
+        to_delete_edges = [
+            e['edge_id'] for e in tree['edges']
+            if (e['source_id'] in src_ids and e['target_id'] in dst_ids)
+            or (e['source_id'] in dst_ids and e['target_id'] in src_ids)
+        ]
+        for eid in to_delete_edges:
+            delete_edge(eid)
+            removed_edges += 1
+        # تنظيف العقدة المستهدفة إن لم تعد مرتبطة بأي عقدة أخرى ولم تكن جذر الشجرة
+        if to_delete_edges:
+            refreshed = get_tree(tid)
+            if refreshed:
+                connected_ids = set()
+                for e in refreshed['edges']:
+                    connected_ids.add(e['source_id'])
+                    connected_ids.add(e['target_id'])
+                for nid in dst_ids:
+                    if nid != refreshed.get('root_node_id') and nid not in connected_ids:
+                        delete_node(tid, nid)
+    return removed_edges
+
+
 # ---------------------------------------------------------------------------
 # إنشاء وتعديل وحذف الأشجار والعقد والروابط
 # ---------------------------------------------------------------------------

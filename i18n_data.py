@@ -1302,6 +1302,17 @@ EN.update({
 
     # --- نظام شجرة الملفات المرتبطة (Mindmap / Dependency Tree) ---
     '🕸  الملفات المرتبطة': '🕸  Related Files',
+    '🕸  شجرة الملفات المرتبطة': '🕸  Related Files Tree',
+    'شجرة الملفات المرتبطة': 'Related Files Tree',
+    '🕸 شجرة الملفات المرتبطة': '🕸 Related Files Tree',
+    '[🕸 شجرة الملفات المرتبطة]': '[🕸 Related Files Tree]',
+    '[ <-> ربط الملفات بشجرة العلاقات ]': '[ <-> Link Files to Relation Tree ]',
+    'أي ملف تربطه هنا يُحفظ مباشرةً في شجرة الملفات المرتبطة ويظهر في شريط المعاينة.':
+        'Files linked here are saved directly to the Related Files Tree and shown in preview.',
+    'الشجرة:': 'Tree:',
+    'الشجرة': 'Tree',
+    'شجرة جديدة': 'New Tree',
+    'رابط مباشر': 'Direct Link',
     '🕸 أشجار العلاقات': '🕸 Relation Trees',
     '[🕸 شجرة العلاقات]': '[🕸 Relation Tree]',
     'ابحث في الأشجار والملفات...': 'Search trees & files...',
@@ -1454,4 +1465,5 @@ PHRASES.extend([
     ('تم تحويل الروابط السابقة إلى ', 'Converted legacy links into '),
     (' شجرة علاقات مستقلة.', ' independent relation tree(s).'),
     ('🕸 الأشجار (', '🕸 Trees ('),
+    ('🕸 شجرة الملفات المرتبطة (', '🕸 Related Files Tree ('),
 ])

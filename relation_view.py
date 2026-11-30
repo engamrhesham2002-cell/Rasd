@@ -81,9 +81,9 @@ class RelationsMixin:
 
         self.clear()
         self.configure(bg=BG_VOID)
-        self.title(f'Rasd // الملفات المرتبطة // {proj}')
+        self.title(f'Rasd // شجرة الملفات المرتبطة // {proj}')
 
-        head = self.header('الملفات المرتبطة', show_search=False)
+        head = self.header('شجرة الملفات المرتبطة', show_search=False)
         ttk.Button(head, text=RLM + '← العودة للمشروع', command=self.build_explorer).pack(side='right', padx=6, pady=12)
         proj_badge = tk.Label(head, text=f'[{proj}]', bg=BG_HEADER, fg=ACCENT_CYAN,
                               font=(TERM_FONT, 9, 'bold'), padx=10, pady=4)

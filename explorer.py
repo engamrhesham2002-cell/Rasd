@@ -37,13 +37,23 @@ class ExplorerMixin(ExplorerActivityMixin):
   self.preview_related_container.grid(row=3, column=0, sticky='ew', padx=8, pady=(0,4))
   self.preview_related_container.grid_columnconfigure(0, weight=1)
   self.preview_related_container.grid_remove()
+
+  self._preview_related_current_path = None
+  rel_hdr = tk.Frame(self.preview_related_container, bg=BG_HEADER)
+  rel_hdr.grid(row=0, column=0, sticky='ew', padx=4, pady=(3, 1))
+  self.preview_related_label = tk.Label(rel_hdr, text='', bg=BG_HEADER, fg=ACCENT_CYAN, font=(TERM_FONT,8,'bold'))
+  self.preview_related_label.pack(side='right', padx=(4, 2))
+  self.preview_related_tree_btn = tk.Button(
+   rel_hdr, text=RLM+'🕸 شجرة الملفات المرتبطة',
+   command=lambda: self.show_relations_view(self.project, focus_file=getattr(self, '_preview_related_current_path', None)) if hasattr(self, 'show_relations_view') else None,
+   bg=BG_SELECTED, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX, activeforeground=BG_VOID,
+   relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=7, pady=1, cursor='hand2'
+  )
+  self.preview_related_tree_btn.pack(side='left', padx=(2, 2))
   
-  self.preview_related_canvas = tk.Canvas(self.preview_related_container, bg=BG_HEADER, height=40, width=120, highlightthickness=0)
-  self.preview_related_canvas.grid(row=0, column=0, sticky='ew')
+  self.preview_related_canvas = tk.Canvas(self.preview_related_container, bg=BG_HEADER, height=38, width=120, highlightthickness=0)
+  self.preview_related_canvas.grid(row=1, column=0, sticky='ew', padx=2, pady=(0, 2))
   self.preview_related_canvas._no_global_scroll = True
-  
-  self.preview_related_label = tk.Label(self.preview_related_container, text='', bg=BG_HEADER, fg=ACCENT_CYAN, font=(TERM_FONT,8,'bold'))
-  self.preview_related_label.grid(row=0, column=1, sticky='e', padx=(4,6))
   
   self.preview_related_strip = tk.Frame(self.preview_related_canvas, bg=BG_HEADER)
   self.preview_related_window = self.preview_related_canvas.create_window((0,0), window=self.preview_related_strip, anchor='nw')
@@ -52,7 +62,7 @@ class ExplorerMixin(ExplorerActivityMixin):
    if not self.preview_related_canvas.winfo_exists(): return
    bbox = self.preview_related_canvas.bbox('all')
    if bbox:
-    self.preview_related_canvas.configure(scrollregion=(0, 0, max(bbox[2], self.preview_related_canvas.winfo_width()), 40))
+    self.preview_related_canvas.configure(scrollregion=(0, 0, max(bbox[2], self.preview_related_canvas.winfo_width()), 38))
   self.preview_related_strip.bind('<Configure>', _on_related_configure)
 
   def _scroll_related_strip(event):
@@ -192,7 +202,7 @@ class ExplorerMixin(ExplorerActivityMixin):
   rail_button('↻  سجل التغييرات',lambda:self.show_collection('changes'),key='changes')
   rail_button('☑  قائمة المهام',lambda:self.show_tasks(self.project),key='tasks')
   rail_button('▦  تقويم المشروع',lambda:self.show_task_calendar(self.project),key='calendar')
-  rail_button('🕸  الملفات المرتبطة',lambda:self.show_relations_view(self.project),key='relations')
+  rail_button('🕸  شجرة الملفات المرتبطة',lambda:self.show_relations_view(self.project),key='relations')
   rail_button('🗑  سلة المهملات',lambda:self.show_collection('recycle_bin'),key='recycle_bin')
   
   spec_head=tk.Frame(rail,bg=BG_VOID);spec_head.pack(fill='x',padx=10,pady=(12,3))
@@ -855,8 +865,9 @@ class ExplorerMixin(ExplorerActivityMixin):
 
  def render_related_strip(self,current,paths):
   if not getattr(self,'preview_related_container',None) or not self.preview_related_container.winfo_exists():return
+  # يعرض فقط الملفات المرتبطة فعليًا من قِبل المستخدم (بدون ربط تلقائي بالأسماء المتشابهة)
   smart_links = self.get_smart_links(current) if current and str(current) != '.' else []
-  all_paths = list(dict.fromkeys(list(paths) + smart_links))
+  all_paths = list(dict.fromkeys(smart_links))
   rel_trees = []
   rel_meta = {}
   if current and str(current) != '.' and getattr(self, 'project', ''):
@@ -868,6 +879,7 @@ class ExplorerMixin(ExplorerActivityMixin):
    except Exception:
     rel_trees = []
 
+  self._preview_related_current_path = current if (current and str(current) != '.') else None
   sig = (str(current), tuple(str(x) for x in all_paths), tuple(t['tree_id'] for t in rel_trees))
   if getattr(self, '_last_related_sig', None) == sig:
    if not all_paths and not rel_trees:
@@ -884,23 +896,15 @@ class ExplorerMixin(ExplorerActivityMixin):
    self.preview_related_container.grid_remove();return
   self.preview_related_container.grid()
   self.preview_related_label.configure(text=RLM+f'مرتبط ({len(all_paths)}):')
+  if hasattr(self, 'preview_related_tree_btn') and self.preview_related_tree_btn.winfo_exists():
+   tree_lbl = (f'🕸 شجرة الملفات المرتبطة ({len(rel_trees)})' if len(rel_trees) > 1
+               else '🕸 شجرة الملفات المرتبطة')
+   self.preview_related_tree_btn.configure(text=RLM+tree_lbl)
   
   def _scroll_rel(e):
    if self.preview_related_canvas.winfo_exists() and self.preview_related_strip.winfo_reqwidth() > self.preview_related_canvas.winfo_width() + 4:
     self.preview_related_canvas.xview_scroll(int(-e.delta/120), 'units')
    return 'break'
-
-  if rel_trees and hasattr(self, 'show_relations_view'):
-   tree_lbl = f'🕸 الشجرة' if len(rel_trees) == 1 else f'🕸 الأشجار ({len(rel_trees)})'
-   tbtn = tk.Button(
-    self.preview_related_strip, text=RLM+tree_lbl,
-    command=lambda p=current: self.show_relations_view(self.project, focus_file=p),
-    bg=BG_SELECTED, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX, activeforeground=BG_VOID,
-    relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=6, pady=3, cursor='hand2'
-   )
-   tbtn.pack(side='right', padx=(2, 4), pady=2)
-   tbtn.bind('<MouseWheel>', _scroll_rel)
-   tbtn.bind('<Shift-MouseWheel>', _scroll_rel)
 
   for path in all_paths:
    photo=self.related_file_thumbnail(path);self.preview_related_strip._related_photos.append(photo)
@@ -916,7 +920,7 @@ class ExplorerMixin(ExplorerActivityMixin):
   if self.preview_related_canvas.winfo_exists():
    bbox = self.preview_related_canvas.bbox('all')
    if bbox:
-    self.preview_related_canvas.configure(scrollregion=(0, 0, max(bbox[2], self.preview_related_canvas.winfo_width()), 40))
+    self.preview_related_canvas.configure(scrollregion=(0, 0, max(bbox[2], self.preview_related_canvas.winfo_width()), 38))
 
  def preview_related_file(self,path):
   p=Path(path)

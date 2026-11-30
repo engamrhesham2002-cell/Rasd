@@ -24,13 +24,62 @@ class QuickPrintEngineTests(unittest.TestCase):
         self.assertEqual(pe.printable_kind('data.csv'), 'Excel')
         self.assertEqual(pe.printable_kind('spec.docx'), 'Word')
         self.assertEqual(pe.printable_kind('spec.doc'), 'Word')
+        self.assertEqual(pe.printable_kind('letter.rtf'), 'Word')
+        self.assertEqual(pe.printable_kind('deck.pptx'), 'PowerPoint')
         self.assertEqual(pe.printable_kind('photo.png'), 'الصور')
         self.assertEqual(pe.printable_kind('photo.jpg'), 'الصور')
         self.assertEqual(pe.printable_kind('scan.tiff'), 'الصور')
+        self.assertEqual(pe.printable_kind('notes.txt'), 'نصوص')
+        self.assertEqual(pe.printable_kind('readme.md'), 'نصوص')
         self.assertIsNone(pe.printable_kind('drawing.dwg'))
         self.assertIsNone(pe.printable_kind('archive.zip'))
-        self.assertFalse(pe.is_printable_ext('notes.txt'))
+        self.assertFalse(pe.is_printable_ext('setup.exe'))
         self.assertTrue(pe.is_printable_ext('REPORT.PDF'))
+
+    def test_margins_subset_reverse_and_nup(self):
+        self.assertIsNone(pe.resolve_margins('default'))
+        normal = pe.resolve_margins('normal')
+        self.assertEqual(normal['top'], 0.75)
+        self.assertEqual(normal['left'], 0.7)
+        custom = pe.resolve_margins('custom', {'top': '٠.٥', 'bottom': '1,25', 'left': '99', 'right': '-1'})
+        self.assertEqual(custom['top'], 0.5)
+        self.assertEqual(custom['bottom'], 1.25)
+        self.assertEqual(custom['left'], 4.0)
+        self.assertEqual(custom['right'], 0.0)
+
+        self.assertEqual(pe.select_page_indices(6, '', 'odd', False), [1, 3, 5])
+        self.assertEqual(pe.select_page_indices(6, '', 'even', True), [6, 4, 2])
+        self.assertEqual(pe.select_page_indices(6, '2-5', 'odd', False), [3, 5])
+
+        imgs = [Image.new('RGB', (300, 400), (i * 40, 100, 150)) for i in range(5)]
+        nup2 = pe.compose_nup_pages(imgs, pages_per_sheet=2)
+        nup4 = pe.compose_nup_pages(imgs, pages_per_sheet=4)
+        self.assertEqual(len(nup2), 3)
+        self.assertEqual(len(nup4), 2)
+        self.assertGreater(nup2[0].width, nup2[0].height)
+
+    def test_text_file_inspect_preview_and_print(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            txt_path = tmp_dir / 'note.txt'
+            txt_path.write_text('ملاحظات الموقع\nالبند الأول: فحص الشبكة\nLine 3', encoding='utf-8')
+            info = pe.inspect_file(txt_path)
+            self.assertEqual(info['kind'], 'نصوص')
+            self.assertEqual(info['page_count'], 1)
+            paper, note, pages = pe.render_preview_page_ex(txt_path, margins='narrow', center_h=True, center_v=False)
+            self.assertEqual(pages, 1)
+            self.assertGreater(paper.height, 100)
+            if os.name == 'nt' and 'Microsoft Print to PDF' in pe.list_printers()[0]:
+                out_pdf = tmp_dir / 'txt_out.pdf'
+                ok = pe.print_file(txt_path, {
+                    'printer': 'Microsoft Print to PDF',
+                    'margins': 'narrow',
+                    'collated': False,
+                    'copies': 2,
+                    'output_path': str(out_pdf),
+                })
+                self.assertTrue(ok)
+                self.assertTrue(out_pdf.is_file() and out_pdf.stat().st_size > 500)
 
     def test_parse_page_range_valid_and_arabic(self):
         self.assertIsNone(pe.parse_page_range(''))

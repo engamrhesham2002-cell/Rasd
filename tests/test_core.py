@@ -75,6 +75,15 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(tasks_utils.next_recurring_date('2026-03-15', 'شهرياً'), date(2026, 4, 15))
         self.assertEqual(tasks_utils.next_recurring_date('2026-03-15', 'يومياً'), date(2026, 3, 16))
         self.assertEqual(tasks_utils.next_recurring_date('2026-03-15', 'أسبوعياً'), date(2026, 3, 22))
+        self.assertEqual(tasks_utils.next_recurring_date('2026-03-15', 'كل أسبوعين'), date(2026, 3, 29))
+        self.assertEqual(tasks_utils.next_recurring_date('2026-03-15', 'سنوياً'), date(2027, 3, 15))
+        self.assertEqual(tasks_utils.next_recurring_date('2024-02-29', 'سنوياً'), date(2025, 2, 28))
+        self.assertEqual(tasks_utils.next_recurring_date('2026-03-15', 'Every 2 weeks'), date(2026, 3, 29))
+        self.assertEqual(tasks_utils.next_recurring_date('2026-03-15', 'Yearly'), date(2027, 3, 15))
+        self.assertEqual(tasks_utils.next_recurring_date('2026-03-15', 'Daily'), date(2026, 3, 16))
+        self.assertEqual(tasks_utils.next_recurring_date('2026-03-15', 'Weekly'), date(2026, 3, 22))
+        self.assertEqual(tasks_utils.next_recurring_date('2026-03-15', 'Monthly'), date(2026, 4, 15))
+        self.assertIsNone(tasks_utils.next_recurring_date('2026-03-15', 'لا يوجد'))
         self.assertIsNone(tasks_utils.next_recurring_date('bad', 'شهرياً'))
 
     def test_safe_zip_target_rejects_zip_slip(self):

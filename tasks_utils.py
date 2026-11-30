@@ -2,17 +2,19 @@
 from common import *
 from storage import *
 import calendar
+import calendar_core as calendar_core
 import calendar_store as calendar_store
 
 def next_recurring_date(due_date, recurrence):
- """يحسب تاريخ المهمة القادمة مع ضبط آخر الشهر (31 يناير -> 28/29 فبراير)."""
+ """يحسب تاريخ المهمة القادمة مع ضبط آخر الشهر والسنة الكبيسة ودعم القيم الإنجليزية."""
  try: d = datetime.strptime(str(due_date), '%Y-%m-%d').date()
  except (TypeError, ValueError): return None
- if recurrence == 'يومياً': return d + timedelta(days=1)
- if recurrence == 'أسبوعياً': return d + timedelta(days=7)
- if recurrence == 'شهرياً':
-  year = d.year + (d.month // 12); month = (d.month % 12) + 1
-  return date(year, month, min(d.day, calendar.monthrange(year, month)[1]))
+ rec = calendar_core.normalize_preset(recurrence)
+ if rec == 'يومياً': return d + timedelta(days=1)
+ if rec == 'أسبوعياً': return d + timedelta(days=7)
+ if rec == 'كل أسبوعين': return d + timedelta(days=14)
+ if rec == 'شهرياً': return calendar_core.add_months(d, 1)
+ if rec == 'سنوياً': return calendar_core.add_months(d, 12)
  return None
 
 class TasksUtilsMixin:

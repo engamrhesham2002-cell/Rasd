@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.45.4-00ff99?style=for-the-badge" alt="Version">
+  <img src="https://img.shields.io/badge/version-v0.45.5-00ff99?style=for-the-badge" alt="Version">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-00c8ff?style=for-the-badge" alt="Platform">
   <img src="https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python">
   <img src="https://img.shields.io/badge/UI-Arabic%20%2F%20English-ffb000?style=for-the-badge" alt="Arabic / English UI">
@@ -139,6 +139,11 @@
 - تحميل المكتبات الثقيلة (PDF/Excel/Word/CAD) عند الحاجة فقط، لبدء تشغيل أسرع.
 
 ---
+
+## الجديد في الإصدار v0.45.5
+
+- **نظام الطباعة السريعة (PDF / Excel / Word / الصور)**: زر **«🖨 طباعة سريعة»** يظهر تلقائيًا في شريط التحديد السفلي ولوحة المعاينة وقائمة كليك يمين وعبر **`Ctrl+P`** ليفتح واجهة طباعة فورية بمعاينة حية للورقة وإعدادات الطابعة والنسخ والصفحات والاتجاه والألوان وحجم الورق وخيارات شيتات Excel وطباعة عدة ملفات معًا.
+- **إصلاح تكرار المهام عند الإنجاز**: دعم «كل أسبوعين» و«سنوياً» والقيم الإنجليزية في `next_recurring_date` عند تعليم المهمة كمكتملة من قائمة المهام.
 
 ## الجديد في الإصدار v0.45.4
 
@@ -326,7 +331,7 @@ winget install -e --id NSIS.NSIS
 وبعدها من مجلد المشروع:
 
 ```bat
-makensis /DAPP_VERSION=0.45.4 build_installer.nsi
+makensis /DAPP_VERSION=0.45.5 build_installer.nsi
 ```
 
 الناتج:

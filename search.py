@@ -27,6 +27,8 @@ class SearchMixin:
   ctr=tk.Frame(self.search_preview_area,bg=BG_PANEL);ctr.grid(row=4,column=0,sticky='ew',padx=8,pady=(0,8))
   ttk.Button(ctr,text='−',width=3,command=lambda:self.zoom_preview(-.15)).pack(side='left')
   ttk.Button(ctr,text='＋',width=3,command=lambda:self.zoom_preview(.15)).pack(side='left')
+  self.search_preview_print_btn=tk.Button(ctr,text=RLM+'🖨 طباعة',command=lambda:self.open_quick_print(paths=getattr(self,'preview_current_path',None)),bg=BG_HEADER,fg=FG_MUTED,activebackground=ACCENT_MATRIX,activeforeground=BG_VOID,disabledforeground=FG_MUTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=7,pady=3,cursor='hand2',state='disabled')
+  self.search_preview_print_btn.pack(side='left',padx=(5,0))
   ttk.Button(ctr,text='◀ صفحة',command=lambda:self.change_pdf_page(-1)).pack(side='right',padx=2)
   ttk.Button(ctr,text='صفحة ▶',command=lambda:self.change_pdf_page(1)).pack(side='right',padx=2)
   ttk.Button(ctr,text='[<-> ربط ملفات]',command=self.open_related_from_preview).pack(side='right',padx=3)

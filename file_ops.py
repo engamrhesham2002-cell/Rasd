@@ -6,6 +6,7 @@ import shutil
 import uuid
 import threading
 import time
+import print_engine as pe
 
 class FileOpsMixin:
  def copy_files_to_clipboard(self, tree=None, is_cut=False):
@@ -325,6 +326,13 @@ class FileOpsMixin:
 
   if len(selected) == 1 and p.is_file():
    menu.add_command(label='🔗 إدارة ربط الملفات...', command=lambda: self.manage_file_links(p))
+   menu.add_separator()
+
+  printable_files = [x for x in files if pe.is_printable_file(x)]
+  if printable_files:
+   print_lbl = (f'🖨 طباعة سريعة ({len(printable_files)} ملف)...'
+                if len(printable_files) > 1 else '🖨 طباعة سريعة... (Ctrl+P)')
+   menu.add_command(label=print_lbl, command=lambda pf=printable_files: self.open_quick_print(paths=pf))
    menu.add_separator()
 
   menu.add_command(label='✂️ قص (Cut)', command=lambda: self.copy_files_to_clipboard(tree, is_cut=True))

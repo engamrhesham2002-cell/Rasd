@@ -20,6 +20,7 @@ from tasks_list import TasksListMixin
 from tasks_calendar import TasksCalendarMixin
 from workspace import WorkspaceMixin
 from sync_ops import SyncOpsMixin
+from quick_print import QuickPrintMixin
 from settings_ui import SettingsMixin, load_ui_settings
 import ui_dialogs
 
@@ -40,6 +41,7 @@ class App(SecurityMixin,
     TasksCalendarMixin,
     WorkspaceMixin,
     SyncOpsMixin,
+    QuickPrintMixin,
     SettingsMixin,
     tk.Tk):
  def __init__(self):

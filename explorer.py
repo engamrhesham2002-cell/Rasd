@@ -3,6 +3,7 @@ from common import *
 from update_utils import *
 from storage import *
 from explorer_activity import ExplorerActivityMixin
+import print_engine as pe
 
 class ExplorerMixin(ExplorerActivityMixin):
  def build_explorer(self):
@@ -64,7 +65,10 @@ class ExplorerMixin(ExplorerActivityMixin):
   self.preview_related_canvas.bind('<Shift-MouseWheel>', _scroll_related_strip)
 
   controls=tk.Frame(self.preview_area,bg=BG_PANEL);controls.grid(row=4,column=0,sticky='ew',padx=8,pady=(0,8))
-  ttk.Button(controls,text='−',width=3,command=lambda:self.zoom_preview(-.15)).pack(side='left');ttk.Button(controls,text='＋',width=3,command=lambda:self.zoom_preview(.15)).pack(side='left');ttk.Button(controls,text=RLM+'◀ صفحة',command=lambda:self.change_pdf_page(-1)).pack(side='right',padx=2);ttk.Button(controls,text=RLM+'صفحة ▶',command=lambda:self.change_pdf_page(1)).pack(side='right',padx=2)
+  ttk.Button(controls,text='−',width=3,command=lambda:self.zoom_preview(-.15)).pack(side='left');ttk.Button(controls,text='＋',width=3,command=lambda:self.zoom_preview(.15)).pack(side='left')
+  self.preview_print_btn=tk.Button(controls,text=RLM+'🖨 طباعة',command=lambda:self.open_quick_print(paths=getattr(self,'preview_current_path',None)),bg=BG_HEADER,fg=ACCENT_MATRIX,activebackground=ACCENT_MATRIX,activeforeground=BG_VOID,disabledforeground=FG_MUTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=3,cursor='hand2',state='disabled')
+  self.preview_print_btn.pack(side='left',padx=(6,0))
+  ttk.Button(controls,text=RLM+'◀ صفحة',command=lambda:self.change_pdf_page(-1)).pack(side='right',padx=2);ttk.Button(controls,text=RLM+'صفحة ▶',command=lambda:self.change_pdf_page(1)).pack(side='right',padx=2)
   
   # === المنطقة الوسطى (Center Grid) ===
   self.center=tk.Frame(self.explorer_page,bg=BG_VOID);self.center.grid(row=0,column=1,sticky='nsew');self.center.grid_rowconfigure(5,weight=1);self.center.grid_columnconfigure(0,weight=1)
@@ -254,6 +258,9 @@ class ExplorerMixin(ExplorerActivityMixin):
   elif kc == 79 or ks == 'o':
    if tree: self.activate(tree)
    return 'break'
+  elif kc == 80 or ks == 'p':
+   self.open_quick_print(tree=tree)
+   return 'break'
 
  def _bind_explorer_shortcuts(self):
   self.bind_all('<Control-KeyPress>', self._on_global_ctrl_key)
@@ -327,6 +334,7 @@ class ExplorerMixin(ExplorerActivityMixin):
   bar=tk.Frame(parent,bg=BG_HEADER,highlightbackground=ACCENT_MATRIX,highlightthickness=1)
   label=tk.Label(bar,text='',bg=BG_HEADER,fg=ACCENT_MATRIX,font=(TERM_FONT,9,'bold'));label.pack(side='right',padx=12,pady=8)
   
+  btn_print = tk.Button(bar,text=RLM+'🖨 طباعة سريعة',command=lambda:self.open_quick_print(tree=self.current_selection_tree()),bg=BG_SELECTED,fg=ACCENT_MATRIX,activebackground=ACCENT_MATRIX,activeforeground=BG_VOID,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=10,pady=4,cursor='hand2')
   btn_folder_spec = tk.Button(bar,text=RLM+'📁 تخصيص المجلد',command=lambda:self.edit_folder_specialties(self.current_selection_tree()),bg=BG_PANEL,fg=ACCENT_CYAN,activebackground=BG_SELECTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=4,cursor='hand2')
   btn_remove_spec = tk.Button(bar,text=RLM+'× إزالة من التخصص',command=lambda:self.remove_selected_from_current_specialty(self.current_selection_tree()),bg=BG_PANEL,fg=ACCENT_DANGER,activebackground=BG_HOVER,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=4,cursor='hand2')
   btn_file_tag = tk.Button(bar,text=RLM+'🏷 هاشتج الملف',command=self.edit_tags,bg=BG_PANEL,fg=ACCENT_MATRIX,activebackground=BG_SELECTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=4,cursor='hand2')
@@ -334,6 +342,7 @@ class ExplorerMixin(ExplorerActivityMixin):
   btn_copy = tk.Button(bar,text=RLM+'⧉ نسخ المسارات',command=lambda:self.copy_selected_paths(),bg=BG_PANEL,fg=FG_PRIMARY,activebackground=BG_SELECTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=4,cursor='hand2')
   btn_clear_tags = tk.Button(bar,text=RLM+'× مسح الهاشتاجات',command=lambda:self.clear_selected_tags(self.current_selection_tree()),bg=BG_PANEL,fg=ACCENT_DANGER,activebackground=BG_HOVER,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=4,cursor='hand2')
   
+  bar._btn_print = btn_print
   bar._btn_folder_spec = btn_folder_spec
   bar._btn_remove_spec = btn_remove_spec
   bar._btn_file_tag = btn_file_tag
@@ -727,8 +736,12 @@ class ExplorerMixin(ExplorerActivityMixin):
     else:
      label.configure(text=RLM+f'تم تحديد {n:,} عنصر ({len(dirs)} مجلد، {len(files)} ملف)')
     
-    for b in (bar._btn_folder_spec, bar._btn_remove_spec, bar._btn_file_tag, bar._btn_fav, bar._btn_copy, bar._btn_clear_tags):
+    for b in (bar._btn_print, bar._btn_folder_spec, bar._btn_remove_spec, bar._btn_file_tag, bar._btn_fav, bar._btn_copy, bar._btn_clear_tags):
      b.pack_forget()
+    printable_files = [p for p in files if pe.is_printable_file(p)]
+    if printable_files:
+     bar._btn_print.configure(text=RLM+(f'🖨 طباعة سريعة ({len(printable_files)})' if len(printable_files) > 1 else '🖨 طباعة سريعة'))
+     bar._btn_print.pack(side='right', padx=3, pady=4)
     if dirs:
      bar._btn_folder_spec.pack(side='right', padx=3, pady=4)
      if getattr(self, 'view_mode', '') == 'specialty' and getattr(self, 'specialty_filter', None):

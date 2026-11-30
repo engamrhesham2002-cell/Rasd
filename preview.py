@@ -2,8 +2,21 @@
 from common import *
 from update_utils import *
 from storage import *
+import print_engine as pe
 
 class PreviewMixin:
+ def _sync_preview_print_btn(self, path=None):
+  printable = bool(path and pe.is_printable_file(path))
+  state = 'normal' if printable else 'disabled'
+  for attr in ('preview_print_btn', 'search_preview_print_btn'):
+   btn = getattr(self, attr, None)
+   if btn is not None:
+    try:
+     if btn.winfo_exists():
+      btn.configure(state=state, bg=BG_SELECTED if printable else BG_HEADER,
+                    fg=ACCENT_MATRIX if printable else FG_MUTED)
+    except tk.TclError:
+     pass
  def _rtl_lines(self, lines):
   out = []
   for line in lines:
@@ -18,6 +31,7 @@ class PreviewMixin:
   if not sel:
    self.preview_token+=1
    self.preview_current_path=None
+   self._sync_preview_print_btn(None)
    if hasattr(self,'hide_excel_preview'):self.hide_excel_preview()
    if hasattr(self,'preview_image') and self.preview_image.winfo_exists():
     self.preview_image.delete('all')
@@ -30,6 +44,7 @@ class PreviewMixin:
   event=getattr(self,'activity_rows',{}).get(str(sel[0])) if tree is getattr(self,'file_tree',None) else None
   if event:
    self.preview_token+=1;self.hide_excel_preview();self.preview_current_path=None;self.preview_page=0;self.preview_zoom=1.0
+   self._sync_preview_print_btn(None)
    card=self.make_card('سجل النشاط',event['action'],f"التفاصيل: {event['details']}\nالوقت: {event['occurred_at']}",kind='activity',translate_title=True)
    meta_lines=[
     f"العملية: {event['action']}",
@@ -74,6 +89,7 @@ class PreviewMixin:
 
  def request_preview(self,p):
   self.preview_token+=1;token=self.preview_token;page=self.preview_page
+  self._sync_preview_print_btn(p)
   if p.suffix.lower() not in ('.xlsx','.xlsm','.xltx','.xltm','.xls','.xlsb','.csv'):self.hide_excel_preview()
   if not p.exists():
    self.render_related_strip(p,[])

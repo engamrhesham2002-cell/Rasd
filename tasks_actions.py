@@ -2,6 +2,7 @@
 from common import *
 from storage import *
 from tasks_utils import next_recurring_date
+import calendar_core as core
 
 class TasksActionsMixin:
  def _task_add_quick(self):
@@ -43,9 +44,9 @@ class TasksActionsMixin:
       c.execute('UPDATE tasks SET completed_at=NULL, updated_at=? WHERE id=?',(now_str,task_id))
      else:
       c.execute('UPDATE tasks SET completed_at=?, updated_at=? WHERE id=?',(now_str,now_str,task_id))
-      try: rec = row['recurrence'] if row['recurrence'] else None
+      try: rec = core.normalize_preset(row['recurrence']) if row['recurrence'] else None
       except Exception: rec = None
-      if rec and rec != 'لا يوجد' and row['due_date']:
+      if rec and rec not in ('لا يوجد', 'بدون تكرار') and row['due_date']:
        try:
         next_d = next_recurring_date(row['due_date'], rec)
         if next_d is None: raise ValueError('نوع تكرار غير معروف')

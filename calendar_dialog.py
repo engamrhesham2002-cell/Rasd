@@ -36,7 +36,7 @@ class CalendarDialogMixin:
 
     def _calendar_reminder_minutes(self, text):
         for label, value in REMINDER_VALUES:
-            if label == text:
+            if label == text or tr(label) == text:
                 return value
         return 10
 
@@ -182,7 +182,7 @@ class CalendarDialogMixin:
         swatch.bind('<Button-1>', pick_color)
 
         def on_calendar_change(_event=None):
-            row = calendar_lookup.get(calendar_var.get())
+            row = calendar_lookup.get(calendar_combo.get())
             if row and not color_var.get():
                 swatch.configure(bg=row['color'])
 
@@ -285,7 +285,8 @@ class CalendarDialogMixin:
             scope_combo.pack(side='right', padx=4)
 
             def sync_scope(*_args):
-                single = scope_var.get() == 'هذا الموعد فقط'
+                current = scope_combo.get() if scope_combo is not None else scope_var.get()
+                single = current == 'هذا الموعد فقط'
                 state = 'disabled' if single else 'readonly'
                 repeat_combo.configure(state=state)
                 calendar_combo.configure(state=state)
@@ -320,14 +321,14 @@ class CalendarDialogMixin:
                     # نهاية بعد منتصف الليل: 22:00 -> 02:00 تعني 26 ساعة من بداية اليوم.
                     end_minutes += 24 * 60
                 end_minutes = max(start_minutes + 15, min(48 * 60, end_minutes))
-            calendar_row = calendar_lookup.get(calendar_var.get()) or current_calendar
-            repeat_text = repeat_var.get()
+            calendar_row = calendar_lookup.get(calendar_combo.get()) or current_calendar
+            repeat_text = repeat_combo.get()
             rrule_value = None if repeat_text == NO_REPEAT else core.rrule_from_preset(repeat_text, chosen_date)
-            reminder_minutes = self._calendar_reminder_minutes(reminder_var.get())
+            reminder_minutes = self._calendar_reminder_minutes(reminder_combo.get())
             description_value = description_text.get('1.0', 'end').strip()
             color_value = color_var.get() or None
 
-            single_scope = bool(scope_combo and scope_var.get() == 'هذا الموعد فقط')
+            single_scope = bool(scope_combo and scope_combo.get() == 'هذا الموعد فقط')
             try:
                 if event and single_scope and occurrence:
                     overrides = core.parse_json_dict(event.get('overrides'))

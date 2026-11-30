@@ -1,6 +1,7 @@
 # tasks_details.py - تفاصيل المهمة والخطوات الفرعية والمستندات ونافذة التحرير
 from common import *
 from storage import *
+import calendar_core as core
 
 class TasksDetailsMixin:
  def _task_build_preview_panel(self,panel):
@@ -153,6 +154,7 @@ class TasksDetailsMixin:
   tags_val = safe_val(row, 'tags', '')
   rec_val = safe_val(row, 'recurrence', 'لا يوجد')
   if not rec_val: rec_val = 'لا يوجد'
+  rec_val = core.normalize_preset(rec_val)
   existing_attachments = self._task_attachment_values(row) if row else []
   pending_files = []
   files_to_remove = []
@@ -223,7 +225,7 @@ class TasksDetailsMixin:
    project_value=project_var.get();tag_values=','.join(dict.fromkeys(t.strip().lstrip('#') for t in re.split(r'[،,\s]+',tags.get()) if t.strip()));description=(safe_val(row, 'description', ''));rich_value=(safe_val(row, 'rich_text', ''));now=datetime.now().strftime('%Y-%m-%d %H:%M:%S')
    with connect() as c:
     if row:
-     c.execute('UPDATE tasks SET title=?,description=?,rich_text=?,project=?,due_date=?,start_time=?,end_time=?,priority=?,tags=?,recurrence=?,attachments=?,updated_at=? WHERE id=?',(name_value,description,rich_value,project_value,due_value,start.get() or None,end.get() or None,self._task_priority_num(priority.get()),tag_values,recurrence.get(),json.dumps(existing_attachments, ensure_ascii=False),now,row['id']))
+     c.execute('UPDATE tasks SET title=?,description=?,rich_text=?,project=?,due_date=?,start_time=?,end_time=?,priority=?,tags=?,recurrence=?,attachments=?,updated_at=? WHERE id=?',(name_value,description,rich_value,project_value,due_value,start.get() or None,end.get() or None,self._task_priority_num(priority.get()),tag_values,core.normalize_preset(recurrence.get()),json.dumps(existing_attachments, ensure_ascii=False),now,row['id']))
      row_folder = self._task_document_folder(row)
      for item in files_to_remove:
       if not item.get('is_link'):
@@ -232,7 +234,7 @@ class TasksDetailsMixin:
         if p.is_file() and p.is_relative_to(row_folder.resolve()): p.unlink()
        except Exception: pass
     else:
-     cursor=c.execute('INSERT INTO tasks(title,description,rich_text,project,due_date,start_time,end_time,priority,tags,recurrence,attachments,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(name_value,description,rich_value,project_value,due_value,start.get() or None,end.get() or None,self._task_priority_num(priority.get()),tag_values,recurrence.get(),json.dumps(existing_attachments, ensure_ascii=False),now,now));self.new_task_document_id=cursor.lastrowid
+     cursor=c.execute('INSERT INTO tasks(title,description,rich_text,project,due_date,start_time,end_time,priority,tags,recurrence,attachments,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(name_value,description,rich_value,project_value,due_value,start.get() or None,end.get() or None,self._task_priority_num(priority.get()),tag_values,core.normalize_preset(recurrence.get()),json.dumps(existing_attachments, ensure_ascii=False),now,now));self.new_task_document_id=cursor.lastrowid
    task_id=row['id'] if row else self.new_task_document_id
    try:
     self._task_ensure_document_artifacts(task_id)

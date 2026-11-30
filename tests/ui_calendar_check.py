@@ -23,6 +23,7 @@ from storage import LOG
 import rasd_app
 from rasd_app import App
 import calendar_store as store
+import i18n
 
 
 def walk(root, kind):
@@ -446,6 +447,112 @@ def test_quick_add_appears_in_calendar(app):
     assert any('مهمة سريعة في التقويم' in text for text in texts), 'المهمة السريعة لا تظهر في التقويم'
     with store.connect() as c:
         c.execute('DELETE FROM tasks WHERE id=?', (row['id'],))
+
+
+@check('التكرار اليومي يعمل في الواجهة العربية أيضًا')
+def test_arabic_daily_event(app):
+    close_dialogs(app)
+    target = date(2026, 12, 22)
+    app._calendar_event_dialog(initial_date=target, initial_start='12:00', initial_end='13:00')
+    pump(app)
+    win = [w for w in dialogs(app) if 'موعد' in str(w.title())][0]
+    combos = walk(win, ttk.Combobox)
+    repeat = next(c for c in combos if 'يومياً' in tuple(c.cget('values')))
+    entries = [e for e in walk(win, ttk.Entry) if not isinstance(e, ttk.Combobox)]
+    set_entry(entries[0], 'Arabic daily event')
+    repeat.set('يومياً')
+    pump(app)
+    save = [b for b in walk(win, tk.Button) + walk(win, ttk.Button)
+            if 'حفظ' in str(b.cget('text')) or 'Save' in str(b.cget('text'))][0]
+    save.invoke()
+    pump(app)
+    with store.connect() as c:
+        row = c.execute("SELECT * FROM calendar_events WHERE title='Arabic daily event'").fetchone()
+    assert row is not None, 'لم يُحفظ الموعد'
+    assert row['rrule'] == 'FREQ=DAILY', row['rrule']
+    items = store.load_items(target, target + timedelta(days=2))
+    mine = [i for i in items if i.get('event_id') == row['id']]
+    assert len(mine) == 3, len(mine)
+    assert {i['start'].strftime('%H:%M') for i in mine} == {'12:00'}
+    with store.connect() as c:
+        c.execute('DELETE FROM calendar_events WHERE id=?', (row['id'],))
+
+
+@check('الواجهة الإنجليزية تحفظ التكرار اليومي والتذكير والتقويم الصحيح')
+def test_english_daily_event(app):
+    close_dialogs(app)
+    i18n.set_language('en')
+    try:
+        target = date(2026, 12, 20)
+        work = work_calendar()
+        personal = [r for r in store.calendar_rows() if r['kind'] == 'personal'][0]
+        app._calendar_event_dialog(initial_date=target, initial_start='10:00', initial_end='11:00')
+        pump(app)
+        win = [w for w in dialogs(app) if 'event' in str(w.title()).lower() or 'موعد' in str(w.title())][0]
+        combos = walk(win, ttk.Combobox)
+        repeat = next(c for c in combos if 'Daily' in tuple(c.cget('values')))
+        reminder = next(c for c in combos if '30 minutes before' in tuple(c.cget('values')))
+        calendar = next(c for c in combos if i18n.tr(personal['name']) in tuple(c.cget('values')))
+        entries = [e for e in walk(win, ttk.Entry) if not isinstance(e, ttk.Combobox)]
+        set_entry(entries[0], 'English daily event')
+        repeat.set('Daily')
+        reminder.set('30 minutes before')
+        calendar.set(i18n.tr(personal['name']))
+        pump(app)
+        save = [b for b in walk(win, tk.Button) + walk(win, ttk.Button)
+                if 'Save' in str(b.cget('text')) or 'حفظ' in str(b.cget('text'))][0]
+        save.invoke()
+        pump(app)
+        with store.connect() as c:
+            row = c.execute("SELECT * FROM calendar_events WHERE title='English daily event'").fetchone()
+        assert row is not None, 'لم يُحفظ الموعد'
+        assert row['rrule'] == 'FREQ=DAILY', row['rrule']
+        assert int(row['calendar_id']) == int(personal['id']), (row['calendar_id'], personal['id'])
+        assert int(row['reminder_minutes']) == 30, row['reminder_minutes']
+        items = store.load_items(target, target + timedelta(days=2))
+        mine = [i for i in items if i.get('event_id') == row['id']]
+        assert len(mine) == 3, len(mine)
+        assert {i['start'].strftime('%H:%M') for i in mine} == {'10:00'}
+        with store.connect() as c:
+            c.execute('DELETE FROM calendar_events WHERE id=?', (row['id'],))
+    finally:
+        i18n.set_language('ar')
+        pump(app)
+
+
+@check('تعديل ظهور واحد في الواجهة الإنجليزية لا يغيّر باقي السلسلة')
+def test_english_single_occurrence(app):
+    close_dialogs(app)
+    i18n.set_language('en')
+    try:
+        target = date(2026, 12, 21)
+        base = datetime.combine(target, datetime.min.time()).replace(hour=9)
+        event_id = new_event('Series base', base, base + timedelta(hours=1), rrule='FREQ=DAILY')
+        draw(app, 'day', target)
+        day2 = target + timedelta(days=1)
+        occurrence = [i for i in store.load_items(target, target + timedelta(days=2))
+                      if i.get('event_id') == event_id and i['occurrence_date'] == day2][0]
+        app._calendar_event_dialog(event_id=event_id, occurrence=occurrence)
+        pump(app)
+        win = [w for w in dialogs(app) if 'event' in str(w.title()).lower() or 'موعد' in str(w.title())][0]
+        entries = [e for e in walk(win, ttk.Entry) if not isinstance(e, ttk.Combobox)]
+        set_entry(entries[0], 'Edited once')
+        save = [b for b in walk(win, tk.Button) + walk(win, ttk.Button)
+                if 'Save' in str(b.cget('text')) or 'حفظ' in str(b.cget('text'))][0]
+        save.invoke()
+        pump(app)
+        after = [i for i in store.load_items(target, target + timedelta(days=2))
+                 if i.get('event_id') == event_id]
+        titles = {i['occurrence_date']: i['title'] for i in after}
+        assert titles.get(day2) == 'Edited once', titles
+        assert titles.get(target) == 'Series base', titles
+        assert titles.get(day2 + timedelta(days=1)) == 'Series base', titles
+        with store.connect() as c:
+            row = c.execute('SELECT rrule FROM calendar_events WHERE id=?', (event_id,)).fetchone()
+        assert row['rrule'] == 'FREQ=DAILY', row['rrule']
+    finally:
+        i18n.set_language('ar')
+        pump(app)
 
 
 @check('المغادرة والتحديث الدوري لا يسببان أخطاء')

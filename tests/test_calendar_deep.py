@@ -90,6 +90,27 @@ class CalendarLogicTests(unittest.TestCase):
             datetime(2026, 3, 2), datetime(2026, 3, 3), None, overrides)
         self.assertEqual(original, [])
 
+    def test_english_presets_map_to_same_rules(self):
+        start = date(2026, 3, 1)
+        self.assertEqual(core.rrule_from_preset('Daily', start), 'FREQ=DAILY')
+        self.assertEqual(core.rrule_from_preset('Weekly', start), 'FREQ=WEEKLY;BYDAY=SU')
+        self.assertEqual(core.rrule_from_preset('Every 2 weeks', start),
+                         'FREQ=WEEKLY;INTERVAL=2;BYDAY=SU')
+        self.assertEqual(core.rrule_from_preset('Monthly', start), 'FREQ=MONTHLY')
+        self.assertEqual(core.rrule_from_preset('Yearly', start), 'FREQ=YEARLY')
+        self.assertIsNone(core.rrule_from_preset('Does not repeat', start))
+        self.assertEqual(core.normalize_preset('Daily'), 'يومياً')
+
+    def test_daily_preset_keeps_same_time(self):
+        base = datetime(2026, 3, 1, 9, 30)
+        rule = core.rrule_from_preset('Daily', base.date())
+        values = core.expand_occurrences(
+            base, timedelta(minutes=90), rule,
+            datetime(2026, 3, 1), datetime(2026, 3, 5))
+        self.assertEqual([item['start'].strftime('%Y-%m-%d %H:%M') for item in values],
+                         ['2026-03-01 09:30', '2026-03-02 09:30',
+                          '2026-03-03 09:30', '2026-03-04 09:30'])
+
     def test_all_day_override_zero_duration(self):
         overrides = {'2026-03-02': {'all_day': True}}
         values = core.expand_occurrences(
@@ -212,6 +233,32 @@ class CalendarStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             store.create_event(calendar_id, 'خطأ', datetime(2026, 8, 1, 10, 0),
                                datetime(2026, 8, 1, 9, 0))
+
+    def test_legacy_english_recurrence_still_expands(self):
+        day = date(2026, 8, 3)
+        calendar_id = self._calendar()
+        event_id = store.create_event(calendar_id, 'Legacy daily',
+                                      datetime(2026, 8, 3, 8, 0),
+                                      datetime(2026, 8, 3, 9, 0), rrule='FREQ=DAILY')
+        self.created_events.append(event_id)
+        events = [item for item in store.load_items(day, day + timedelta(days=2))
+                  if item.get('event_id') == event_id]
+        self.assertEqual(len(events), 3)
+        self.assertEqual({item['start'].strftime('%H:%M') for item in events}, {'08:00'})
+
+        now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        with storage.connect() as c:
+            cursor = c.execute(
+                'INSERT INTO tasks(title,project,due_date,start_time,end_time,priority,'
+                'recurrence,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)',
+                ('Legacy task daily', 'مشروع', '2026-08-03', '10:00', '11:00', 2,
+                 'Daily', now, now))
+            task_id = cursor.lastrowid
+        self.created_tasks.append(task_id)
+        tasks = [item for item in store.load_items(day, day + timedelta(days=2))
+                 if item.get('task_id') == task_id]
+        self.assertEqual(len(tasks), 3)
+        self.assertEqual({item['start'].strftime('%H:%M') for item in tasks}, {'10:00'})
 
     def test_visibility_filters_events_and_tasks(self):
         calendar_id = self._calendar()

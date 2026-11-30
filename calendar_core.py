@@ -160,8 +160,29 @@ def build_rrule(freq=None, interval=1, byday=None, count=None, until=None):
     return ';'.join(parts)
 
 
+_PRESET_ALIASES = {
+    'daily': 'يومياً',
+    'weekly': 'أسبوعياً',
+    'every 2 weeks': 'كل أسبوعين',
+    'biweekly': 'كل أسبوعين',
+    'monthly': 'شهرياً',
+    'yearly': 'سنوياً',
+    'annually': 'سنوياً',
+    'does not repeat': 'بدون تكرار',
+    'no repeat': 'بدون تكرار',
+    'none': 'بدون تكرار',
+}
+
+
+def normalize_preset(preset):
+    """يُعيد الاختيار إلى صيغته العربية القياسية (يقبل التسميات الإنجليزية)."""
+    text = str(preset or '').strip()
+    return _PRESET_ALIASES.get(text.casefold(), text)
+
+
 def rrule_from_preset(preset, base_date):
-    """يحوّل الاختيار العربي في الواجهة إلى RRULE، مع يوم الأسبوع المناسب."""
+    """يحوّل الاختيار العربي أو الإنجليزي في الواجهة إلى RRULE، مع يوم الأسبوع المناسب."""
+    preset = normalize_preset(preset)
     code = WEEKDAY_CODES[base_date.weekday()]
     return {
         'يومياً': 'FREQ=DAILY',

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.45.2-00ff99?style=for-the-badge" alt="Version">
+  <img src="https://img.shields.io/badge/version-v0.45.3-00ff99?style=for-the-badge" alt="Version">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-00c8ff?style=for-the-badge" alt="Platform">
   <img src="https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python">
   <img src="https://img.shields.io/badge/UI-Arabic%20%2F%20English-ffb000?style=for-the-badge" alt="Arabic / English UI">
@@ -139,6 +139,13 @@
 - تحميل المكتبات الثقيلة (PDF/Excel/Word/CAD) عند الحاجة فقط، لبدء تشغيل أسرع.
 
 ---
+
+## الجديد في الإصدار v0.45.3
+
+- **إصلاح التكرار في الواجهة الإنجليزية**: اختيار `Daily` / `Weekly` / `Monthly` / `Yearly` كان يُحفظ بلا تكرار فعلي؛ أصبح يُحوَّل إلى قاعدة `RRULE` صحيحة ويتكرر في نفس الوقت كل يوم.
+- **التذكير والتقويم والنطاق في الإنجليزية**: اختيار التذكير أو التقويم أو «هذا الموعد فقط / كل المواعيد» أصبح يُطبَّق فعليًا بدل الرجوع للقيمة الافتراضية.
+- **تكرار المهام بالإنجليزية**: قيمة `Daily` في تكرار المهمة تُحفظ بصيغة موحّدة، والمهام القديمة المحفوظة بالإنجليزية تتكرر أيضًا في التقويم.
+- **توافق للخلف**: أي سلسلة محفوظة بقيم إنجليزية قديمة تظل تعمل وتتكرر بنفس التوقيت.
 
 ## الجديد في الإصدار v0.45.2
 
@@ -309,7 +316,7 @@ winget install -e --id NSIS.NSIS
 وبعدها من مجلد المشروع:
 
 ```bat
-makensis /DAPP_VERSION=0.45.2 build_installer.nsi
+makensis /DAPP_VERSION=0.45.3 build_installer.nsi
 ```
 
 الناتج:

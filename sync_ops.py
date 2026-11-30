@@ -141,12 +141,18 @@ class SyncOpsMixin:
        backup_json.write_text(json.dumps(tasks_list, ensure_ascii=False), encoding='utf-8')
        
       project_meta_json = meta_dir / 'project_meta.json'
+      try:
+       import relation_store
+       rel_trees = relation_store.export_project_trees(p)
+      except Exception:
+       rel_trees = []
       meta_payload = {
        'file_links': links,
        'tags': tags_rows,
        'folder_tags': folder_tags_rows,
        'favorites': favorites_rows,
-       'activity_log': activity_rows
+       'activity_log': activity_rows,
+       'relation_trees': rel_trees
       }
       project_meta_json.write_text(json.dumps(meta_payload, ensure_ascii=False), encoding='utf-8')
 
@@ -401,6 +407,12 @@ class SyncOpsMixin:
     for act in data.get('activity_log', []):
      target_p = str(project_root / Path(act['path']).name) if act.get('path') and not os.path.isabs(act['path']) else act.get('path')
      c.execute("INSERT INTO activity_log(project, action, details, path, occurred_at) VALUES(?,?,?,?,?)", (proj_name, act['action'], act['details'], target_p, act['occurred_at']))
+   if data.get('relation_trees'):
+    try:
+     import relation_store
+     relation_store.restore_project_trees(proj_name, data['relation_trees'], mode=mode)
+    except Exception:
+     pass
   except Exception: pass
 
  def _sync_restore_tasks_from_backup(self, backup_file, proj_name, mode):

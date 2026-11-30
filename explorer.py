@@ -192,6 +192,7 @@ class ExplorerMixin(ExplorerActivityMixin):
   rail_button('↻  سجل التغييرات',lambda:self.show_collection('changes'),key='changes')
   rail_button('☑  قائمة المهام',lambda:self.show_tasks(self.project),key='tasks')
   rail_button('▦  تقويم المشروع',lambda:self.show_task_calendar(self.project),key='calendar')
+  rail_button('🕸  الملفات المرتبطة',lambda:self.show_relations_view(self.project),key='relations')
   rail_button('🗑  سلة المهملات',lambda:self.show_collection('recycle_bin'),key='recycle_bin')
   
   spec_head=tk.Frame(rail,bg=BG_VOID);spec_head.pack(fill='x',padx=10,pady=(12,3))
@@ -801,15 +802,32 @@ class ExplorerMixin(ExplorerActivityMixin):
  def get_smart_links(self, path):
   try:
    target = str(Path(path).resolve()).casefold()
+   res = []
+   seen = {os.path.normcase(str(Path(path).resolve()))}
+   # 1) الروابط من نظام شجرات «الملفات المرتبطة» (Mindmap / Dependency Tree)
+   try:
+    import relation_store
+    for item in relation_store.linked_files_for_path(getattr(self, 'project', ''), path):
+     p = item['path']
+     k = os.path.normcase(str(p))
+     if k not in seen and p.exists():
+      seen.add(k)
+      res.append(p)
+   except Exception:
+    pass
+   # 2) الروابط القديمة المباشرة (file_links) للتوافق الكامل
    with connect() as c:
     links = c.execute("SELECT path1, path2 FROM file_links").fetchall()
-   res = []
    for r in links:
     p1 = str(Path(r[0]).resolve()).casefold()
     p2 = str(Path(r[1]).resolve()).casefold()
-    if p1 == target: res.append(Path(r[1]))
-    if p2 == target: res.append(Path(r[0]))
-   return [p for p in res if p.exists()]
+    cand = Path(r[1]) if p1 == target else (Path(r[0]) if p2 == target else None)
+    if cand is not None:
+     k = os.path.normcase(str(cand.resolve()))
+     if k not in seen and cand.exists():
+      seen.add(k)
+      res.append(cand)
+   return res
   except Exception: return []
 
  def related_file_thumbnail(self,path):
@@ -839,10 +857,20 @@ class ExplorerMixin(ExplorerActivityMixin):
   if not getattr(self,'preview_related_container',None) or not self.preview_related_container.winfo_exists():return
   smart_links = self.get_smart_links(current) if current and str(current) != '.' else []
   all_paths = list(dict.fromkeys(list(paths) + smart_links))
-  
-  sig = (str(current), tuple(str(x) for x in all_paths))
+  rel_trees = []
+  rel_meta = {}
+  if current and str(current) != '.' and getattr(self, 'project', ''):
+   try:
+    import relation_store
+    rel_trees = relation_store.trees_for_file(self.project, current)
+    for item in relation_store.linked_files_for_path(self.project, current):
+     rel_meta[os.path.normcase(str(item['path']))] = item.get('relation_type') or ''
+   except Exception:
+    rel_trees = []
+
+  sig = (str(current), tuple(str(x) for x in all_paths), tuple(t['tree_id'] for t in rel_trees))
   if getattr(self, '_last_related_sig', None) == sig:
-   if not all_paths:
+   if not all_paths and not rel_trees:
     self.preview_related_container.grid_remove()
    else:
     self.preview_related_container.grid()
@@ -852,7 +880,7 @@ class ExplorerMixin(ExplorerActivityMixin):
   for widget in self.preview_related_strip.winfo_children():widget.destroy()
   self.preview_related_strip._related_photos=[]
   
-  if not all_paths:
+  if not all_paths and not rel_trees:
    self.preview_related_container.grid_remove();return
   self.preview_related_container.grid()
   self.preview_related_label.configure(text=RLM+f'مرتبط ({len(all_paths)}):')
@@ -862,9 +890,24 @@ class ExplorerMixin(ExplorerActivityMixin):
     self.preview_related_canvas.xview_scroll(int(-e.delta/120), 'units')
    return 'break'
 
+  if rel_trees and hasattr(self, 'show_relations_view'):
+   tree_lbl = f'🕸 الشجرة' if len(rel_trees) == 1 else f'🕸 الأشجار ({len(rel_trees)})'
+   tbtn = tk.Button(
+    self.preview_related_strip, text=RLM+tree_lbl,
+    command=lambda p=current: self.show_relations_view(self.project, focus_file=p),
+    bg=BG_SELECTED, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX, activeforeground=BG_VOID,
+    relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=6, pady=3, cursor='hand2'
+   )
+   tbtn.pack(side='right', padx=(2, 4), pady=2)
+   tbtn.bind('<MouseWheel>', _scroll_rel)
+   tbtn.bind('<Shift-MouseWheel>', _scroll_rel)
+
   for path in all_paths:
    photo=self.related_file_thumbnail(path);self.preview_related_strip._related_photos.append(photo)
-   btn=tk.Button(self.preview_related_strip,text=path.name[:16],image=photo,compound='left',command=lambda p=path:self.preview_related_file(p),bg=BG_PANEL,fg=ACCENT_CYAN,activebackground=BG_SELECTED,relief='solid',borderwidth=1,font=(MONO_FONT,8),padx=5,pady=2,cursor='hand2')
+   rtype = rel_meta.get(os.path.normcase(str(path.resolve())), '')
+   btn_txt = f"{path.name[:16]} · {tr(rtype)}" if rtype else path.name[:16]
+   btn=tk.Button(self.preview_related_strip,text=btn_txt,image=photo,compound='left',command=lambda p=path:self.preview_related_file(p),bg=BG_PANEL,fg=ACCENT_CYAN,activebackground=BG_SELECTED,relief='solid',borderwidth=1,font=(MONO_FONT,8),padx=5,pady=2,cursor='hand2')
+   btn._rasd_no_translate = True
    btn.pack(side='right',padx=2,pady=2)
    btn.bind('<MouseWheel>', _scroll_rel)
    btn.bind('<Shift-MouseWheel>', _scroll_rel)
@@ -896,6 +939,7 @@ class ExplorerMixin(ExplorerActivityMixin):
   self.hide_search_page()
   if kind=='folder':self.show_folder_mode()
   elif kind=='project':self.select_project_scope()
+  elif kind=='relations':self.show_relations_view(self.project)
   elif kind in ('favorites','opened','added','changes', 'recycle_bin'):self.show_collection(kind)
   elif kind=='specialty' and value:self.show_specialty(value)
 

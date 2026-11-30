@@ -134,7 +134,8 @@ class ScanningMixin:
        self.scan_summary.set(RLM+f'جارٍ الفحص... تمت قراءة {n:,} ملف');continue
       self.stop_scan_progress()
       self.index_total=n;self.index_errors=extra or 0;self._folder_size_cache=None;self._project_files_mem_cache=None
-      self.rebuild_project_tabs();self.rebuild_folder_tabs();self.populate()
+      if hasattr(self,'explorer_page') and self.explorer_page.winfo_exists():
+       self.rebuild_project_tabs();self.rebuild_folder_tabs();self.populate()
       with connect() as c:counts=c.execute("select sum(kind='added') added,sum(kind='modified') modified from file_changes where project=? and changed_at>=?",(self.project,getattr(self,'visit_since','0000'))).fetchone()
       added=counts['added'] or 0;modified=counts['modified'] or 0
       self.scan_summary.set(RLM+f'الفهرس محدّث: {n:,} ملف  ·  جديد: {added:,}  ·  معدل: {modified:,}  ·  أخطاء: {self.index_errors:,}')
@@ -251,6 +252,11 @@ class ScanningMixin:
     linked_paths_set = {os.path.normcase(str(Path(r[0]).resolve())) for r in linked_rows if r[0]}
     fav_rows = c.execute("SELECT path FROM favorites WHERE project=?", (self.project,)).fetchall()
     favorite_paths_set = {os.path.normcase(str(Path(r[0]).resolve())) for r in fav_rows if r[0]}
+   try:
+    import relation_store
+    linked_paths_set |= relation_store.all_linked_paths(self.project)
+   except Exception:
+    pass
   except Exception:
    linked_paths_set = set()
    favorite_paths_set = set()

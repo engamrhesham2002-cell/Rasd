@@ -21,6 +21,7 @@ from tasks_calendar import TasksCalendarMixin
 from workspace import WorkspaceMixin
 from sync_ops import SyncOpsMixin
 from quick_print import QuickPrintMixin
+from relation_view import RelationsMixin
 from settings_ui import SettingsMixin, load_ui_settings
 import ui_dialogs
 
@@ -42,6 +43,7 @@ class App(SecurityMixin,
     WorkspaceMixin,
     SyncOpsMixin,
     QuickPrintMixin,
+    RelationsMixin,
     SettingsMixin,
     tk.Tk):
  def __init__(self):
@@ -307,7 +309,7 @@ class App(SecurityMixin,
   'show_welcome', 'show_home', 'build_explorer', 'show_tasks',
   'show_task_calendar', 'show_search_page', 'show_lock_screen',
   'show_collection', 'show_files_collection', 'show_specialty',
-  'show_folder_mode',
+  'show_folder_mode', 'show_relations_view',
  )
 
  def _install_screen_tracking(self):

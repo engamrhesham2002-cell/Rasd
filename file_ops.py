@@ -326,6 +326,8 @@ class FileOpsMixin:
 
   if len(selected) == 1 and p.is_file():
    menu.add_command(label='🔗 إدارة ربط الملفات...', command=lambda: self.manage_file_links(p))
+   if hasattr(self, 'show_relations_view'):
+    menu.add_command(label='🕸 عرض في شجرة الملفات المرتبطة', command=lambda fp=p: self.show_relations_view(self.project, focus_file=fp))
    menu.add_separator()
 
   printable_files = [x for x in files if pe.is_printable_file(x)]
@@ -499,6 +501,11 @@ class FileOpsMixin:
     migrate_column(c, 'project_view_state', 'current_rel', old_rel, new_rel, '/', self.project)
    except sqlite3.OperationalError:
     pass
+  try:
+   import relation_store
+   relation_store.migrate_renamed_path(self.project, old_abs, new_abs, old_rel, new_rel)
+  except Exception:
+   pass
 
  def _paste_into(self, target_dir):
   old_current = self.current
@@ -642,7 +649,13 @@ class FileOpsMixin:
    if getattr(self, 'preview_current_path', None) == str_path:
     self.preview_selected(self.file_tree)
 
+  def open_in_mindmap():
+   win.destroy()
+   if hasattr(self, 'show_relations_view'):
+    self.show_relations_view(self.project, focus_file=path)
+
   ttk.Button(btn_frame, text='[− فك الارتباط المحدد]', command=remove_link).pack(side='right', padx=4)
+  tk.Button(btn_frame, text='[🕸 شجرة العلاقات]', command=open_in_mindmap, bg=BG_PANEL, fg=ACCENT_CYAN, relief='solid', borderwidth=1, font=(TERM_FONT, 9, 'bold'), padx=9, cursor='hand2').pack(side='left', padx=4)
   tk.Button(btn_frame, text='[＋ ربط بملف جديد]', command=add_link, bg=BG_HEADER, fg=ACCENT_MATRIX, relief='solid', borderwidth=1, font=(TERM_FONT, 9, 'bold'), padx=10, cursor='hand2').pack(side='left', padx=4)
   
   win.geometry(f'+{self.winfo_rootx() + 50}+{self.winfo_rooty() + 50}')

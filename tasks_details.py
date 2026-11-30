@@ -84,7 +84,9 @@ class TasksDetailsMixin:
    except sqlite3.Error: return
   if not row:return
   self.task_preview_task_id=row['id'];self.task_preview_title.configure(text=RLM+str(row['title']));due=self._task_date_text(row['due_date'])+(' · '+(' – '.join(x for x in (row['start_time'],row['end_time']) if x) if row['start_time'] or row['end_time'] else ''));priority_text={1:'عاجلة',2:'عادية',3:'منخفضة'}.get(row['priority'],'عادية');state_text='مكتملة' if row['completed_at'] else 'مفتوحة'
-  try: rec_text = f" · دورية: {row['recurrence']}" if row['recurrence'] and row['recurrence']!='لا يوجد' else ""
+  try:
+   rec_norm = core.normalize_preset(row['recurrence'])
+   rec_text = f" · دورية: {rec_norm}" if row['recurrence'] and rec_norm not in ('لا يوجد', 'بدون تكرار') else ""
   except Exception: rec_text = ""
   meta_lines = [
    RLM+f"المشروع: {row['project']}",
@@ -171,7 +173,7 @@ class TasksDetailsMixin:
   label('التاريخ:',3);datebox=ttk.Entry(card,textvariable=due,width=15,justify='center');datebox.grid(row=4,column=1,padx=5,pady=(0,4),sticky='e');ttk.Button(card,text=RLM+'🗓 اختر التاريخ',command=lambda:self._task_pick_date(due,initial_date,parent=dialog)).grid(row=4,column=0,padx=5,pady=(0,4),sticky='w');ttk.Button(card,text=RLM+'بدون موعد',command=lambda:due.set('')).grid(row=4,column=2,padx=12,pady=(0,4),sticky='e')
   label('الوقت (اختياري):',5);timebox=tk.Frame(card,bg=BG_PANEL);timebox.grid(row=6,column=0,columnspan=3,sticky='ew',padx=12,pady=(0,4));self._task_time_control(timebox,start,'من');self._task_time_control(timebox,end,'إلى')
   label('الأولوية:',7);ttk.Combobox(card,textvariable=priority,values=('عاجلة','عادية','منخفضة'),state='readonly',justify='right',style='Office.TCombobox').grid(row=8,column=1,columnspan=2,sticky='ew',padx=12,pady=(0,4))
-  label('التكرار:',7);ttk.Combobox(card,textvariable=recurrence,values=('لا يوجد','يومياً','أسبوعياً','شهرياً'),state='readonly',width=10,justify='right',style='Office.TCombobox').grid(row=8,column=0,sticky='ew',padx=12,pady=(0,4))
+  label('التكرار:',7);ttk.Combobox(card,textvariable=recurrence,values=('لا يوجد','يومياً','أسبوعياً','كل أسبوعين','شهرياً','سنوياً'),state='readonly',width=10,justify='right',style='Office.TCombobox').grid(row=8,column=0,sticky='ew',padx=12,pady=(0,4))
   label('تابعة لأي مشروع؟',9);projects=self._task_project_names();project_values=([proj_val] if project_locked and proj_val else [])+projects;project_values=list(dict.fromkeys(project_values));project_combo=ttk.Combobox(card,textvariable=project_var,values=project_values,state='disabled' if project_locked else 'readonly',justify='right',style='Office.TCombobox');project_combo.grid(row=10,column=0,columnspan=3,sticky='ew',padx=12,pady=(0,4))
   label('هاشتاجات المهمة:',11);ttk.Entry(card,textvariable=tags,justify='right').grid(row=12,column=0,columnspan=3,sticky='ew',padx=12,pady=(0,5))
   attachment_row=tk.Frame(card,bg=BG_PANEL);attachment_row.grid(row=13,column=0,columnspan=3,sticky='ew',padx=12,pady=4)

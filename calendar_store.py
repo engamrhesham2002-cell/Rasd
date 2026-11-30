@@ -364,8 +364,12 @@ def _event_item(row, calendar, occurrence, base_date):
     }
 
 
-def load_items(start_date, end_date, project=None):
-    """يجمع مهام المشروع ومواعيد التقويم في قائمة واحدة داخل نطاق الأيام."""
+def load_items(start_date, end_date, project=None, include_hidden_tasks=False):
+    """يجمع مهام المشروع ومواعيد التقويم في قائمة واحدة داخل نطاق الأيام.
+
+    include_hidden_tasks: تُستخدم في التنبيهات حتى لا يؤدي إخفاء تقويم «المهام»
+    إلى كتم تذكيرات المهام.
+    """
     ensure_calendar_schema()
     calendars = calendar_map()
     visible = {cid for cid, row in calendars.items() if int(row['visible'] or 0)}
@@ -374,7 +378,7 @@ def load_items(start_date, end_date, project=None):
     items = []
 
     tasks_cal = calendars.get(tasks_calendar_id())
-    if tasks_cal and tasks_cal['id'] in visible:
+    if tasks_cal and (include_hidden_tasks or tasks_cal['id'] in visible):
         sql = ('SELECT * FROM tasks WHERE due_date IS NOT NULL AND due_date<>\'\' AND ('
                '(due_date>=? AND due_date<?) OR (recurrence IS NOT NULL AND recurrence NOT IN (\'\',\'لا يوجد\')))')
         params = [start_date.isoformat(), (end_date + timedelta(days=1)).isoformat()]
@@ -462,6 +466,16 @@ def item_key(item):
     return f"{item.get('source')}:{item.get('id')}:{item['occurrence_date'].isoformat()}"
 
 
+def task_item_key(task_id, day=None):
+    """مفتاح تنبيه مهمة في يوم محدد، بنفس صيغة item_key (لمنع التنبيه المزدوج)."""
+    if day is None:
+        day = date.today()
+    if not isinstance(day, date):
+        day = date.fromisoformat(str(day)[:10])
+    return item_key({'source': 'task', 'id': f'task:{int(task_id)}',
+                     'occurrence_date': day})
+
+
 def move_item(item, new_date, new_start_minutes=None, new_end_minutes=None):
     """ينقل عنصر تقويم إلى يوم/وقت جديد مع الحفاظ على نوع المصدر."""
     new_date = new_date if isinstance(new_date, date) else date.fromisoformat(str(new_date)[:10])
@@ -546,7 +560,7 @@ def reminder_candidates(now=None):
     now = now or datetime.now()
     today = now.date()
     # نقرأ يومين: التذكير «قبل يوم» أو موعد بعد منتصف الليل بقليل يحتاج الغد أيضًا.
-    items = load_items(today, today + timedelta(days=1))
+    items = load_items(today, today + timedelta(days=1), include_hidden_tasks=True)
     ready = []
     for item in items:
         if item.get('completed'):
@@ -561,6 +575,8 @@ def reminder_candidates(now=None):
             continue
         start = item['start']
         minutes = (start - now).total_seconds() / 60.0
-        if 0 <= minutes <= reminder:
+        # هامش دقيقة بعد بداية الموعد حتى يعمل اختيار «عند الموعد» (0 دقيقة)
+        # مهما كانت الثانية التي وصلت فيها دورة الفحص.
+        if -1 <= minutes <= reminder:
             ready.append(item)
     return ready

@@ -1185,6 +1185,7 @@ PHRASES.extend([
     ('الأجندة · ', 'Agenda · '),
     ('الآن · ', 'Now · '),
     ('تذكير موعد', 'event reminder'),
+    ('تذكير مهمة', 'task reminder'),
     ('بعد ', 'in '),
     ('الأحد', 'Sunday'),
     ('الاثنين', 'Monday'),

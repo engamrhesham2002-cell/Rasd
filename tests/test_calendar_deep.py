@@ -403,6 +403,62 @@ class CalendarStoreTests(unittest.TestCase):
         finally:
             store.set_calendar_visible(calendar_id, True)
 
+    def test_reminder_at_time_not_missed_by_minute_tick(self):
+        calendar_id = self._calendar()
+        start = datetime(2026, 10, 10, 9, 0)
+        event_id = store.create_event(calendar_id, 'عند الموعد', start,
+                                      start + timedelta(hours=1), reminder_minutes=0)
+        self.created_events.append(event_id)
+        # دورة الفحص كل دقيقة، ووقتها لا يقع على الثانية صفر؛ يجب ألا يضيع التنبيه.
+        for moment in (start, start + timedelta(seconds=30), start + timedelta(seconds=59)):
+            candidates = {i.get('event_id') for i in store.reminder_candidates(moment)}
+            self.assertIn(event_id, candidates, moment)
+        late = {i.get('event_id') for i in store.reminder_candidates(start - timedelta(minutes=2))}
+        self.assertNotIn(event_id, late)
+
+    def test_task_reminder_when_tasks_calendar_hidden(self):
+        now = datetime(2026, 10, 10, 9, 0)
+        stamp = now.strftime('%Y-%m-%d %H:%M:%S')
+        with storage.connect() as c:
+            cursor = c.execute(
+                'INSERT INTO tasks(title,project,due_date,start_time,end_time,priority,'
+                'created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',
+                ('مهمة مخفية', 'مشروع', now.date().isoformat(), '09:05', '10:05',
+                 2, stamp, stamp))
+            task_id = cursor.lastrowid
+        self.created_tasks.append(task_id)
+        tasks_id = store.tasks_calendar_id()
+        store.set_calendar_visible(tasks_id, False)
+        try:
+            hidden = {i.get('task_id') for i in store.load_items(now.date(), now.date())}
+            self.assertNotIn(task_id, hidden)
+            candidates = {i.get('task_id') for i in store.reminder_candidates(now)}
+            self.assertIn(task_id, candidates)
+        finally:
+            store.set_calendar_visible(tasks_id, True)
+
+    def test_recurring_task_reminder_repeats_each_day(self):
+        first = date(2026, 10, 11)
+        stamp = '2026-10-11 08:00:00'
+        with storage.connect() as c:
+            cursor = c.execute(
+                'INSERT INTO tasks(title,project,due_date,start_time,end_time,priority,'
+                'recurrence,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)',
+                ('مهمة يومية تنبيه', 'مشروع', first.isoformat(), '09:00', '10:00', 2,
+                 'يومياً', stamp, stamp))
+            task_id = cursor.lastrowid
+        self.created_tasks.append(task_id)
+        day2 = first + timedelta(days=1)
+        ready = {i.get('task_id')
+                 for i in store.reminder_candidates(datetime.combine(day2, dtime(8, 50)))}
+        self.assertIn(task_id, ready)
+        not_yet = {i.get('task_id')
+                   for i in store.reminder_candidates(datetime.combine(day2, dtime(8, 30)))}
+        self.assertNotIn(task_id, not_yet)
+        occurrences = [i for i in store.load_items(first, day2)
+                       if i.get('task_id') == task_id]
+        self.assertEqual(len({store.item_key(i) for i in occurrences}), 2)
+
     def test_recurring_event_delete_and_override_persist(self):
         calendar_id = self._calendar()
         event_id = store.create_event(

@@ -1092,15 +1092,20 @@ class TasksCalendarMixin(CalendarDialogMixin):
                 when = 'كل اليوم'
             else:
                 minutes = int((item['start'] - now).total_seconds() // 60)
-                if minutes <= 0:
-                    when = f"الآن · {item['start'].strftime('%H:%M')}"
+                clock = item['start'].strftime('%H:%M')
+                if item['start'].date() > now.date():
+                    when = f"غداً · {clock}"
+                elif minutes <= 0:
+                    when = f"الآن · {clock}"
                 else:
-                    when = f"بعد {minutes} دقيقة · {item['start'].strftime('%H:%M')}"
+                    when = f"بعد {minutes} دقيقة · {clock}"
             message = f"{item.get('title') or ''}\n{when}"
             if item.get('calendar_name'):
-                message += f" · {item['calendar_name']}"
+                message += f" · {tr(item['calendar_name'])}"
+            alert = ('[ALERT // تذكير مهمة]' if item.get('source') == 'task'
+                     else '[ALERT // تذكير موعد]')
             try:
-                self._task_show_toast('[ALERT // تذكير موعد]', message)
+                self._task_show_toast(alert, message)
             except Exception:
                 pass
         if len(self.calendar_notified) > 800:

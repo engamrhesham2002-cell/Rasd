@@ -2,6 +2,7 @@
 from common import *
 from storage import *
 import calendar
+import calendar_store as calendar_store
 
 def next_recurring_date(due_date, recurrence):
  """يحسب تاريخ المهمة القادمة مع ضبط آخر الشهر (31 يناير -> 28/29 فبراير)."""
@@ -274,34 +275,53 @@ class TasksUtilsMixin:
   except sqlite3.Error:return False
 
  def _task_show_toast(self, title, message):
+  if not hasattr(self, '_active_toasts'): self._active_toasts = []
+  alive = []
+  for item in self._active_toasts:
+   try:
+    if item.winfo_exists(): alive.append(item)
+   except tk.TclError: pass
+  self._active_toasts = alive
   toast = tk.Toplevel(self)
   toast.overrideredirect(True)
   toast.attributes('-topmost', True)
   toast.configure(bg=BG_PANEL, highlightbackground=ACCENT_MATRIX, highlightthickness=1)
   tk.Label(toast, text=title, fg=ACCENT_MATRIX, bg=BG_PANEL, font=(TERM_FONT, 10, 'bold')).pack(anchor='e', padx=16, pady=(12, 2))
   tk.Label(toast, text=message, fg=FG_PRIMARY, bg=BG_PANEL, font=(TERM_FONT, 9), wraplength=250, justify='right').pack(anchor='e', padx=16, pady=(0, 12))
-  toast.update_idletasks();w, h = toast.winfo_width(), toast.winfo_height();x = self.winfo_screenwidth() - w - 25;y = self.winfo_screenheight() - h - 65;toast.geometry(f'{w}x{h}+{x}+{y}')
+  toast.update_idletasks();w, h = toast.winfo_width(), toast.winfo_height();x = self.winfo_screenwidth() - w - 25
+  # نكدّس التنبيهات فوق بعضها بدل أن تختفي خلف بعضها عند وصول أكثر من تنبيه معًا.
+  y = max(20, self.winfo_screenheight() - h - 65 - len(self._active_toasts) * (h + 8))
+  toast.geometry(f'{w}x{h}+{x}+{y}')
+  self._active_toasts.append(toast)
+  def close():
+   try: toast.destroy()
+   except tk.TclError: pass
+   try: self._active_toasts.remove(toast)
+   except ValueError: pass
   def fade(alpha):
    if alpha > 0:
-    toast.attributes('-alpha', alpha)
-    try: self.after(50, lambda: fade(alpha - 0.05))
+    try:
+     toast.attributes('-alpha', alpha)
+     self.after(50, lambda: fade(alpha - 0.05))
     except tk.TclError: pass
-   else:
-    try: toast.destroy()
-    except tk.TclError: pass
+   else: close()
   self.after(5000, lambda: fade(1.0))
 
  def _task_rollover_tick(self,token=None):
   if token is not None and token!=getattr(self,'task_rollover_token',None):return
   if not hasattr(self, 'notified_tasks'): self.notified_tasks = set()
+  if not hasattr(self, 'calendar_notified'): self.calendar_notified = set()
   now = datetime.now(); upcoming = now + timedelta(minutes=15);today_iso = now.date().isoformat(); up_time = upcoming.strftime('%H:%M')
   try:
    with connect() as c:
     tasks = c.execute('SELECT id, title FROM tasks WHERE completed_at IS NULL AND due_date=? AND start_time=?', (today_iso, up_time)).fetchall()
     for t in tasks:
-     if t['id'] not in self.notified_tasks:
-      self._task_show_toast("[ALERT // 15 MIN] مهمة تقترب", t['title'])
-      self.notified_tasks.add(t['id'])
+     # نفس مفتاح تنبيه التقويم: لا نكرر التنبيه إن أرسله فحص المواعيد للتو.
+     key = calendar_store.task_item_key(t['id'], today_iso)
+     if key in self.calendar_notified: continue
+     self.calendar_notified.add(key)
+     self.notified_tasks.add(t['id'])
+     self._task_show_toast("[ALERT // 15 MIN] مهمة تقترب", t['title'])
   except Exception: pass
   try: self._calendar_reminder_tick()
   except Exception: pass

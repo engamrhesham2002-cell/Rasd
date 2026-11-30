@@ -66,6 +66,27 @@ def pump(app, times=3):
         app.update()
 
 
+def toast_windows(app):
+    out = []
+    for win in app.winfo_children():
+        if not isinstance(win, tk.Toplevel):
+            continue
+        try:
+            if win.overrideredirect():
+                out.append(win)
+        except tk.TclError:
+            pass
+    return out
+
+
+def close_toasts(app):
+    for win in toast_windows(app):
+        try:
+            win.destroy()
+        except tk.TclError:
+            pass
+
+
 class FakeEvent:
     def __init__(self, widget, x, y, x_root=None, y_root=None):
         self.widget = widget
@@ -553,6 +574,123 @@ def test_english_single_occurrence(app):
     finally:
         i18n.set_language('ar')
         pump(app)
+
+
+@check('مهمة يومية من الواجهة الإنجليزية تُحفظ وتتكرر')
+def test_english_daily_task(app):
+    close_dialogs(app)
+    i18n.set_language('en')
+    try:
+        target = date(2026, 12, 23)
+        app._task_task_dialog(initial_date=target, project='مشروع تجريبي')
+        pump(app)
+        win = [w for w in dialogs(app)
+               if 'task' in str(w.title()).lower() or 'مهمة' in str(w.title())][0]
+        combos = walk(win, ttk.Combobox)
+        rec = next(c for c in combos if 'Daily' in tuple(c.cget('values')))
+        entries = [e for e in walk(win, ttk.Entry) if not isinstance(e, ttk.Combobox)]
+        set_entry(entries[0], 'English daily task')
+        rec.set('Daily')
+        pump(app)
+        save = [b for b in walk(win, tk.Button) + walk(win, ttk.Button)
+                if 'Save' in str(b.cget('text')) or 'حفظ' in str(b.cget('text'))][0]
+        save.invoke()
+        pump(app)
+        with store.connect() as c:
+            row = c.execute("SELECT * FROM tasks WHERE title='English daily task'").fetchone()
+        assert row is not None, 'لم تُحفظ المهمة'
+        assert row['recurrence'] == 'يومياً', row['recurrence']
+        items = [i for i in store.load_items(target, target + timedelta(days=2))
+                 if i.get('task_id') == row['id']]
+        assert len(items) == 3, len(items)
+        assert all(i['all_day'] for i in items), items
+        with store.connect() as c:
+            c.execute('DELETE FROM tasks WHERE id=?', (row['id'],))
+    finally:
+        i18n.set_language('ar')
+        pump(app)
+
+
+@check('التنبيهات تصل من المواعيد والمهام وتتكدس دون تكرار')
+def test_notifications(app):
+    close_dialogs(app)
+    close_toasts(app)
+    for attr in ('calendar_notified', 'notified_tasks'):
+        if hasattr(app, attr):
+            getattr(app, attr).clear()
+    now = datetime.now()
+    soon = (now + timedelta(minutes=5)).replace(second=0, microsecond=0)
+    fifteen = (now + timedelta(minutes=15)).replace(second=0, microsecond=0)
+    new_event('حدث تنبيه واجهة', soon, soon + timedelta(hours=1))
+    stamp = now.strftime('%Y-%m-%d %H:%M:%S')
+    task_ids = []
+
+    def add(title, start):
+        with store.connect() as c:
+            cursor = c.execute(
+                'INSERT INTO tasks(title,project,due_date,start_time,end_time,priority,'
+                'created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',
+                (title, 'مشروع تجريبي', date.today().isoformat(), start.strftime('%H:%M'),
+                 (start + timedelta(hours=1)).strftime('%H:%M'), 2, stamp, stamp))
+            task_ids.append(cursor.lastrowid)
+
+    add('مهمة تنبيه واجهة', soon)
+    add('مهمة تنبيه 15', fifteen)
+    try:
+        app._calendar_reminder_tick()
+        pump(app)
+        wins = toast_windows(app)
+        assert len(wins) >= 3, len(wins)
+        texts = [' / '.join(str(lbl.cget('text')) for lbl in walk(win, tk.Label))
+                 for win in wins]
+        joined = '\n'.join(texts)
+        assert 'حدث تنبيه واجهة' in joined, joined
+        assert 'مهمة تنبيه واجهة' in joined, joined
+        assert 'تذكير مهمة' in joined and 'تذكير موعد' in joined, joined
+        positions = {win.geometry() for win in wins}
+        assert len(positions) == len(wins), positions
+        before = len(wins)
+        app._task_rollover_tick()
+        pump(app)
+        after = len(toast_windows(app))
+        assert after == before, (before, after)
+    finally:
+        close_toasts(app)
+        with store.connect() as c:
+            for task_id in task_ids:
+                c.execute('DELETE FROM tasks WHERE id=?', (task_id,))
+
+
+@check('إخفاء تقويم المهام لا يكتم تنبيهات المهام')
+def test_hidden_tasks_reminders(app):
+    close_dialogs(app)
+    close_toasts(app)
+    if hasattr(app, 'calendar_notified'):
+        app.calendar_notified.clear()
+    now = datetime.now()
+    soon = (now + timedelta(minutes=5)).replace(second=0, microsecond=0)
+    stamp = now.strftime('%Y-%m-%d %H:%M:%S')
+    with store.connect() as c:
+        cursor = c.execute(
+            'INSERT INTO tasks(title,project,due_date,start_time,end_time,priority,'
+            'created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',
+            ('مهمة في تقويم مخفي', 'مشروع تجريبي', date.today().isoformat(),
+             soon.strftime('%H:%M'), (soon + timedelta(hours=1)).strftime('%H:%M'),
+             2, stamp, stamp))
+        task_id = cursor.lastrowid
+    tasks_id = store.tasks_calendar_id()
+    store.set_calendar_visible(tasks_id, False)
+    try:
+        app._calendar_reminder_tick()
+        pump(app)
+        joined = '\n'.join(' / '.join(str(lbl.cget('text')) for lbl in walk(win, tk.Label))
+                           for win in toast_windows(app))
+        assert 'مهمة في تقويم مخفي' in joined, joined
+    finally:
+        store.set_calendar_visible(tasks_id, True)
+        close_toasts(app)
+        with store.connect() as c:
+            c.execute('DELETE FROM tasks WHERE id=?', (task_id,))
 
 
 @check('المغادرة والتحديث الدوري لا يسببان أخطاء')

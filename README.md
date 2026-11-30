@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.45.3-00ff99?style=for-the-badge" alt="Version">
+  <img src="https://img.shields.io/badge/version-v0.45.4-00ff99?style=for-the-badge" alt="Version">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-00c8ff?style=for-the-badge" alt="Platform">
   <img src="https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python">
   <img src="https://img.shields.io/badge/UI-Arabic%20%2F%20English-ffb000?style=for-the-badge" alt="Arabic / English UI">
@@ -139,6 +139,16 @@
 - تحميل المكتبات الثقيلة (PDF/Excel/Word/CAD) عند الحاجة فقط، لبدء تشغيل أسرع.
 
 ---
+
+## الجديد في الإصدار v0.45.4
+
+- **التنبيهات تعمل فعليًا للمواعيد والمهام**: التنبيهات تظهر للأحداث المتكررة أيضًا في كل يوم من أيام السلسلة، وليس لظهورها الأول فقط.
+- **اختيار «عند الموعد» لم يعد يُفوَّت**: تذكير وقت البدء يعمل مهما كانت الثانية التي وصلت فيها دورة الفحص كل دقيقة.
+- **لا تنبيه مزدوج للمهمة**: كان تنبيه المهمة قد يظهر مرتين في الدقيقة الخامسة عشرة قبل موعدها؛ أصبح لكل مهمة تنبيه واحد.
+- **التنبيهات تتكدّس بدل الاختفاء**: عند وصول أكثر من تنبيه في نفس اللحظة تظهر جميعها فوق بعضها بشكل مقروء.
+- **إخفاء تقويم «المهام» لا يكتم تذكيراته**: التنبيهات تظل تصل حتى لو كان التقويم مخفيًا من العرض.
+- **تنبيهات أوضح**: عنوان «تذكير مهمة» للمهام بدل «تذكير موعد»، ومواعيد الغد تظهر «غداً · 09:00» بدل عدد دقائق كبير، مع ترجمة اسم التقويم في الواجهة الإنجليزية.
+- **تكرار المهام متكامل**: خيارات التكرار في نافذة المهمة أصبحت مثل التقويم (يومياً، أسبوعياً، كل أسبوعين، شهرياً، سنوياً).
 
 ## الجديد في الإصدار v0.45.3
 
@@ -316,7 +326,7 @@ winget install -e --id NSIS.NSIS
 وبعدها من مجلد المشروع:
 
 ```bat
-makensis /DAPP_VERSION=0.45.3 build_installer.nsi
+makensis /DAPP_VERSION=0.45.4 build_installer.nsi
 ```
 
 الناتج:

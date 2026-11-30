@@ -1324,6 +1324,15 @@ EN.update({
     '✓ اختيار المحدد': '✓ Select Chosen',
     'اسم الشجرة:': 'Tree Name:',
     'اختر الملفات للربط (داخل المشروع)': 'Select Files to Link (Inside Project)',
+    'اختر ملفًا أو أكثر': 'Select one or more files',
+    'اختر الملف الجذري للشجرة': 'Select Tree Root File',
+    'اختر الملفات المرتبطة': 'Select Linked Files',
+    'الملفات المختارة': 'Selected files',
+    '× مسح التحديد': '× Clear selection',
+    'انقر على أي ملف لتحديده، ويمكنك التنقل بين المجلدات لاختيار ملفات أخرى.':
+        'Click any file to select it; navigate across folders to pick more files.',
+    'انقر مرتين على أي مجلد للدخول، واختر الملف المطلوب.':
+        'Double-click any folder to open, then select the file.',
     'مستند Word:': 'Word Doc:',
     '[نص سريع]': '[Fast Text]',
     '[عرض Word]': '[Word View]',

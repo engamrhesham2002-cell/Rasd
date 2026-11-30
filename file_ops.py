@@ -620,17 +620,17 @@ class FileOpsMixin:
 
   owner = parent or self
   win = tk.Toplevel(owner)
-  win.title(title or tr('اختيار ملفات من المشروع'))
+  win.title(tr(title) if title else tr('اختيار ملفات من المشروع'))
   win.transient(owner)
   win.configure(bg=BG_VOID)
-  win.geometry('700x480')
-  win.minsize(560, 380)
+  win.geometry('760x560')
+  win.minsize(620, 460)
 
-  state = {'dir': start, 'back': [], 'result': []}
+  state = {'dir': start, 'back': [], 'result': [], 'bag': OrderedDict()}
 
   # شريط التنقل والمسار النسبي داخل المشروع
   nav = tk.Frame(win, bg=BG_HEADER, highlightbackground=BORDER_DIM, highlightthickness=1)
-  nav.pack(fill='x', padx=10, pady=(10, 4))
+  nav.pack(side='top', fill='x', padx=10, pady=(10, 4))
   nav_btns = tk.Frame(nav, bg=BG_HEADER)
   nav_btns._rasd_no_side_mirror = True
   nav_btns.pack(side='left', padx=6, pady=4)
@@ -652,7 +652,7 @@ class FileOpsMixin:
 
   # شريط البحث داخل المجلد الحالي
   sbar = tk.Frame(win, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
-  sbar.pack(fill='x', padx=10, pady=(0, 4))
+  sbar.pack(side='top', fill='x', padx=10, pady=(0, 4))
   tk.Label(sbar, text='⌕ ' + tr('تصفية المجلد:'), bg=BG_PANEL, fg=FG_MUTED,
            font=(TERM_FONT, 8, 'bold')).pack(side='right', padx=(8, 4), pady=4)
   q_var = tk.StringVar()
@@ -663,34 +663,65 @@ class FileOpsMixin:
   q_ent._rasd_no_translate = True
   q_ent.pack(side='right', fill='x', expand=True, padx=4, pady=4, ipady=2)
 
+  # الشريط السفلي للأزرار يُثبّت أولًا من الأسفل حتى لا يختفي أبدًا عند صغر النافذة
+  foot = tk.Frame(win, bg=BG_VOID)
+  foot.pack(side='bottom', fill='x', padx=10, pady=(4, 10))
+
+  bag_bar = tk.Frame(win, bg=BG_HEADER, highlightbackground=BORDER_DIM, highlightthickness=1)
+  bag_bar.pack(side='bottom', fill='x', padx=10, pady=(2, 2))
+  bag_lbl_var = tk.StringVar(value='')
+  bag_lbl_var._rasd_no_translate = True
+  tk.Label(bag_bar, textvariable=bag_lbl_var, bg=BG_HEADER, fg=ACCENT_MATRIX,
+           font=(TERM_FONT, 8, 'bold'), anchor='e', wraplength=600, justify='right' if is_rtl() else 'left').pack(
+   side='right' if is_rtl() else 'left', fill='x', expand=True, padx=8, pady=4
+  )
+  clear_bag_btn = tk.Button(
+   bag_bar, text=RLM + '× مسح التحديد',
+   bg=BG_PANEL, fg=ACCENT_DANGER, activebackground=BG_HOVER, activeforeground=ACCENT_DANGER,
+   relief='solid', borderwidth=1, font=(TERM_FONT, 8), padx=8, pady=2, cursor='hand2'
+  )
+  clear_bag_btn.pack(side='left' if is_rtl() else 'right', padx=6, pady=3)
+
   # قائمة الملفات والمجلدات المصغرة
   list_wrap = tk.Frame(win, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
-  list_wrap.pack(fill='both', expand=True, padx=10, pady=4)
+  list_wrap.pack(side='top', fill='both', expand=True, padx=10, pady=4)
   list_wrap.grid_rowconfigure(0, weight=1)
   list_wrap.grid_columnconfigure(0, weight=1)
 
   tv = ttk.Treeview(
    list_wrap,
-   columns=('name', 'type', 'size'),
+   columns=('mark', 'name', 'type', 'size'),
    show='tree headings',
    selectmode='extended' if multiple else 'browse',
   )
   tv.heading('#0', text='')
+  tv.heading('mark', text='✓')
   tv.heading('name', text='الاسم')
   tv.heading('type', text='النوع')
   tv.heading('size', text='الحجم')
-  tv.column('#0', width=32, minwidth=32, stretch=False, anchor='center')
+  tv.column('#0', width=56, minwidth=56, stretch=False, anchor='center')
+  tv.column('mark', width=36, minwidth=36, stretch=False, anchor='center')
   tv.column('name', width=360, anchor='e')
-  tv.column('type', width=110, anchor='center')
+  tv.column('type', width=105, anchor='center')
   tv.column('size', width=90, anchor='center')
+  tv.tag_configure('picked', background=BG_SELECTED, foreground=ACCENT_MATRIX)
   tv.grid(row=0, column=0, sticky='nsew')
   ybar = ttk.Scrollbar(list_wrap, orient='vertical', command=tv.yview)
   tv.configure(yscrollcommand=ybar.set)
   ybar.grid(row=0, column=1, sticky='ns')
 
-  info_var = tk.StringVar(value='')
-  info_var._rasd_no_translate = True
-  tk.Label(win, textvariable=info_var, bg=BG_VOID, fg=FG_MUTED, font=(TERM_FONT, 8), anchor='e').pack(fill='x', padx=12)
+  def _update_sel_info(_e=None):
+   cnt = len(state['bag'])
+   if multiple:
+    if cnt:
+     names = ', '.join(Path(p).name for p in list(state['bag'].values())[:5])
+     more = f' (+{cnt - 5})' if cnt > 5 else ''
+     bag_lbl_var.set(f"{tr('الملفات المختارة')} ({cnt}): {names}{more}")
+    else:
+     bag_lbl_var.set(tr('انقر على أي ملف لتحديده، ويمكنك التنقل بين المجلدات لاختيار ملفات أخرى.'))
+    confirm_btn.configure(text=RLM + (f"{tr('✓ اختيار المحدد')} ({cnt})" if cnt else tr('✓ اختيار المحدد')))
+   else:
+    bag_lbl_var.set(tr('انقر مرتين على أي مجلد للدخول، واختر الملف المطلوب.'))
 
   def _load_dir(target_dir, push_back=True):
    try:
@@ -738,29 +769,69 @@ class FileOpsMixin:
 
    for d in dirs:
     img = self.file_icon_image(str(d)) if hasattr(self, 'file_icon_image') else ''
-    tv.insert('', 'end', iid=str(d), image=img, values=(d.name, tr('مجلد'), '—'), tags=('dir',))
+    tv.insert('', 'end', iid=str(d), image=img, values=('', f'  {d.name}', tr('مجلد'), '—'), tags=('dir',))
    for f in files:
     img = self.file_icon_image(str(f)) if hasattr(self, 'file_icon_image') else ''
     try:
      sz = sizefmt(f.stat().st_size)
     except OSError:
      sz = '—'
-    tv.insert('', 'end', iid=str(f), image=img, values=(f.name, f.suffix.lower() or tr('ملف'), sz), tags=('file',))
+    key = os.path.normcase(str(f.resolve()))
+    picked = key in state['bag']
+    tv.insert(
+     '', 'end', iid=str(f), image=img,
+     values=('[✓]' if picked else '[ ]', f'  {f.name}', f.suffix.lower() or tr('ملف'), sz),
+     tags=('picked',) if picked else ('file',),
+    )
    _update_sel_info()
 
-  def _update_sel_info(_e=None):
-   chosen_files = [Path(iid) for iid in tv.selection() if Path(iid).is_file()]
-   if chosen_files:
-    info_var.set(f"{len(chosen_files)} {tr('ملف محدد')}")
+  def _toggle_file_in_bag(file_path):
+   res = str(Path(file_path).resolve())
+   key = os.path.normcase(res)
+   if key in state['bag']:
+    state['bag'].pop(key, None)
+    picked = False
    else:
-    info_var.set(tr('انقر مرتين على أي مجلد للدخول، وحدد الملفات المطلوبة.'))
+    state['bag'][key] = res
+    picked = True
+   iid = str(file_path)
+   if tv.exists(iid):
+    vals = list(tv.item(iid, 'values'))
+    if vals:
+     vals[0] = '[✓]' if picked else '[ ]'
+     tv.item(iid, values=vals, tags=('picked',) if picked else ('file',))
+   _update_sel_info()
+
+  def _on_click(event):
+   if not multiple:
+    return
+   iid = tv.identify_row(event.y)
+   if not iid:
+    return
+   p = Path(iid)
+   if p.is_file():
+    _toggle_file_in_bag(p)
+
+  def _clear_bag():
+   state['bag'].clear()
+   for iid in tv.get_children():
+    if Path(iid).is_file():
+     vals = list(tv.item(iid, 'values'))
+     if vals:
+      vals[0] = '[ ]'
+      tv.item(iid, values=vals, tags=('file',))
+   _update_sel_info()
+
+  clear_bag_btn.configure(command=_clear_bag)
+  if not multiple:
+   clear_bag_btn.pack_forget()
 
   def _go_back():
    if state['back']:
     _load_dir(state['back'].pop(), push_back=False)
 
   def _go_up():
-   if state['dir'] != proj_root and state['dir'].parent.is_relative_to(proj_root) or state['dir'].parent == proj_root:
+   if state['dir'] != proj_root and (state['dir'].parent.is_relative_to(proj_root) or state['dir'].parent == proj_root):
     _load_dir(state['dir'].parent)
 
   btn_back.configure(command=_go_back)
@@ -768,10 +839,19 @@ class FileOpsMixin:
   btn_home.configure(command=lambda: _load_dir(proj_root))
   btn_ref.configure(command=_populate_list)
   q_var.trace_add('write', _populate_list)
-  tv.bind('<<TreeviewSelect>>', _update_sel_info)
+  tv.bind('<ButtonRelease-1>', _on_click)
 
   def _confirm():
-   sel = [str(Path(iid).resolve()) for iid in tv.selection() if Path(iid).is_file()]
+   if multiple:
+    if not state['bag']:
+     for iid in tv.selection():
+      p = Path(iid)
+      if p.is_file():
+       res = str(p.resolve())
+       state['bag'][os.path.normcase(res)] = res
+    sel = list(state['bag'].values())
+   else:
+    sel = [str(Path(iid).resolve()) for iid in tv.selection() if Path(iid).is_file()]
    if not sel:
     messagebox.showwarning('تنبيه', 'اختر ملفًا واحدًا على الأقل.', parent=win)
     return
@@ -785,17 +865,16 @@ class FileOpsMixin:
    p = Path(sel[0])
    if p.is_dir():
     _load_dir(p)
-   elif p.is_file():
+   elif p.is_file() and not multiple:
     state['result'] = [str(p.resolve())]
     win.destroy()
 
   tv.bind('<Double-1>', _on_dbl)
 
-  foot = tk.Frame(win, bg=BG_VOID)
-  foot.pack(fill='x', padx=10, pady=(4, 10))
-  tk.Button(foot, text=RLM + '✓ اختيار المحدد', command=_confirm, bg=BG_HEADER, fg=ACCENT_MATRIX,
-            activebackground=ACCENT_MATRIX, activeforeground=BG_VOID, relief='solid', borderwidth=1,
-            font=(TERM_FONT, 9, 'bold'), padx=14, pady=4, cursor='hand2').pack(side='left')
+  confirm_btn = tk.Button(foot, text=RLM + '✓ اختيار المحدد', command=_confirm, bg=BG_HEADER, fg=ACCENT_MATRIX,
+                          activebackground=ACCENT_MATRIX, activeforeground=BG_VOID, relief='solid', borderwidth=1,
+                          font=(TERM_FONT, 9, 'bold'), padx=14, pady=5, cursor='hand2')
+  confirm_btn.pack(side='left')
   ttk.Button(foot, text=RLM + 'إلغاء', command=win.destroy).pack(side='right')
 
   _load_dir(start, push_back=False)

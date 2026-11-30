@@ -803,6 +803,8 @@ class FileOpsMixin:
   x = owner.winfo_rootx() + max(20, (owner.winfo_width() - win.winfo_width()) // 2)
   y = owner.winfo_rooty() + max(20, (owner.winfo_height() - win.winfo_height()) // 2)
   win.geometry(f'+{x}+{y}')
+  win.lift()
+  win.focus_force()
   win.grab_set()
   win.wait_window()
   if multiple:
@@ -823,7 +825,7 @@ class FileOpsMixin:
 
   win = tk.Toplevel(self); win.title('إدارة ربط الملفات'); win.transient(self); win.resizable(False, False); win.configure(bg=BG_VOID)
   tk.Label(win, text='[ <-> ربط الملفات بشجرة العلاقات ]', bg=BG_VOID, fg=ACCENT_MATRIX, font=(TERM_FONT, 12, 'bold')).pack(anchor='e', padx=16, pady=(14, 4))
-  sub_lbl = tk.Label(win, text=f'{path.name}', bg=BG_VOID, fg=ACCENT_CYAN, font=(TERM_FONT, 9, 'bold'), justify='right')
+  sub_lbl = tk.Label(win, text=f'\u200e{path.name}\u200e', bg=BG_VOID, fg=ACCENT_CYAN, font=(TERM_FONT, 9, 'bold'), justify='right')
   sub_lbl._rasd_no_translate = True
   sub_lbl.pack(anchor='e', padx=16, pady=(0, 2))
   tk.Label(win, text='أي ملف تربطه هنا يُحفظ مباشرةً في شجرة الملفات المرتبطة ويظهر في شريط المعاينة.', bg=BG_VOID, fg=FG_MUTED, font=(TERM_FONT, 8), justify='right').pack(anchor='e', padx=16, pady=(0, 8))
@@ -831,29 +833,46 @@ class FileOpsMixin:
   # اختيار الشجرة ونوع العلاقة عند إضافة رابط جديد
   opts = tk.Frame(win, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
   opts.pack(fill='x', padx=16, pady=(0, 6))
-  opts.grid_columnconfigure(0, weight=1)
+  col_lbl = 1 if is_rtl() else 0
+  col_inp = 0 if is_rtl() else 1
+  opts.grid_columnconfigure(col_inp, weight=1)
 
   tree_choices = []  # [(tree_id or '__new__', display_label)]
   tree_var = tk.StringVar()
   tree_var._rasd_no_translate = True
-  tk.Label(opts, text=RLM + 'الشجرة:', bg=BG_PANEL, fg=FG_PRIMARY, font=(TERM_FONT, 8, 'bold')).grid(row=0, column=1, sticky='e', padx=8, pady=(6, 4))
+  tk.Label(opts, text=RLM + 'الشجرة:', bg=BG_PANEL, fg=FG_PRIMARY, font=(TERM_FONT, 8, 'bold')).grid(row=0, column=col_lbl, sticky='e', padx=8, pady=(6, 4))
   tree_cb = ttk.Combobox(opts, textvariable=tree_var, state='readonly', width=34, justify='right', style='Office.TCombobox')
   tree_cb._rasd_no_translate = True
-  tree_cb.grid(row=0, column=0, sticky='ew', padx=(8, 4), pady=(6, 4))
+  tree_cb.grid(row=0, column=col_inp, sticky='ew', padx=8, pady=(6, 4))
 
-  tk.Label(opts, text=RLM + 'اسم الشجرة:', bg=BG_PANEL, fg=ACCENT_AMBER, font=(TERM_FONT, 8, 'bold')).grid(row=1, column=1, sticky='e', padx=8, pady=4)
+  tk.Label(opts, text=RLM + 'اسم الشجرة:', bg=BG_PANEL, fg=ACCENT_AMBER, font=(TERM_FONT, 8, 'bold')).grid(row=1, column=col_lbl, sticky='e', padx=8, pady=4)
+  name_row = tk.Frame(opts, bg=BG_PANEL)
+  name_row.grid(row=1, column=col_inp, sticky='ew', padx=8, pady=4)
   tree_name_var = tk.StringVar(value=f'شجرة {path.stem}')
   tree_name_var._rasd_no_translate = True
-  tree_name_ent = tk.Entry(opts, textvariable=tree_name_var, bg=BG_VOID, fg=FG_PRIMARY,
+  tree_name_ent = tk.Entry(name_row, textvariable=tree_name_var, bg=BG_VOID, fg=FG_PRIMARY,
                            insertbackground=ACCENT_MATRIX, relief='solid', borderwidth=1,
                            font=(TERM_FONT, 9), justify='right')
   tree_name_ent._rasd_no_translate = True
-  tree_name_ent.grid(row=1, column=0, sticky='ew', padx=(8, 4), pady=4, ipady=3)
+  tree_name_ent._rasd_no_side_mirror = True
+  tree_name_ent.pack(side='right' if is_rtl() else 'left', fill='x', expand=True, ipady=3)
+  clear_name_btn = tk.Button(
+   name_row, text='×',
+   command=lambda: (tree_name_var.set(''), tree_name_ent.focus_set()),
+   bg=BG_HEADER, fg=FG_MUTED, activebackground=BG_HOVER, activeforeground=ACCENT_DANGER,
+   relief='solid', borderwidth=1, font=(TERM_FONT, 9, 'bold'), padx=6, pady=1, cursor='hand2'
+  )
+  clear_name_btn._rasd_no_side_mirror = True
+  clear_name_btn.pack(side='left' if is_rtl() else 'right', padx=(0, 4) if is_rtl() else (4, 0))
+  tree_name_ent.bind('<FocusIn>', lambda _e: tree_name_ent.after_idle(lambda: (
+   tree_name_ent.selection_range(0, 'end'),
+   tree_name_ent.icursor('end'),
+  ) if tree_name_ent.winfo_exists() else None))
 
-  tk.Label(opts, text=RLM + 'نوع العلاقة:', bg=BG_PANEL, fg=FG_PRIMARY, font=(TERM_FONT, 8, 'bold')).grid(row=2, column=1, sticky='e', padx=8, pady=(4, 6))
+  tk.Label(opts, text=RLM + 'نوع العلاقة:', bg=BG_PANEL, fg=FG_PRIMARY, font=(TERM_FONT, 8, 'bold')).grid(row=2, column=col_lbl, sticky='e', padx=8, pady=(4, 6))
   rel_var = tk.StringVar(value=rstore.DEFAULT_RELATION)
   rel_cb = ttk.Combobox(opts, textvariable=rel_var, values=rstore.RELATION_TYPES, width=34, justify='right', style='Office.TCombobox')
-  rel_cb.grid(row=2, column=0, sticky='ew', padx=(8, 4), pady=(4, 6))
+  rel_cb.grid(row=2, column=col_inp, sticky='ew', padx=8, pady=(4, 6))
 
   def _sync_tree_name_from_combo(_e=None):
    ci = tree_cb.current()

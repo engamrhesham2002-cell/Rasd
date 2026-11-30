@@ -321,6 +321,7 @@ class FileOpsMixin:
   if len(selected) == 1:
    if p.is_dir(): menu.add_command(label='📂 فتح المجلد', command=lambda: self.navigate_to(p))
    else: menu.add_command(label='📄 فتح الملف', command=lambda: self.open_file(p))
+   menu.add_command(label='📁 فتح المسار في ويندوز', command=lambda fp=p: self.reveal_path_in_windows(fp))
    menu.add_command(label='✏️ إعادة تسمية (F2)', command=lambda: self.rename_selected_path(tree))
    menu.add_separator()
 
@@ -586,6 +587,228 @@ class FileOpsMixin:
 
   threading.Thread(target=_copy_worker, daemon=True).start()
 
+ def reveal_path_in_windows(self, path):
+  """يفتح مستكشف ويندوز مباشرةً على مسار الملف أو المجلد المحدد."""
+  try:
+   p = Path(path).resolve()
+   if not p.exists():
+    messagebox.showwarning('غير موجود', f'المسار غير موجود على الجهاز:\n{p}', parent=self)
+    return
+   if p.is_file() and os.name == 'nt':
+    subprocess.Popen(['explorer', '/select,', str(p)])
+   else:
+    os.startfile(str(p))
+  except Exception as err:
+   messagebox.showerror('تعذر فتح المسار', str(err), parent=self)
+
+ def pick_project_files_dialog(self, parent=None, initial_dir=None, multiple=True, title=None):
+  """مستكشف ملفات مصغّر داخل نافذة راصد، محصور بالكامل داخل مجلد المشروع الحالي في Log."""
+  proj_root = Path(getattr(self, 'root', None) or (LOG / str(getattr(self, 'project', '') or ''))).resolve()
+  if not proj_root.is_dir():
+   return [] if multiple else ''
+
+  start = proj_root
+  if initial_dir:
+   try:
+    cand = Path(initial_dir).resolve()
+    if cand.is_file():
+     cand = cand.parent
+    if cand.is_dir() and (cand == proj_root or cand.is_relative_to(proj_root)):
+     start = cand
+   except (OSError, ValueError):
+    start = proj_root
+
+  owner = parent or self
+  win = tk.Toplevel(owner)
+  win.title(title or tr('اختيار ملفات من المشروع'))
+  win.transient(owner)
+  win.configure(bg=BG_VOID)
+  win.geometry('700x480')
+  win.minsize(560, 380)
+
+  state = {'dir': start, 'back': [], 'result': []}
+
+  # شريط التنقل والمسار النسبي داخل المشروع
+  nav = tk.Frame(win, bg=BG_HEADER, highlightbackground=BORDER_DIM, highlightthickness=1)
+  nav.pack(fill='x', padx=10, pady=(10, 4))
+  nav_btns = tk.Frame(nav, bg=BG_HEADER)
+  nav_btns._rasd_no_side_mirror = True
+  nav_btns.pack(side='left', padx=6, pady=4)
+
+  btn_back = ttk.Button(nav_btns, text='←', width=3)
+  btn_up = ttk.Button(nav_btns, text='↑', width=3)
+  btn_home = ttk.Button(nav_btns, text='⌂', width=3)
+  btn_ref = ttk.Button(nav_btns, text='↻', width=3)
+  for b in (btn_back, btn_up, btn_home, btn_ref):
+   b._rasd_no_side_mirror = True
+   b.pack(side='left', padx=1)
+
+  crumb_var = tk.StringVar()
+  crumb_var._rasd_no_translate = True
+  crumb_lbl = tk.Label(nav, textvariable=crumb_var, bg=BG_HEADER, fg=ACCENT_CYAN,
+                       font=(TERM_FONT, 9, 'bold'), anchor='e')
+  crumb_lbl._rasd_no_translate = True
+  crumb_lbl.pack(side='right', fill='x', expand=True, padx=8)
+
+  # شريط البحث داخل المجلد الحالي
+  sbar = tk.Frame(win, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
+  sbar.pack(fill='x', padx=10, pady=(0, 4))
+  tk.Label(sbar, text='⌕ ' + tr('تصفية المجلد:'), bg=BG_PANEL, fg=FG_MUTED,
+           font=(TERM_FONT, 8, 'bold')).pack(side='right', padx=(8, 4), pady=4)
+  q_var = tk.StringVar()
+  q_var._rasd_no_translate = True
+  q_ent = tk.Entry(sbar, textvariable=q_var, bg=BG_VOID, fg=FG_PRIMARY,
+                   insertbackground=ACCENT_MATRIX, relief='solid', borderwidth=1,
+                   font=(TERM_FONT, 9), justify='right')
+  q_ent._rasd_no_translate = True
+  q_ent.pack(side='right', fill='x', expand=True, padx=4, pady=4, ipady=2)
+
+  # قائمة الملفات والمجلدات المصغرة
+  list_wrap = tk.Frame(win, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
+  list_wrap.pack(fill='both', expand=True, padx=10, pady=4)
+  list_wrap.grid_rowconfigure(0, weight=1)
+  list_wrap.grid_columnconfigure(0, weight=1)
+
+  tv = ttk.Treeview(
+   list_wrap,
+   columns=('name', 'type', 'size'),
+   show='tree headings',
+   selectmode='extended' if multiple else 'browse',
+  )
+  tv.heading('#0', text='')
+  tv.heading('name', text='الاسم')
+  tv.heading('type', text='النوع')
+  tv.heading('size', text='الحجم')
+  tv.column('#0', width=32, minwidth=32, stretch=False, anchor='center')
+  tv.column('name', width=360, anchor='e')
+  tv.column('type', width=110, anchor='center')
+  tv.column('size', width=90, anchor='center')
+  tv.grid(row=0, column=0, sticky='nsew')
+  ybar = ttk.Scrollbar(list_wrap, orient='vertical', command=tv.yview)
+  tv.configure(yscrollcommand=ybar.set)
+  ybar.grid(row=0, column=1, sticky='ns')
+
+  info_var = tk.StringVar(value='')
+  info_var._rasd_no_translate = True
+  tk.Label(win, textvariable=info_var, bg=BG_VOID, fg=FG_MUTED, font=(TERM_FONT, 8), anchor='e').pack(fill='x', padx=12)
+
+  def _load_dir(target_dir, push_back=True):
+   try:
+    td = Path(target_dir).resolve()
+    if td != proj_root and not td.is_relative_to(proj_root):
+     td = proj_root
+   except (OSError, ValueError):
+    td = proj_root
+   if push_back and state['dir'] != td:
+    state['back'].append(state['dir'])
+   state['dir'] = td
+
+   try:
+    rel = td.relative_to(proj_root).as_posix()
+   except ValueError:
+    rel = '.'
+   proj_name = getattr(self, 'project', '') or proj_root.name
+   crumb_var.set(f"{proj_name} / {tr('المجلد الرئيسي') if rel == '.' else rel}")
+   btn_up.configure(state='disabled' if td == proj_root else 'normal')
+   btn_back.configure(state='normal' if state['back'] else 'disabled')
+   _populate_list()
+
+  def _populate_list(*_):
+   for iid in tv.get_children():
+    tv.delete(iid)
+   cur = state['dir']
+   flt = q_var.get().strip().casefold()
+   try:
+    entries = list(cur.iterdir())
+   except OSError:
+    entries = []
+   dirs = []
+   files = []
+   for ent in entries:
+    if ent.name.startswith('.'):
+     continue
+    if flt and flt not in ent.name.casefold():
+     continue
+    if ent.is_dir():
+     dirs.append(ent)
+    elif ent.is_file() and not is_task_internal_artifact(ent):
+     files.append(ent)
+   dirs.sort(key=lambda x: x.name.casefold())
+   files.sort(key=lambda x: x.name.casefold())
+
+   for d in dirs:
+    img = self.file_icon_image(str(d)) if hasattr(self, 'file_icon_image') else ''
+    tv.insert('', 'end', iid=str(d), image=img, values=(d.name, tr('مجلد'), '—'), tags=('dir',))
+   for f in files:
+    img = self.file_icon_image(str(f)) if hasattr(self, 'file_icon_image') else ''
+    try:
+     sz = sizefmt(f.stat().st_size)
+    except OSError:
+     sz = '—'
+    tv.insert('', 'end', iid=str(f), image=img, values=(f.name, f.suffix.lower() or tr('ملف'), sz), tags=('file',))
+   _update_sel_info()
+
+  def _update_sel_info(_e=None):
+   chosen_files = [Path(iid) for iid in tv.selection() if Path(iid).is_file()]
+   if chosen_files:
+    info_var.set(f"{len(chosen_files)} {tr('ملف محدد')}")
+   else:
+    info_var.set(tr('انقر مرتين على أي مجلد للدخول، وحدد الملفات المطلوبة.'))
+
+  def _go_back():
+   if state['back']:
+    _load_dir(state['back'].pop(), push_back=False)
+
+  def _go_up():
+   if state['dir'] != proj_root and state['dir'].parent.is_relative_to(proj_root) or state['dir'].parent == proj_root:
+    _load_dir(state['dir'].parent)
+
+  btn_back.configure(command=_go_back)
+  btn_up.configure(command=_go_up)
+  btn_home.configure(command=lambda: _load_dir(proj_root))
+  btn_ref.configure(command=_populate_list)
+  q_var.trace_add('write', _populate_list)
+  tv.bind('<<TreeviewSelect>>', _update_sel_info)
+
+  def _confirm():
+   sel = [str(Path(iid).resolve()) for iid in tv.selection() if Path(iid).is_file()]
+   if not sel:
+    messagebox.showwarning('تنبيه', 'اختر ملفًا واحدًا على الأقل.', parent=win)
+    return
+   state['result'] = sel if multiple else [sel[0]]
+   win.destroy()
+
+  def _on_dbl(_e=None):
+   sel = tv.selection()
+   if not sel:
+    return
+   p = Path(sel[0])
+   if p.is_dir():
+    _load_dir(p)
+   elif p.is_file():
+    state['result'] = [str(p.resolve())]
+    win.destroy()
+
+  tv.bind('<Double-1>', _on_dbl)
+
+  foot = tk.Frame(win, bg=BG_VOID)
+  foot.pack(fill='x', padx=10, pady=(4, 10))
+  tk.Button(foot, text=RLM + '✓ اختيار المحدد', command=_confirm, bg=BG_HEADER, fg=ACCENT_MATRIX,
+            activebackground=ACCENT_MATRIX, activeforeground=BG_VOID, relief='solid', borderwidth=1,
+            font=(TERM_FONT, 9, 'bold'), padx=14, pady=4, cursor='hand2').pack(side='left')
+  ttk.Button(foot, text=RLM + 'إلغاء', command=win.destroy).pack(side='right')
+
+  _load_dir(start, push_back=False)
+  win.update_idletasks()
+  x = owner.winfo_rootx() + max(20, (owner.winfo_width() - win.winfo_width()) // 2)
+  y = owner.winfo_rooty() + max(20, (owner.winfo_height() - win.winfo_height()) // 2)
+  win.geometry(f'+{x}+{y}')
+  win.grab_set()
+  win.wait_window()
+  if multiple:
+   return state['result']
+  return state['result'][0] if state['result'] else ''
+
  def manage_file_links(self, path):
   import relation_store as rstore
   path = Path(path).resolve()
@@ -613,15 +836,38 @@ class FileOpsMixin:
   tree_choices = []  # [(tree_id or '__new__', display_label)]
   tree_var = tk.StringVar()
   tree_var._rasd_no_translate = True
-  tk.Label(opts, text=RLM + 'الشجرة:', bg=BG_PANEL, fg=FG_PRIMARY, font=(TERM_FONT, 8, 'bold')).grid(row=0, column=1, sticky='e', padx=8, pady=6)
+  tk.Label(opts, text=RLM + 'الشجرة:', bg=BG_PANEL, fg=FG_PRIMARY, font=(TERM_FONT, 8, 'bold')).grid(row=0, column=1, sticky='e', padx=8, pady=(6, 4))
   tree_cb = ttk.Combobox(opts, textvariable=tree_var, state='readonly', width=34, justify='right', style='Office.TCombobox')
   tree_cb._rasd_no_translate = True
-  tree_cb.grid(row=0, column=0, sticky='ew', padx=(8, 4), pady=6)
+  tree_cb.grid(row=0, column=0, sticky='ew', padx=(8, 4), pady=(6, 4))
 
-  tk.Label(opts, text=RLM + 'نوع العلاقة:', bg=BG_PANEL, fg=FG_PRIMARY, font=(TERM_FONT, 8, 'bold')).grid(row=1, column=1, sticky='e', padx=8, pady=(0, 6))
+  tk.Label(opts, text=RLM + 'اسم الشجرة:', bg=BG_PANEL, fg=ACCENT_AMBER, font=(TERM_FONT, 8, 'bold')).grid(row=1, column=1, sticky='e', padx=8, pady=4)
+  tree_name_var = tk.StringVar(value=f'شجرة {path.stem}')
+  tree_name_var._rasd_no_translate = True
+  tree_name_ent = tk.Entry(opts, textvariable=tree_name_var, bg=BG_VOID, fg=FG_PRIMARY,
+                           insertbackground=ACCENT_MATRIX, relief='solid', borderwidth=1,
+                           font=(TERM_FONT, 9), justify='right')
+  tree_name_ent._rasd_no_translate = True
+  tree_name_ent.grid(row=1, column=0, sticky='ew', padx=(8, 4), pady=4, ipady=3)
+
+  tk.Label(opts, text=RLM + 'نوع العلاقة:', bg=BG_PANEL, fg=FG_PRIMARY, font=(TERM_FONT, 8, 'bold')).grid(row=2, column=1, sticky='e', padx=8, pady=(4, 6))
   rel_var = tk.StringVar(value=rstore.DEFAULT_RELATION)
   rel_cb = ttk.Combobox(opts, textvariable=rel_var, values=rstore.RELATION_TYPES, width=34, justify='right', style='Office.TCombobox')
-  rel_cb.grid(row=1, column=0, sticky='ew', padx=(8, 4), pady=(0, 6))
+  rel_cb.grid(row=2, column=0, sticky='ew', padx=(8, 4), pady=(4, 6))
+
+  def _sync_tree_name_from_combo(_e=None):
+   ci = tree_cb.current()
+   if 0 <= ci < len(tree_choices):
+    tid, lbl = tree_choices[ci]
+    if tid == '__new__':
+     if not tree_name_var.get().strip() or any(t['name'] == tree_name_var.get().strip() for t in rstore.list_trees(self.project)):
+      tree_name_var.set(f'شجرة {path.stem}')
+    else:
+     t_obj = rstore.get_tree(tid)
+     if t_obj:
+      tree_name_var.set(t_obj['name'])
+
+  tree_cb.bind('<<ComboboxSelected>>', _sync_tree_name_from_combo)
 
   def refresh_tree_choices(select_tid=None):
    tree_choices.clear()
@@ -633,7 +879,7 @@ class FileOpsMixin:
    for t in all_trees:
     if t['tree_id'] not in file_tids:
      tree_choices.append((t['tree_id'], t['name']))
-   tree_choices.append(('__new__', f"+ {tr('شجرة جديدة')} ({path.stem})"))
+   tree_choices.append(('__new__', f"+ {tr('شجرة جديدة')}"))
    tree_cb.configure(values=[lbl for _, lbl in tree_choices])
    idx = 0
    if select_tid:
@@ -641,6 +887,7 @@ class FileOpsMixin:
      if tid == select_tid:
       idx = i; break
    tree_cb.current(idx)
+   _sync_tree_name_from_combo()
 
   list_frame = tk.Frame(win, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
   list_frame.pack(fill='both', expand=True, padx=16, pady=4)
@@ -700,10 +947,21 @@ class FileOpsMixin:
     self.render_related_strip(path, [])
 
   def add_link():
-   chosen = filedialog.askopenfilenames(parent=win, initialdir=str(self.root), title='اختر الملفات للربط')
+   chosen = self.pick_project_files_dialog(
+    parent=win,
+    initial_dir=path.parent,
+    multiple=True,
+    title='اختر الملفات للربط (داخل المشروع)',
+   )
    if not chosen: return
    ci = tree_cb.current()
    chosen_tid = tree_choices[ci][0] if 0 <= ci < len(tree_choices) else '__new__'
+   custom_tname = tree_name_var.get().strip()
+   if chosen_tid != '__new__' and custom_tname:
+    try:
+     rstore.rename_tree(chosen_tid, custom_tname)
+    except Exception:
+     pass
    rtype = _canon_rel(rel_var.get())
    tid, count = rstore.link_files_from_explorer(
     self.project,
@@ -712,6 +970,7 @@ class FileOpsMixin:
     relation_type=rtype,
     tree_id=None if chosen_tid == '__new__' else chosen_tid,
     create_new_tree=(chosen_tid == '__new__'),
+    tree_name=custom_tname,
    )
    if count:
     self.log_activity('ربط ملفات', f'تم ربط {count} ملف بـ {path.name} ({rtype})', path=path)

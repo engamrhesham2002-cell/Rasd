@@ -143,13 +143,52 @@ class PreviewRenderMixin:
       pass
     names,sheet_name,rows,start_row,total_rows,has_more,note=self.read_spreadsheet_preview(p,getattr(self,'excel_sheet_name',None),getattr(self,'excel_row_limit',150))
     self.previewq.put(('excel',token,str(p),meta+(f'\n{RLM}{note}' if note else ''),names,sheet_name,rows,start_row,total_rows,has_more,key));return
-   if ext=='.docx' and Document:
-    d=Document(str(p));lines=[x.text.strip() for x in d.paragraphs if x.text.strip()][:18]
-    for tb in d.tables[:2]:
-     for row in tb.rows[:5]:
-      vals=[c.text.strip().replace('\n',' ') for c in row.cells if c.text.strip()]
-      if vals:lines.append(' | '.join(vals[:5]))
-    self.previewq.put(('image',token,self._text_image(p.name,'معاينة مستند Word',lines or ['المستند فارغ أو لا يحتوي على فقرات نصية ظاهرة.']),meta,key,''));return
+   if ext in ('.docx','.doc','.rtf'):
+    wmode = getattr(self, 'word_preview_mode', 'native')
+    if wmode == 'native' and fitz:
+     try:
+      import print_engine as pe
+      cache_dir = LOG / '.preview_cache' / 'office_print'
+      pdf_path = pe.export_office_to_pdf_cached(
+       p, cache_dir=cache_dir, orientation='auto', paper_size='default', color_mode='color'
+      )
+      if token != getattr(self, 'preview_token', 0):
+       return
+      if pdf_path and pdf_path.is_file():
+       doc = fitz.open(str(pdf_path))
+       try:
+        total = max(1, len(doc))
+        page_idx = min(max(0, page), total - 1)
+        self.preview_page = page_idx
+        pdf_page = doc[page_idx]
+        rect = pdf_page.rect
+        w = max(1.0, float(getattr(rect, 'width', 1.0) or 1.0))
+        h = max(1.0, float(getattr(rect, 'height', 1.0) or 1.0))
+        target_scale = pdf_render_scale(w, h)
+        pix = pdf_page.get_pixmap(matrix=fitz.Matrix(target_scale, target_scale), alpha=False)
+        img = Image.frombytes('RGB', [pix.width, pix.height], pix.samples)
+        del pix
+       finally:
+        doc.close()
+       if token != getattr(self, 'preview_token', 0):
+        return
+       if img.width > 920 or img.height > 820:
+        img.thumbnail((920, 820), Image.Resampling.BILINEAR)
+       note = f'معاينة Word · صفحة {page_idx+1} من {total}'
+       self.previewq.put(('word_visual', token, str(p), meta + f'\n{RLM}{note}', img, page_idx, total, 'native', key))
+       return
+     except Exception:
+      pass
+    if ext == '.docx' and Document:
+     d=Document(str(p));lines=[x.text.strip() for x in d.paragraphs if x.text.strip()][:18]
+     for tb in d.tables[:2]:
+      for row in tb.rows[:5]:
+       vals=[c.text.strip().replace('\n',' ') for c in row.cells if c.text.strip()]
+       if vals:lines.append(' | '.join(vals[:5]))
+     img = self._text_image(p.name,'معاينة مستند Word',lines or ['المستند فارغ أو لا يحتوي على فقرات نصية ظاهرة.'])
+     self.previewq.put(('word_visual', token, str(p), meta, img, 0, 1, 'text', key));return
+    img = self.make_card(p.name, classify(ext), 'المعاينة النصية غير متاحة لهذا الامتداد؛ استخدم عرض Word أو انقر مرتين للفتح.')
+    self.previewq.put(('word_visual', token, str(p), meta, img, 0, 1, 'text', key));return
    if ext in ('.txt','.md','.py','.json','.xml','.ini','.log','.lsp'):
     txt=p.read_text(encoding='utf-8',errors='replace').splitlines()[:22]
     self.previewq.put(('image',token,self._text_image(p.name,f'معاينة ملف نصي ({ext})',txt or ['الملف فارغ.']),meta,key,''));return

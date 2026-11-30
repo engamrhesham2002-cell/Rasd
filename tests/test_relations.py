@@ -278,10 +278,11 @@ class RelationMindmapTests(unittest.TestCase):
     def test_explorer_link_and_unlink_syncs_directly_with_trees(self):
         # الربط من الـ File Explorer ينشئ شجرة تلقائيًا ويربط الملفات بها
         tid, added = rstore.link_files_from_explorer(
-            self.proj, self.f_arch, [self.f_boq, self.f_spec], relation_type='يُحدّث'
+            self.proj, self.f_arch, [self.f_boq, self.f_spec], relation_type='يُحدّث', tree_name='دامدجات الخيمة الجديدة'
         )
         self.assertEqual(added, 2)
         tree = rstore.get_tree(tid)
+        self.assertEqual(tree['name'], 'دامدجات الخيمة الجديدة')
         self.assertEqual(len(tree['nodes']), 3)
         self.assertEqual(len(tree['edges']), 2)
 

@@ -1478,11 +1478,19 @@ class RelationsMixin:
         root_ent.pack(side='right', fill='x', expand=True, ipady=4)
 
         def _pick_root():
-            chosen = filedialog.askopenfilename(
-                parent=win,
-                initialdir=str(self.root) if self.root and self.root.is_dir() else None,
-                title='اختر الملف الجذري للشجرة',
-            )
+            if hasattr(self, 'pick_project_files_dialog'):
+                chosen = self.pick_project_files_dialog(
+                    parent=win,
+                    initial_dir=Path(root_var.get()).parent if root_var.get() else self.root,
+                    multiple=False,
+                    title='اختر الملف الجذري للشجرة',
+                )
+            else:
+                chosen = filedialog.askopenfilename(
+                    parent=win,
+                    initialdir=str(self.root) if self.root and self.root.is_dir() else None,
+                    title='اختر الملف الجذري للشجرة',
+                )
             if chosen:
                 root_var.set(chosen)
                 if not name_var.get().strip():
@@ -1530,11 +1538,19 @@ class RelationsMixin:
         lv.pack(fill='both', expand=True, padx=6, pady=6)
 
         def _add_linked_files():
-            chosen = filedialog.askopenfilenames(
-                parent=win,
-                initialdir=str(self.root) if self.root and self.root.is_dir() else None,
-                title='اختر الملفات المرتبطة',
-            )
+            if hasattr(self, 'pick_project_files_dialog'):
+                chosen = self.pick_project_files_dialog(
+                    parent=win,
+                    initial_dir=Path(root_var.get()).parent if root_var.get() else self.root,
+                    multiple=True,
+                    title='اختر الملفات المرتبطة',
+                )
+            else:
+                chosen = filedialog.askopenfilenames(
+                    parent=win,
+                    initialdir=str(self.root) if self.root and self.root.is_dir() else None,
+                    title='اختر الملفات المرتبطة',
+                )
             if not chosen:
                 return
             rtype = _canonical_relation_type(rel_type_var.get())
@@ -1630,11 +1646,24 @@ class RelationsMixin:
         fent.pack(side='right', fill='x', expand=True, ipady=4)
 
         def _pick_files():
-            res = filedialog.askopenfilenames(
-                parent=win,
-                initialdir=str(self.root) if self.root and self.root.is_dir() else None,
-                title='اختر ملفًا أو أكثر',
-            )
+            if hasattr(self, 'pick_project_files_dialog'):
+                start_dir = self.root
+                if anchor_node_id:
+                    anch = next((n for n in nodes if n['node_id'] == anchor_node_id), None)
+                    if anch and anch.get('resolved_path'):
+                        start_dir = Path(anch['resolved_path']).parent
+                res = self.pick_project_files_dialog(
+                    parent=win,
+                    initial_dir=start_dir,
+                    multiple=True,
+                    title='اختر ملفًا أو أكثر',
+                )
+            else:
+                res = filedialog.askopenfilenames(
+                    parent=win,
+                    initialdir=str(self.root) if self.root and self.root.is_dir() else None,
+                    title='اختر ملفًا أو أكثر',
+                )
             if res:
                 chosen_files[:] = list(res)
                 files_var.set(', '.join(Path(p).name for p in chosen_files))

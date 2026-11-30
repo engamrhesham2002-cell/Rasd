@@ -9,7 +9,51 @@ class ExcelPreviewMixin:
   self.excel_visual_active=False
   frame=getattr(self,'excel_preview_frame',None)
   if frame and frame.winfo_exists():frame.grid_remove()
-  if hasattr(self,'preview_image') and self.preview_image.winfo_exists():self.preview_image.grid()
+  if not getattr(self,'word_visual_active',False) and hasattr(self,'preview_image') and self.preview_image.winfo_exists():self.preview_image.grid()
+
+ def hide_word_preview(self):
+  self.word_visual_active=False
+  frame=getattr(self,'word_preview_frame',None)
+  if frame and frame.winfo_exists():frame.grid_remove()
+  if not getattr(self,'excel_preview_active',False) and hasattr(self,'preview_image') and self.preview_image.winfo_exists():self.preview_image.grid()
+
+ def toggle_word_preview_mode(self):
+  cur=getattr(self,'word_preview_mode','native')
+  self.word_preview_mode='text' if cur=='native' else 'native'
+  self.preview_page=0
+  self.preview_zoom=1.0
+  p=self.selected_path()
+  if p:
+   self.request_preview(p)
+
+ def ensure_word_preview_widgets(self):
+  frame=getattr(self,'word_preview_frame',None)
+  if frame and frame.winfo_exists() and frame.master is self.preview_image.master:return frame
+  host=self.preview_image.master
+  frame=tk.Frame(host,bg=BG_PANEL,highlightbackground=BORDER_DIM,highlightthickness=1);frame.grid(row=1,column=0,sticky='nsew',padx=7,pady=7);frame.grid_rowconfigure(1,weight=1);frame.grid_columnconfigure(0,weight=1)
+  top=tk.Frame(frame,bg=BG_HEADER);top.grid(row=0,column=0,sticky='ew')
+  tk.Label(top,text=RLM+'مستند Word:',bg=BG_HEADER,fg=ACCENT_MATRIX,font=(TERM_FONT,8,'bold')).pack(side='right',padx=(6,4),pady=5)
+  self.word_info_label=tk.Label(top,text='',bg=BG_HEADER,fg=ACCENT_CYAN,font=(TERM_FONT,8,'bold'));self.word_info_label.pack(side='right',padx=4)
+  self.word_mode_button=ttk.Button(top,text='[نص سريع]',command=self.toggle_word_preview_mode)
+  self.word_mode_button.pack(side='left',padx=4,pady=4)
+  vcanvas=tk.Canvas(frame,bg=BG_VOID,highlightthickness=0)
+  vcanvas._no_global_scroll=True
+  vcanvas.grid(row=1,column=0,sticky='nsew')
+  vcanvas.bind('<ButtonPress-1>',self.preview_pan_start)
+  vcanvas.bind('<B1-Motion>',self.preview_pan_move)
+  vcanvas.bind('<MouseWheel>',self.preview_wheel)
+  self.word_preview_frame=frame;self.word_visual_canvas=vcanvas
+  return frame
+
+ def render_word_visual_preview(self,path,meta,image,page,total,mode='native',key=None):
+  self.hide_excel_preview()
+  self.preview_image.grid_remove()
+  frame=self.ensure_word_preview_widgets();frame.grid()
+  self.word_visual_active=True
+  self.word_mode_button.configure(text='[نص سريع]' if mode=='native' else '[عرض Word]')
+  self.word_info_label.configure(text=f'{page+1}/{total}')
+  self.preview_base=image;self.preview_pan=[0,0];self.paint_preview()
+  self.preview_meta.configure(text=meta)
 
  def toggle_excel_preview_mode(self):
   cur = getattr(self, 'excel_preview_mode', 'native')

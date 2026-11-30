@@ -66,6 +66,7 @@ class PreviewMixin:
   self.preview_token+=1;token=self.preview_token;page=self.preview_page
   self._sync_preview_print_btn(p)
   if p.suffix.lower() not in ('.xlsx','.xlsm','.xltx','.xltm','.xls','.xlsb','.csv'):self.hide_excel_preview()
+  if p.suffix.lower() not in ('.docx','.doc','.rtf'):self.hide_word_preview()
   if not p.exists():
    self.render_related_strip(p,[])
    self.render_preview(self.make_card(p.name,'عنصر غير موجود حالياً','ربما تم نقله أو حذفه من المجلد.'),self._rtl_lines([f'الاسم: \u200e{p.name}\u200f','الحالة: غير موجود في المجلد حالياً']));return
@@ -93,7 +94,7 @@ class PreviewMixin:
   meta = self._rtl_lines(meta_lines)
 
   key=(str(p.resolve()),st.st_mtime_ns,st.st_size,page,getattr(self,'excel_sheet_name',None),getattr(self,'excel_row_limit',150))
-  if key in self.preview_cache and p.suffix.lower() not in ('.xlsx','.xlsm','.xltx','.xltm','.xls','.xlsb','.csv'):
+  if key in self.preview_cache and p.suffix.lower() not in ('.xlsx','.xlsm','.xltx','.xltm','.xls','.xlsb','.csv','.docx','.doc','.rtf'):
    image,note=self.preview_cache[key];self.preview_cache.move_to_end(key)
    full_meta = meta + (f'\n{RLM}{note}' if note else '')
    self.render_preview(image,full_meta);return
@@ -109,12 +110,14 @@ class PreviewMixin:
   self.preview_future=self.preview_executor.submit(self.build_preview,token,p,meta,page,key)
 
  def render_preview(self,image,meta):
-  self.hide_excel_preview();self.preview_base=image;self.preview_pan=[0,0];self.paint_preview();self.preview_meta.configure(text=meta)
+  self.hide_excel_preview();self.hide_word_preview();self.preview_base=image;self.preview_pan=[0,0];self.paint_preview();self.preview_meta.configure(text=meta)
 
  def paint_preview(self):
   if not getattr(self,'preview_base',None):return
   if getattr(self,'excel_visual_active',False) and getattr(self,'excel_visual_canvas',None) and self.excel_visual_canvas.winfo_exists():
    canvas=self.excel_visual_canvas
+  elif getattr(self,'word_visual_active',False) and getattr(self,'word_visual_canvas',None) and self.word_visual_canvas.winfo_exists():
+   canvas=self.word_visual_canvas
   else:
    canvas=self.preview_image
   canvas.update_idletasks()
@@ -143,5 +146,5 @@ class PreviewMixin:
 
  def change_pdf_page(self,delta):
   p=self.selected_path()
-  if not p or p.suffix.lower() not in ('.pdf','.xlsx','.xlsm','.xltx','.xltm','.xls','.xlsb'):return
+  if not p or p.suffix.lower() not in ('.pdf','.xlsx','.xlsm','.xltx','.xltm','.xls','.xlsb','.docx','.doc','.rtf'):return
   self.preview_page=max(0,self.preview_page+delta);self.request_preview(p)

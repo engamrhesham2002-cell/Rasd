@@ -326,7 +326,7 @@ def all_linked_paths(project=None):
     return out
 
 
-def link_files_from_explorer(project, source_path, target_paths, relation_type=DEFAULT_RELATION, tree_id=None, create_new_tree=False):
+def link_files_from_explorer(project, source_path, target_paths, relation_type=DEFAULT_RELATION, tree_id=None, create_new_tree=False, tree_name=None):
     """يربط ملفًا من مستكشف الملفات بملف أو أكثر داخل شجرة علاقات (تظهر فورًا في الخريطة الذهنية وشريط المعاينة)."""
     ensure_relation_schema()
     src = Path(source_path).resolve()
@@ -352,7 +352,8 @@ def link_files_from_explorer(project, source_path, target_paths, relation_type=D
             if existing_trees:
                 tid = existing_trees[0]['tree_id']
         if not tid:
-            tid = create_tree(project, f'شجرة {src.stem}', root_file_path=src)
+            chosen_name = str(tree_name or '').strip() or f'شجرة {src.stem}'
+            tid = create_tree(project, chosen_name, root_file_path=src)
 
     src_nid = add_node(tid, src)
     added = 0

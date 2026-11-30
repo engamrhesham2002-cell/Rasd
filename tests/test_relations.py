@@ -299,6 +299,25 @@ class RelationMindmapTests(unittest.TestCase):
         self.assertEqual(len(rstore.get_tree(tid)['nodes']), 3)
         self.assertEqual(len(rstore.get_tree(tid)['edges']), 2)
 
+    def test_merged_all_trees_and_clear_all_relations(self):
+        rstore.create_tree(self.proj, 'شجرة 1', root_file_path=self.f_arch, linked_items=[(self.f_boq, 'يُحدّث')])
+        rstore.create_tree(self.proj, 'شجرة 2', root_file_path=self.f_spec, linked_items=[(self.f_sub, 'مرفق مع')])
+        merged = rstore.get_all_project_trees_merged(self.proj)
+        self.assertIsNotNone(merged)
+        self.assertEqual(merged['tree_id'], '__all__')
+        self.assertEqual(len(merged['nodes']), 4)
+        self.assertEqual(len(merged['edges']), 2)
+
+        with storage.connect() as c:
+            p1, p2 = sorted((str(self.f_arch), str(self.f_spec)))
+            c.execute('INSERT OR IGNORE INTO file_links(project, path1, path2) VALUES(?,?,?)', (self.proj, p1, p2))
+
+        rstore.clear_all_relations()
+        self.assertEqual(rstore.list_trees(self.proj), [])
+        self.assertIsNone(rstore.get_all_project_trees_merged(self.proj))
+        with storage.connect() as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM file_links').fetchone()[0], 0)
+
     def test_english_translations_for_relations(self):
         prev = i18n.get_language()
         try:

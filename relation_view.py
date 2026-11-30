@@ -49,7 +49,7 @@ def _truncate_text(text, max_chars):
 class RelationsMixin:
     """واجهة «الملفات المرتبطة»: عرض شجرات العلاقات التفاعلية على Canvas مع التكبير والسحب والإدارة الكاملة."""
 
-    def show_relations_view(self, project=None, tree_id=None, focus_file=None):
+    def show_relations_view(self, project=None, tree_id=None, focus_file=None, show_all=False):
         proj = str(project or getattr(self, 'project', '') or '')
         if not proj:
             messagebox.showinfo('الملفات المرتبطة', 'افتح مشروعًا أولًا لعرض وإدارة الملفات المرتبطة.', parent=self)
@@ -114,6 +114,8 @@ class RelationsMixin:
         # اختيار الشجرة الأولية
         trees = rstore.list_trees(proj)
         target_tid = tree_id
+        if not target_tid and show_all and trees:
+            target_tid = '__all__'
         if not target_tid and self._rel_focus_file:
             matching = rstore.trees_for_file(proj, self._rel_focus_file)
             if matching:
@@ -416,6 +418,27 @@ class RelationsMixin:
                      font=(TERM_FONT, 9), justify='center', wraplength=220).pack(pady=28, padx=10)
             return
 
+        if not q:
+            all_sel = (self._rel_tree_id == '__all__')
+            all_bg = BG_SELECTED if all_sel else BG_HEADER
+            all_card = tk.Frame(self._rel_side_inner, bg=all_bg,
+                                highlightbackground=ACCENT_CYAN if all_sel else BORDER_DIM,
+                                highlightthickness=1, cursor='hand2')
+            all_card.pack(fill='x', padx=5, pady=(4, 6))
+            all_title = tk.Label(all_card, text=RLM + '🌐 شجرة الملفات كلها', bg=all_bg,
+                                 fg=ACCENT_CYAN if all_sel else ACCENT_MATRIX,
+                                 font=(TERM_FONT, 9, 'bold'), anchor='e', cursor='hand2')
+            all_title.pack(fill='x', padx=8, pady=(6, 2))
+            total_nodes = sum(t['node_count'] for t in trees)
+            total_edges = sum(t['edge_count'] for t in trees)
+            all_meta = tk.Label(all_card, text=f"{len(trees)} {tr('شجرة')}  ·  {total_nodes} {tr('عقدة')}  ·  {total_edges} {tr('رابط')}",
+                                bg=all_bg, fg=FG_MUTED, font=(TERM_FONT, 8), anchor='e', cursor='hand2')
+            all_meta._rasd_no_translate = True
+            all_meta.pack(fill='x', padx=8, pady=(0, 6))
+            for w in (all_card, all_title, all_meta):
+                w.bind('<Button-1>', lambda _e: self._rel_load_tree('__all__', fit=True))
+                w.bind('<MouseWheel>', self._rel_side_wheel_fn)
+
         for item in trees:
             tid = item['tree_id']
             selected = (tid == self._rel_tree_id)
@@ -483,25 +506,43 @@ class RelationsMixin:
             self._rel_refresh_sidebar()
             return
 
-        tree = rstore.get_tree(tree_id)
-        if not tree:
-            return self._rel_load_tree(None)
+        if tree_id == '__all__':
+            tree = rstore.get_all_project_trees_merged(self._rel_project)
+            if not tree:
+                return self._rel_load_tree(None)
+            self._rel_empty_frame.place_forget()
+            self._rel_tree = tree
+            mode = getattr(self, '_rel_all_layout_mode', 'horizontal')
+            self._rel_positions = rlayout.compute_layout(tree, mode=mode, force=True, rtl=is_rtl())
+            self._rel_title_lbl.configure(text=f"🌐 {tr('شجرة الملفات كلها')}")
+            self._rel_desc_lbl.configure(text=f"— {tree.get('description', '')}")
+            self._rel_set_toolbar_enabled(True)
+            for b in (self._rel_btn_add_node, self._rel_btn_connect):
+                try:
+                    b.configure(state='disabled')
+                except tk.TclError:
+                    pass
+            self._rel_sync_layout_buttons(mode)
+        else:
+            tree = rstore.get_tree(tree_id)
+            if not tree:
+                return self._rel_load_tree(None)
 
-        self._rel_empty_frame.place_forget()
-        self._rel_tree = tree
-        mode = tree.get('layout_mode', 'horizontal')
-        self._rel_positions = rlayout.compute_layout(tree, mode=mode, force=False, rtl=is_rtl())
-        # حفظ المواقع التلقائية لأي عقد جديدة بدون إحداثيات حتى تثبت
-        unsaved = {n['node_id']: self._rel_positions[n['node_id']]
-                   for n in tree['nodes']
-                   if (n.get('x') is None or n.get('y') is None) and n['node_id'] in self._rel_positions}
-        if unsaved:
-            rstore.bulk_update_positions(tree_id, unsaved)
+            self._rel_empty_frame.place_forget()
+            self._rel_tree = tree
+            mode = tree.get('layout_mode', 'horizontal')
+            self._rel_positions = rlayout.compute_layout(tree, mode=mode, force=False, rtl=is_rtl())
+            # حفظ المواقع التلقائية لأي عقد جديدة بدون إحداثيات حتى تثبت
+            unsaved = {n['node_id']: self._rel_positions[n['node_id']]
+                       for n in tree['nodes']
+                       if (n.get('x') is None or n.get('y') is None) and n['node_id'] in self._rel_positions}
+            if unsaved:
+                rstore.bulk_update_positions(tree_id, unsaved)
 
-        self._rel_title_lbl.configure(text=f"🕸 {tree['name']}")
-        self._rel_desc_lbl.configure(text=f"— {tree['description']}" if tree.get('description') else '')
-        self._rel_set_toolbar_enabled(True)
-        self._rel_sync_layout_buttons(mode)
+            self._rel_title_lbl.configure(text=f"🕸 {tree['name']}")
+            self._rel_desc_lbl.configure(text=f"— {tree['description']}" if tree.get('description') else '')
+            self._rel_set_toolbar_enabled(True)
+            self._rel_sync_layout_buttons(mode)
 
         if self._rel_selected_node and not any(n['node_id'] == self._rel_selected_node for n in tree['nodes']):
             self._rel_selected_node = None
@@ -1291,6 +1332,10 @@ class RelationsMixin:
     def _rel_set_layout_mode(self, mode):
         if not self._rel_tree_id:
             return
+        if self._rel_tree_id == '__all__':
+            self._rel_all_layout_mode = mode if mode in ('horizontal', 'vertical') else 'horizontal'
+            self._rel_load_tree('__all__', fit=True, keep_selection=True)
+            return
         rstore.set_tree_layout_mode(self._rel_tree_id, mode)
         rstore.clear_positions(self._rel_tree_id)
         self._rel_load_tree(self._rel_tree_id, fit=True, keep_selection=True)
@@ -1298,6 +1343,9 @@ class RelationsMixin:
 
     def _rel_action_auto_layout(self):
         if not self._rel_tree_id:
+            return
+        if self._rel_tree_id == '__all__':
+            self._rel_load_tree('__all__', fit=True, keep_selection=True)
             return
         rstore.clear_positions(self._rel_tree_id)
         self._rel_load_tree(self._rel_tree_id, fit=True, keep_selection=True)

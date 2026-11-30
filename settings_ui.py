@@ -149,6 +149,7 @@ class SettingsMixin:
         self._build_language_section(body, side, anchor)
         self._build_theme_section(body, side, anchor)
         self._build_accent_section(body, side, anchor)
+        self._build_relations_section(body, side, anchor)
 
         foot = tk.Frame(body, bg=BG_VOID)
         foot.pack(fill='x', pady=(10, 0))
@@ -250,6 +251,57 @@ class SettingsMixin:
             _, color = colorchooser.askcolor(color=current_accent())
         if color:
             self.apply_ui_settings(accent=color)
+
+    def _build_relations_section(self, parent, side, anchor):
+        inner = self._section(parent, 'ارتباطات الملفات', side, anchor)
+        tk.Label(
+            inner,
+            text=self._t('يمسح جميع شجرات وروابط الملفات المحفوظة دون حذف الملفات نفسها.'),
+            bg=BG_PANEL, fg=FG_MUTED, font=(TERM_FONT, 8), anchor=anchor, justify='right' if is_rtl() else 'left',
+        ).pack(fill='x', pady=(0, 6))
+        tk.Button(
+            inner,
+            text=self._t('🗑 مسح كل ارتباطات الملفات'),
+            command=self._confirm_clear_all_relations,
+            bg=BG_VOID, fg=ACCENT_DANGER,
+            activebackground=ACCENT_DANGER, activeforeground=BG_VOID,
+            relief='solid', borderwidth=1, font=(TERM_FONT, 9, 'bold'),
+            padx=14, pady=6, cursor='hand2',
+        ).pack(side=side)
+
+    def _confirm_clear_all_relations(self):
+        win = getattr(self, '_settings_dialog', None) or self
+        confirmed = messagebox.askyesno(
+            tr('تحذير: مسح كل ارتباطات الملفات'),
+            tr('تحذير: سيتم مسح جميع ارتباطات الملفات وشجرات العلاقات نهائيًا في البرنامج.\n'
+               '(لن يتم حذف أي ملفات فعلية من جهازك)\n\n'
+               'هل أنت متأكد من المتابعة؟'),
+            parent=win,
+        )
+        if not confirmed:
+            return
+        try:
+            import relation_store
+            relation_store.clear_all_relations()
+        except Exception as err:
+            messagebox.showerror(tr('خطأ'), str(err), parent=win)
+            return
+
+        # تحديث الواجهة الحالية فورًا بعد المسح
+        self._last_related_sig = None
+        try:
+            if hasattr(self, 'preview_related_container') and self.preview_related_container.winfo_exists():
+                self.render_related_strip(Path('.'), [])
+        except Exception:
+            pass
+        try:
+            if hasattr(self, '_rel_canvas') and self._rel_canvas.winfo_exists():
+                self._rel_load_tree(None)
+            elif hasattr(self, 'explorer_page') and self.explorer_page.winfo_exists() and self.explorer_page.winfo_ismapped():
+                self.populate()
+        except Exception:
+            pass
+        messagebox.showinfo(tr('تم المسح'), tr('تم مسح جميع ارتباطات الملفات وشجرات العلاقات بنجاح.'), parent=win)
 
     # ------------------------------------------------------------------
     # زر الإعدادات في شريط العنوان

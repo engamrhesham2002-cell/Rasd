@@ -1303,6 +1303,19 @@ EN.update({
     # --- نظام شجرة الملفات المرتبطة (Mindmap / Dependency Tree) ---
     '🕸  الملفات المرتبطة': '🕸  Related Files',
     '🕸  شجرة الملفات المرتبطة': '🕸  Related Files Tree',
+    '🌐  شجرة الملفات كلها': '🌐  All Related Trees',
+    '🌐 شجرة الملفات كلها': '🌐 All Related Trees',
+    'شجرة الملفات كلها': 'All Related Trees',
+    'شجرة': 'trees',
+    'ارتباطات الملفات': 'File Links',
+    'يمسح جميع شجرات وروابط الملفات المحفوظة دون حذف الملفات نفسها.':
+        'Clears all saved file links and relation trees without deleting the actual files.',
+    '🗑 مسح كل ارتباطات الملفات': '🗑 Clear All File Links',
+    'تحذير: مسح كل ارتباطات الملفات': 'Warning: Clear All File Links',
+    'تحذير: سيتم مسح جميع ارتباطات الملفات وشجرات العلاقات نهائيًا في البرنامج.\n(لن يتم حذف أي ملفات فعلية من جهازك)\n\nهل أنت متأكد من المتابعة؟':
+        'Warning: This will permanently delete all file links and relation trees in the app.\n(No actual files on your PC will be deleted)\n\nAre you sure you want to continue?',
+    'تم المسح': 'Cleared',
+    'تم مسح جميع ارتباطات الملفات وشجرات العلاقات بنجاح.': 'All file links and relation trees have been cleared.',
     'شجرة الملفات المرتبطة': 'Related Files Tree',
     '🕸 شجرة الملفات المرتبطة': '🕸 Related Files Tree',
     '[🕸 شجرة الملفات المرتبطة]': '[🕸 Related Files Tree]',

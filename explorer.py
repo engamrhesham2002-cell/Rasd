@@ -203,6 +203,7 @@ class ExplorerMixin(ExplorerActivityMixin):
   rail_button('☑  قائمة المهام',lambda:self.show_tasks(self.project),key='tasks')
   rail_button('▦  تقويم المشروع',lambda:self.show_task_calendar(self.project),key='calendar')
   rail_button('🕸  شجرة الملفات المرتبطة',lambda:self.show_relations_view(self.project),key='relations')
+  rail_button('🌐  شجرة الملفات كلها',lambda:self.show_relations_view(self.project, show_all=True),key='all_relations')
   rail_button('🗑  سلة المهملات',lambda:self.show_collection('recycle_bin'),key='recycle_bin')
   
   spec_head=tk.Frame(rail,bg=BG_VOID);spec_head.pack(fill='x',padx=10,pady=(12,3))
@@ -944,6 +945,7 @@ class ExplorerMixin(ExplorerActivityMixin):
   if kind=='folder':self.show_folder_mode()
   elif kind=='project':self.select_project_scope()
   elif kind=='relations':self.show_relations_view(self.project)
+  elif kind=='all_relations':self.show_relations_view(self.project, show_all=True)
   elif kind in ('favorites','opened','added','changes', 'recycle_bin'):self.show_collection(kind)
   elif kind=='specialty' and value:self.show_specialty(value)
 

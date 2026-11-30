@@ -915,6 +915,64 @@ def migrate_renamed_path(project, old_abs, new_abs, old_rel, new_rel):
         return updated
 
 
+def clear_all_relations(project=None):
+    """يمسح جميع ارتباطات الملفات وشجرات العلاقات (لمشروع محدد أو لكل المشاريع) دون المساس بالملفات على القرص."""
+    ensure_relation_schema()
+    with connect() as c:
+        if project:
+            tids = [r[0] for r in c.execute('SELECT tree_id FROM relation_trees WHERE project=?', (str(project),)).fetchall()]
+            if tids:
+                ph = ','.join('?' for _ in tids)
+                c.execute(f'DELETE FROM relation_edges WHERE tree_id IN ({ph})', tids)
+                c.execute(f'DELETE FROM relation_nodes WHERE tree_id IN ({ph})', tids)
+                c.execute('DELETE FROM relation_trees WHERE project=?', (str(project),))
+            try:
+                c.execute('DELETE FROM file_links WHERE project=?', (str(project),))
+            except sqlite3.OperationalError:
+                pass
+        else:
+            c.execute('DELETE FROM relation_edges')
+            c.execute('DELETE FROM relation_nodes')
+            c.execute('DELETE FROM relation_trees')
+            try:
+                c.execute('DELETE FROM file_links')
+            except sqlite3.OperationalError:
+                pass
+    return True
+
+
+def get_all_project_trees_merged(project):
+    """يدمج جميع شجرات المشروع في عرض موحّد واحد لعرض خريطة الملفات المرتبطة كلها معًا."""
+    ensure_relation_schema()
+    summaries = list_trees(project)
+    if not summaries:
+        return None
+    all_nodes = []
+    all_edges = []
+    for s in summaries:
+        t = get_tree(s['tree_id'])
+        if not t:
+            continue
+        for n in t['nodes']:
+            n_copy = dict(n)
+            n_copy['tree_name'] = t['name']
+            all_nodes.append(n_copy)
+        for e in t['edges']:
+            e_copy = dict(e)
+            e_copy['tree_name'] = t['name']
+            all_edges.append(e_copy)
+    return {
+        'tree_id': '__all__',
+        'project': str(project),
+        'name': 'شجرة الملفات كلها',
+        'description': f'{len(summaries)} شجرة في المشروع',
+        'root_node_id': None,
+        'layout_mode': 'horizontal',
+        'nodes': all_nodes,
+        'edges': all_edges,
+    }
+
+
 def export_project_trees(project):
     """يصدّر كل أشجار المشروع كقائمة قواميس للنسخ الاحتياطي (sync_ops)."""
     ensure_relation_schema()

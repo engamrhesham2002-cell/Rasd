@@ -1511,6 +1511,13 @@ EN.update({
     'اكتب اسمًا للشجرة.': 'Enter a tree name.',
     '🕸 الشجرة': '🕸 Tree',
     '🕸 عرض في شجرة الملفات المرتبطة': '🕸 Open in Related Files Tree',
+    'اسحب مستطيلاً أو حدد النقاط ثم اضغط Enter لإظهار المساحة': 'Drag a rectangle or click points then press Enter to show Area',
+    'حدد بقية النقاط ثم اضغط Enter لإظهار المساحة': 'Click remaining points then press Enter to show Area',
+    'جارٍ تصدير صورة PNG فائقة الدقة...': 'Exporting Ultra-HD PNG image...',
+    'جارٍ تصدير ملف PDF فيكتوري بكامل التفاصيل...': 'Exporting full-detail Vector PDF...',
+    'جارٍ تجهيز اللوحة للطباعة بدقة فائقة...': 'Preparing Ultra-HD drawing for print...',
+    'تصدير اللوحة كصورة PNG فائقة الدقة': 'Export Drawing as Ultra-HD PNG',
+    'تصدير اللوحة إلى PDF فيكتوري فائق الدقة': 'Export Drawing as Vector PDF',
 })
 
 PHRASES.extend([

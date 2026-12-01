@@ -37,6 +37,11 @@ class CadViewerMixin:
             'fallback_pan': [0.0, 0.0],
             'drag': None,
             'zoom_box_start': None,
+            'area_box_start': None,
+            'area_box_cur': None,
+            'view_scope': 'fit',    # 'fit' | 'zoom_window' | 'custom'
+            'zoom_window_extents': None,
+            'measure_kind': None,   # 'dist' | 'area'
             'measure_pts': [],      # نقاط القياس بإحداثيات العالم
             'measure_locked': False,
             'measure_text': '',
@@ -102,15 +107,22 @@ class CadViewerMixin:
         def _set_tool(name):
             st['tool'] = name
             st['zoom_box_start'] = None
+            st['area_box_start'] = None
+            st['area_box_cur'] = None
             if name in ('measure_dist', 'measure_area'):
+                st['measure_kind'] = 'dist' if name == 'measure_dist' else 'area'
                 st['measure_pts'] = []
                 st['measure_locked'] = False
-                st['measure_text'] = ''
+                st['measure_text'] = (
+                    tr('اسحب مستطيلاً أو حدد النقاط ثم اضغط Enter لإظهار المساحة')
+                    if name == 'measure_area' else ''
+                )
             for k, btn in tool_btns.items():
                 active = (k == name)
                 btn.configure(bg=BG_SELECTED if active else BG_VOID, fg=ACCENT_MATRIX if active else FG_PRIMARY)
             canvas.configure(cursor='crosshair' if name != 'pan' else 'hand2')
             _draw_overlays()
+            _update_status()
 
         _tbtn(tbar, '✋ تحريك', lambda: _set_tool('pan'), key='pan')
         _tbtn(tbar, '⬚ تكبير نافذة', lambda: _set_tool('zoom_window'), key='zoom_window')
@@ -290,6 +302,19 @@ class CadViewerMixin:
             _draw_overlays()
             _update_status()
 
+        def _draw_badge(cx_s, cy_s, text_str, fg_col='#FFB800', border_col='#FFB800'):
+            tid = canvas.create_text(
+                cx_s, cy_s, text=text_str,
+                fill=fg_col, font=(MONO_FONT, 9, 'bold'), justify='center', tags='overlay',
+            )
+            bb = canvas.bbox(tid)
+            if bb:
+                bg = canvas.create_rectangle(
+                    bb[0] - 6, bb[1] - 4, bb[2] + 6, bb[3] + 4,
+                    fill='#0B0F14', outline=border_col, width=1.5, tags='overlay',
+                )
+                canvas.tag_raise(tid, bg)
+
         def _draw_overlays():
             if not canvas.winfo_exists():
                 return
@@ -300,50 +325,100 @@ class CadViewerMixin:
                 x1, y1 = st['drag_cur']
                 canvas.create_rectangle(x0, y0, x1, y1, outline='#00FF66', width=1.5, dash=(4, 3), tags='overlay')
 
+            # سحب مستطيل قياس المساحة المباشر
+            if st['tool'] == 'measure_area' and st['area_box_start'] and st['area_box_cur']:
+                ax0, ay0 = st['area_box_start']
+                ax1, ay1 = st['area_box_cur']
+                if abs(ax1 - ax0) > 6 and abs(ay1 - ay0) > 6:
+                    canvas.create_rectangle(
+                        ax0, ay0, ax1, ay1,
+                        fill='#00E5FF', stipple='gray25', outline='#00E5FF', width=2, dash=(5, 3), tags='overlay',
+                    )
+                    w0 = _s2w(ax0, ay0)
+                    w1 = _s2w(ax1, ay1)
+                    rpts = [(w0[0], w0[1]), (w1[0], w0[1]), (w1[0], w1[1]), (w0[0], w1[1])]
+                    res = ce.measure_polygon_area(rpts)
+                    dw, dh = abs(w1[0] - w0[0]), abs(w1[1] - w0[1])
+                    st['measure_text'] = f"Area={res['area']:,.3f}  |  Perimeter={res['perimeter']:,.3f}  ({dw:.2f} × {dh:.2f})"
+                    _draw_badge((ax0 + ax1) / 2.0, (ay0 + ay1) / 2.0, f"Area = {res['area']:,.3f}\nP = {res['perimeter']:,.3f}", '#00E5FF', '#00E5FF')
+                    return
+
             # قياس المسافة / المساحة
             mpts = st['measure_pts']
-            if st['tool'] == 'measure_dist' and mpts:
+            mkind = st['measure_kind']
+            if mkind == 'dist' and mpts:
                 spts = [_w2s(wx, wy) for wx, wy in mpts]
-                if len(spts) == 1 and st['hover_world']:
+                if len(spts) == 1 and not st['measure_locked'] and st['tool'] == 'measure_dist' and st['hover_world']:
                     hx, hy = _w2s(*st['hover_world'])
                     spts = [spts[0], (hx, hy)]
                     res = ce.measure_distance(mpts[0], st['hover_world'])
-                    st['measure_text'] = f"L={res['dist']:.3f}  (ΔX={res['dx']:.2f}, ΔY={res['dy']:.2f}, ∠={res['angle_deg']:.1f}°)"
+                    st['measure_text'] = f"L={res['dist']:,.3f}  (ΔX={res['dx']:.2f}, ΔY={res['dy']:.2f}, ∠={res['angle_deg']:.1f}°)"
                 if len(spts) >= 2:
                     canvas.create_line(spts[0][0], spts[0][1], spts[1][0], spts[1][1],
                                        fill='#FFB800', width=2, dash=(5, 3), tags='overlay')
                     for px, py in spts[:2]:
                         canvas.create_oval(px - 4, py - 4, px + 4, py + 4, fill='#00FF66', outline='#000000', tags='overlay')
                     mx, my = (spts[0][0] + spts[1][0]) / 2.0, (spts[0][1] + spts[1][1]) / 2.0
-                    tid = canvas.create_text(mx, my - 12, text=st['measure_text'].split('  (')[0],
-                                             fill='#FFB800', font=(MONO_FONT, 9, 'bold'), tags='overlay')
-                    bb = canvas.bbox(tid)
-                    if bb:
-                        bg = canvas.create_rectangle(bb[0] - 4, bb[1] - 2, bb[2] + 4, bb[3] + 2,
-                                                     fill='#0B0F14', outline='#FFB800', tags='overlay')
-                        canvas.tag_raise(tid, bg)
-            elif st['tool'] == 'measure_area' and mpts:
+                    _draw_badge(mx, my - 14, st['measure_text'].split('  (')[0], '#FFB800', '#FFB800')
+            elif mkind == 'area' and mpts:
                 spts = [_w2s(wx, wy) for wx, wy in mpts]
                 live_pts = list(mpts)
-                if not st['measure_locked'] and st['hover_world']:
+                if not st['measure_locked'] and st['tool'] == 'measure_area' and st['hover_world']:
                     spts.append(_w2s(*st['hover_world']))
                     live_pts.append(st['hover_world'])
                 if len(spts) >= 2:
                     flat = [v for xy in spts for v in xy]
                     if st['measure_locked'] and len(spts) >= 3:
-                        canvas.create_polygon(*flat, fill='', outline='#00E5FF', width=2, tags='overlay')
+                        canvas.create_polygon(
+                            *flat, fill='#00E5FF', stipple='gray25', outline='#00E5FF', width=2.2, tags='overlay',
+                        )
+                    elif len(spts) >= 3:
+                        canvas.create_polygon(
+                            *flat, fill='', outline='#00E5FF', width=1.8, dash=(5, 3), tags='overlay',
+                        )
                     else:
                         canvas.create_line(*flat, fill='#00E5FF', width=2, dash=(4, 3), tags='overlay')
                 for px, py in spts:
-                    canvas.create_oval(px - 3, py - 3, px + 3, py + 3, fill='#00FF66', outline='#000', tags='overlay')
-                if len(live_pts) >= 3:
+                    canvas.create_oval(px - 3.5, py - 3.5, px + 3.5, py + 3.5, fill='#00FF66', outline='#000000', tags='overlay')
+                if st['measure_locked'] and len(mpts) >= 3:
+                    res = ce.measure_polygon_area(mpts)
+                    st['measure_text'] = f"Area={res['area']:,.3f}  |  Perimeter={res['perimeter']:,.3f}"
+                    orig_spts = [_w2s(wx, wy) for wx, wy in mpts]
+                    cx_s = sum(p[0] for p in orig_spts) / len(orig_spts)
+                    cy_s = sum(p[1] for p in orig_spts) / len(orig_spts)
+                    _draw_badge(cx_s, cy_s, f"Area = {res['area']:,.3f}\nP = {res['perimeter']:,.3f}", '#00FF66', '#00E5FF')
+                elif len(live_pts) >= 3:
                     res = ce.measure_polygon_area(live_pts)
-                    st['measure_text'] = f"Area={res['area']:.3f}  |  Perimeter={res['perimeter']:.3f}"
+                    st['measure_text'] = f"Area={res['area']:,.3f}  |  Perimeter={res['perimeter']:,.3f}  [Enter لتثبيت المساحة]"
+
+        def _finish_area_measure(_event=None):
+            if st['tool'] != 'measure_area' or _active_layout() is None:
+                return
+            raw_pts = list(st['measure_pts'])
+            pts = []
+            for pt in raw_pts:
+                if not pts or math.hypot(pt[0] - pts[-1][0], pt[1] - pts[-1][1]) > 1e-6:
+                    pts.append(pt)
+            if len(pts) == 2:
+                # إذا نقر المستخدم ركنين متقابلين وضغط Enter نعتبرهما مستطيلاً كاملاً
+                (x0, y0), (x1, y1) = pts[0], pts[1]
+                if abs(x1 - x0) > 1e-6 and abs(y1 - y0) > 1e-6:
+                    pts = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+            if len(pts) >= 3:
+                st['measure_pts'] = pts
+                st['measure_kind'] = 'area'
+                st['measure_locked'] = True
+                res = ce.measure_polygon_area(pts)
+                st['measure_text'] = f"Area={res['area']:,.3f}  |  Perimeter={res['perimeter']:,.3f}"
+                _draw_overlays()
+                _update_status()
 
         def _zoom_extents():
             ldata = _active_layout()
             cw = max(200, canvas.winfo_width())
             ch = max(160, canvas.winfo_height())
+            st['view_scope'] = 'fit'
+            st['zoom_window_extents'] = None
             if ldata is not None:
                 ext = ce.compute_visible_extents(ldata, st['visible_layers'])
                 center, zoom = ce.fit_zoom_and_center(ext, cw, ch)
@@ -356,6 +431,8 @@ class CadViewerMixin:
             _render_scene()
 
         def _zoom_by(factor, anchor_xy=None):
+            st['view_scope'] = 'custom'
+            st['zoom_window_extents'] = None
             if _active_layout() is None:
                 st['fallback_zoom'] = max(0.3, min(6.0, st['fallback_zoom'] * factor))
                 _render_scene()
@@ -373,9 +450,12 @@ class CadViewerMixin:
             _render_scene()
 
         def _clear_measure():
+            st['measure_kind'] = None
             st['measure_pts'] = []
             st['measure_locked'] = False
             st['measure_text'] = ''
+            st['area_box_start'] = None
+            st['area_box_cur'] = None
             _draw_overlays()
             _update_status()
 
@@ -515,57 +595,131 @@ class CadViewerMixin:
                 cb.bind('<<ComboboxSelected>>', lambda _e: _switch_layout(combo_var.get()))
 
         # -------------------------------------------------------------------
-        # التصدير والطباعة وربط محوّل DWG
+        # التصدير فائق الدقة (حسب نافذة الزوم الحالية أو اللوحة الكاملة Fit) والطباعة
         # -------------------------------------------------------------------
-        def _capture_full_image():
+        def _resolve_export_region(ldata):
+            """يعيد (target_extents, pad_ratio, is_window_crop) حسب وضع العرض الحالي (Zoom Window / Custom / Fit)."""
+            if st['view_scope'] == 'zoom_window' and st['zoom_window_extents'] is not None:
+                return st['zoom_window_extents'], 0.0, True
+            if st['view_scope'] == 'custom':
+                cw = max(64, canvas.winfo_width())
+                ch = max(64, canvas.winfo_height())
+                w0 = _s2w(0, ch)
+                w1 = _s2w(cw, 0)
+                ext = (min(w0[0], w1[0]), min(w0[1], w1[1]), max(w0[0], w1[0]), max(w0[1], w1[1]))
+                return ext, 0.0, True
+            return ce.compute_visible_extents(ldata, st['visible_layers']), 0.015, False
+
+        def _capture_ultra_hd_png():
             ldata = _active_layout()
             if ldata is not None:
-                center, zoom = ce.fit_zoom_and_center(ldata.extents, 2200, 1550)
-                return ce.render_cad_viewport(
-                    ldata, 2200, 1550, center, zoom,
+                ext, pad_r, _is_win = _resolve_export_region(ldata)
+                return ce.render_cad_ultra_hd_image(
+                    ldata,
+                    target_extents=ext,
                     visible_layers=st['visible_layers'],
                     bg_mode=st['bg_mode'],
                     monochrome=st['monochrome'],
                     show_text=st['show_text'],
+                    long_side_px=5200,
+                    pad_ratio=pad_r,
                 )
             if st['fallback_img'] is not None:
                 return st['fallback_img'].copy()
             return None
 
         def _export_png():
-            img = _capture_full_image()
-            if img is None:
+            if _active_layout() is None and st['fallback_img'] is None:
                 return
+            suffix = '_window' if st['view_scope'] != 'fit' else ''
             out = filedialog.asksaveasfilename(
-                parent=win, title='تصدير اللوحة كصورة PNG',
-                defaultextension='.png', initialfile=f"{st['path'].stem}.png",
+                parent=win, title='تصدير اللوحة كصورة PNG فائقة الدقة',
+                defaultextension='.png', initialfile=f"{st['path'].stem}{suffix}.png",
                 filetypes=[('PNG Image', '*.png')],
             )
-            if out:
-                img.save(out, 'PNG')
-                messagebox.showinfo('تم التصدير', f'تم حفظ الصورة بنجاح:\n{out}', parent=win)
+            if not out:
+                return
+            prev_note = mode_var.get()
+            try:
+                mode_var.set(tr('جارٍ تصدير صورة PNG فائقة الدقة...'))
+                win.configure(cursor='watch')
+                win.update_idletasks()
+                img = _capture_ultra_hd_png()
+                if img is not None:
+                    img.save(out, 'PNG')
+                    messagebox.showinfo('تم التصدير', f'تم حفظ الصورة فائقة الدقة ({img.width}×{img.height}) بنجاح:\n{out}', parent=win)
+            finally:
+                if win.winfo_exists():
+                    win.configure(cursor='')
+                    mode_var.set(prev_note)
 
         def _export_pdf():
-            img = _capture_full_image()
-            if img is None:
+            ldata = _active_layout()
+            if ldata is None and st['fallback_img'] is None:
                 return
+            suffix = '_window' if st['view_scope'] != 'fit' else ''
             out = filedialog.asksaveasfilename(
-                parent=win, title='تصدير اللوحة إلى PDF',
-                defaultextension='.pdf', initialfile=f"{st['path'].stem}.pdf",
+                parent=win, title='تصدير اللوحة إلى PDF فيكتوري فائق الدقة',
+                defaultextension='.pdf', initialfile=f"{st['path'].stem}{suffix}.pdf",
                 filetypes=[('PDF File', '*.pdf')],
             )
-            if out:
-                ce.export_cad_to_pdf(img, out)
-                messagebox.showinfo('تم التصدير', f'تم حفظ ملف PDF بنجاح:\n{out}', parent=win)
+            if not out:
+                return
+            prev_note = mode_var.get()
+            try:
+                mode_var.set(tr('جارٍ تصدير ملف PDF فيكتوري بكامل التفاصيل...'))
+                win.configure(cursor='watch')
+                win.update_idletasks()
+                if ldata is not None:
+                    ext, pad_r, _is_win = _resolve_export_region(ldata)
+                    ce.export_cad_vector_pdf(
+                        ldata,
+                        out,
+                        target_extents=ext,
+                        visible_layers=st['visible_layers'],
+                        bg_mode=st['bg_mode'],
+                        monochrome=st['monochrome'],
+                        show_text=st['show_text'],
+                        pad_ratio=pad_r,
+                    )
+                else:
+                    ce.export_cad_to_pdf(st['fallback_img'], out)
+                messagebox.showinfo('تم التصدير', f'تم حفظ ملف PDF الفيكتوري فائق الدقة بنجاح:\n{out}', parent=win)
+            finally:
+                if win.winfo_exists():
+                    win.configure(cursor='')
+                    mode_var.set(prev_note)
 
         def _print_cad():
-            img = _capture_full_image()
-            if img is None:
+            ldata = _active_layout()
+            if ldata is None and st['fallback_img'] is None:
                 return
             tmp_dir = Path(tempfile.gettempdir()) / 'rasd_cad_print'
             tmp_dir.mkdir(parents=True, exist_ok=True)
             out_pdf = tmp_dir / f"{st['path'].stem}_cad_print.pdf"
-            ce.export_cad_to_pdf(img, out_pdf)
+            prev_note = mode_var.get()
+            try:
+                mode_var.set(tr('جارٍ تجهيز اللوحة للطباعة بدقة فائقة...'))
+                win.configure(cursor='watch')
+                win.update_idletasks()
+                if ldata is not None:
+                    ext, pad_r, _is_win = _resolve_export_region(ldata)
+                    ce.export_cad_vector_pdf(
+                        ldata,
+                        out_pdf,
+                        target_extents=ext,
+                        visible_layers=st['visible_layers'],
+                        bg_mode=st['bg_mode'],
+                        monochrome=st['monochrome'],
+                        show_text=st['show_text'],
+                        pad_ratio=pad_r,
+                    )
+                else:
+                    ce.export_cad_to_pdf(st['fallback_img'], out_pdf)
+            finally:
+                if win.winfo_exists():
+                    win.configure(cursor='')
+                    mode_var.set(prev_note)
             if hasattr(self, 'open_quick_print'):
                 self.open_quick_print(paths=[out_pdf])
 
@@ -595,6 +749,7 @@ class CadViewerMixin:
         # أحداث الماوس على الـ Canvas
         # -------------------------------------------------------------------
         def _on_press(e):
+            canvas.focus_set()
             if _active_layout() is None and st['fallback_img'] is None:
                 return
             if st['tool'] == 'pan':
@@ -605,6 +760,7 @@ class CadViewerMixin:
                 st['drag_cur'] = (e.x, e.y)
             elif st['tool'] == 'measure_dist' and _active_layout() is not None:
                 wx, wy = _s2w(e.x, e.y)
+                st['measure_kind'] = 'dist'
                 if st['measure_locked'] or len(st['measure_pts']) >= 2:
                     st['measure_pts'] = [(wx, wy)]
                     st['measure_locked'] = False
@@ -615,19 +771,13 @@ class CadViewerMixin:
                     st['measure_pts'].append((wx, wy))
                     st['measure_locked'] = True
                     res = ce.measure_distance(st['measure_pts'][0], st['measure_pts'][1])
-                    st['measure_text'] = f"L={res['dist']:.3f}  (ΔX={res['dx']:.2f}, ΔY={res['dy']:.2f}, ∠={res['angle_deg']:.1f}°)"
+                    st['measure_text'] = f"L={res['dist']:,.3f}  (ΔX={res['dx']:.2f}, ΔY={res['dy']:.2f}, ∠={res['angle_deg']:.1f}°)"
                 _draw_overlays()
                 _update_status()
             elif st['tool'] == 'measure_area' and _active_layout() is not None:
-                wx, wy = _s2w(e.x, e.y)
-                if st['measure_locked']:
-                    st['measure_pts'] = [(wx, wy)]
-                    st['measure_locked'] = False
-                    st['measure_text'] = ''
-                else:
-                    st['measure_pts'].append((wx, wy))
-                _draw_overlays()
-                _update_status()
+                st['measure_kind'] = 'area'
+                st['area_box_start'] = (e.x, e.y)
+                st['area_box_cur'] = (e.x, e.y)
 
         def _on_motion(e):
             if _active_layout() is not None:
@@ -643,6 +793,9 @@ class CadViewerMixin:
             if st['tool'] == 'zoom_window' and st['zoom_box_start']:
                 st['drag_cur'] = (e.x, e.y)
                 _draw_overlays()
+            elif st['tool'] == 'measure_area' and st['area_box_start']:
+                st['area_box_cur'] = (e.x, e.y)
+                _draw_overlays()
             elif st['tool'] in ('measure_dist', 'measure_area') and st['measure_pts'] and not st['measure_locked']:
                 _draw_overlays()
             _update_status()
@@ -651,6 +804,9 @@ class CadViewerMixin:
             if st['drag'] and st['drag']['mode'] == 'pan':
                 total_dx = e.x - st['drag']['sx']
                 total_dy = e.y - st['drag']['sy']
+                if abs(total_dx) > 2 or abs(total_dy) > 2:
+                    st['view_scope'] = 'custom'
+                    st['zoom_window_extents'] = None
                 if _active_layout() is not None:
                     z = st['zoom'] or 1.0
                     ocx, ocy = st['drag']['orig_center']
@@ -671,18 +827,39 @@ class CadViewerMixin:
                     cw = max(64, canvas.winfo_width())
                     ch = max(64, canvas.winfo_height())
                     st['center'], st['zoom'] = ce.fit_zoom_and_center(ext, cw, ch, padding=0.96)
+                    st['view_scope'] = 'zoom_window'
+                    st['zoom_window_extents'] = ext
                     _set_tool('pan')
                     _render_scene()
                 else:
                     _draw_overlays()
-
-        def _on_right_click(_e):
-            if st['tool'] == 'measure_area' and len(st['measure_pts']) >= 3:
-                st['measure_locked'] = True
-                res = ce.measure_polygon_area(st['measure_pts'])
-                st['measure_text'] = f"Area={res['area']:.3f}  |  Perimeter={res['perimeter']:.3f}"
+            elif st['tool'] == 'measure_area' and st['area_box_start'] and _active_layout() is not None:
+                ax0, ay0 = st['area_box_start']
+                ax1, ay1 = e.x, e.y
+                st['area_box_start'] = None
+                st['area_box_cur'] = None
+                if abs(ax1 - ax0) > 6 and abs(ay1 - ay0) > 6:
+                    # سحب مستطيل مباشر -> يحسب المساحة ويعرضها على اللوحة فورًا (وتظل مثبتة أيضًا عند ضغط Enter)
+                    w0 = _s2w(ax0, ay0)
+                    w1 = _s2w(ax1, ay1)
+                    st['measure_pts'] = [(w0[0], w0[1]), (w1[0], w0[1]), (w1[0], w1[1]), (w0[0], w1[1])]
+                    st['measure_locked'] = True
+                    res = ce.measure_polygon_area(st['measure_pts'])
+                    st['measure_text'] = f"Area={res['area']:,.3f}  |  Perimeter={res['perimeter']:,.3f}"
+                else:
+                    # نقرة نقطة لمضلع -> تضاف النقطة وعند ضغط Enter (أو كليك يمين) تُغلق المساحة وتظهر على اللوحة
+                    wx, wy = _s2w(ax1, ay1)
+                    if st['measure_locked']:
+                        st['measure_pts'] = [(wx, wy)]
+                        st['measure_locked'] = False
+                        st['measure_text'] = tr('حدد بقية النقاط ثم اضغط Enter لإظهار المساحة')
+                    else:
+                        st['measure_pts'].append((wx, wy))
                 _draw_overlays()
                 _update_status()
+
+        def _on_right_click(_e):
+            _finish_area_measure()
 
         def _on_mid_press(e):
             st['drag'] = {'mode': 'pan', 'sx': e.x, 'sy': e.y, 'last_x': e.x, 'last_y': e.y,
@@ -690,6 +867,8 @@ class CadViewerMixin:
 
         def _on_wheel(e):
             factor = 1.18 if e.delta > 0 else 0.85
+            st['view_scope'] = 'custom'
+            st['zoom_window_extents'] = None
             if _active_layout() is not None:
                 cw = max(64, canvas.winfo_width())
                 ch = max(64, canvas.winfo_height())
@@ -722,6 +901,7 @@ class CadViewerMixin:
         canvas.bind('<ButtonPress-1>', _on_press)
         canvas.bind('<B1-Motion>', _on_motion)
         canvas.bind('<ButtonRelease-1>', _on_release)
+        canvas.bind('<Double-Button-1>', _finish_area_measure)
         canvas.bind('<Motion>', _on_motion)
         canvas.bind('<Button-3>', _on_right_click)
         canvas.bind('<ButtonPress-2>', _on_mid_press)
@@ -730,6 +910,8 @@ class CadViewerMixin:
         canvas.bind('<ButtonRelease-2>', _on_release)
         canvas.bind('<MouseWheel>', _on_wheel)
         canvas.bind('<Configure>', _on_configure)
+        win.bind('<Return>', _finish_area_measure)
+        win.bind('<KP_Enter>', _finish_area_measure)
         win.bind('<Escape>', lambda _e: _set_tool('pan'))
 
         # -------------------------------------------------------------------

@@ -87,11 +87,23 @@ class CadEngineTests(unittest.TestCase):
             self.assertGreater(max(ImageStat.Stat(img_dark).stddev), 5.0)
             self.assertGreater(max(ImageStat.Stat(img_mono).stddev), 5.0)
 
-            # تصدير PDF صالح
-            out_pdf = Path(td) / 'cad_out.pdf'
-            ce.export_cad_to_pdf(img_dark, out_pdf)
-            self.assertTrue(out_pdf.is_file())
-            self.assertTrue(out_pdf.read_bytes().startswith(b'%PDF'))
+            # تصدير PDF فيكتوري فائق الدقة وصورة PNG فائقة الدقة (سواء للوحة الكاملة Fit أو لنافذة زوم Zoom Window)
+            out_pdf_full = Path(td) / 'cad_full_vector.pdf'
+            ce.export_cad_vector_pdf(model, out_pdf_full, target_extents=model.extents, visible_layers=all_layers, bg_mode='dark')
+            self.assertTrue(out_pdf_full.is_file())
+            self.assertTrue(out_pdf_full.read_bytes().startswith(b'%PDF'))
+
+            zoom_win_ext = (30.0, 15.0, 70.0, 45.0)
+            out_pdf_win = Path(td) / 'cad_window_vector.pdf'
+            ce.export_cad_vector_pdf(model, out_pdf_win, target_extents=zoom_win_ext, visible_layers=all_layers, bg_mode='light', pad_ratio=0.0)
+            self.assertTrue(out_pdf_win.is_file())
+
+            uhd_win_img = ce.render_cad_ultra_hd_image(
+                model, target_extents=zoom_win_ext, visible_layers=all_layers,
+                bg_mode='dark', long_side_px=1600, pad_ratio=0.0,
+            )
+            self.assertEqual(max(uhd_win_img.size), 1600)
+            self.assertGreater(max(ImageStat.Stat(uhd_win_img).stddev), 3.0)
 
     def test_measurements_and_converter_override(self):
         d = ce.measure_distance((0, 0), (3, 4))

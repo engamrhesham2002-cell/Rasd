@@ -1542,5 +1542,446 @@ def export_cad_to_pdf(pil_image, output_path):
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     rgb = pil_image.convert('RGB')
-    rgb.save(str(out), 'PDF', resolution=150.0)
+    rgb.save(str(out), 'PDF', resolution=200.0)
     return out
+
+
+# ---------------------------------------------------------------------------
+# تصدير فيكتوري فائق الدقة (True Vector PDF + Ultra-HD 5200px Anti-Aliased PNG)
+# ---------------------------------------------------------------------------
+def _emit_layout_pdf_content(
+    pdf,
+    ldata,
+    wx0,
+    wy0,
+    wx1,
+    wy1,
+    dest_x,
+    dest_y,
+    dest_w,
+    dest_h,
+    vis_layers,
+    bg_mode,
+    monochrome,
+    show_text,
+    xobj_map,
+    text_items_out,
+    raster_px_scale=None,
+):
+    """يبني أوامر PDF الفيكتورية لمنطقة محددة من اللوحة (مع دعم Form XObjects للبلوكات بجميع تفاصيلها)."""
+    from collections import defaultdict
+
+    if ldata._prim_bboxes is None:
+        _finalize_layout(ldata, ldata._block_defs_ref or {})
+
+    wspan = max(1e-6, wx1 - wx0)
+    hspan = max(1e-6, wy1 - wy0)
+    scale = min(dest_w / wspan, dest_h / hspan)
+    # توسيط المنطقة الهندسية داخل المستطيل الهدف
+    ox = dest_x + (dest_w - wspan * scale) * 0.5
+    oy = dest_y + (dest_h - hspan * scale) * 0.5
+
+    if vis_layers is None:
+        vis_set = set(ldata.layers.keys())
+        vis_mask = np.ones((max(1, len(ldata._layer_names)),), dtype=bool)
+    else:
+        vis_set = set(vis_layers)
+        vis_mask = np.array([n in vis_set for n in ldata._layer_names], dtype=bool)
+        if len(vis_mask) == 0:
+            vis_mask = np.zeros((1,), dtype=bool)
+
+    chunks = [
+        b'q\n',
+        f'{dest_x:.2f} {dest_y:.2f} {dest_w:.2f} {dest_h:.2f} re W n\n'.encode('ascii'),
+        b'1 J 1 j\n',
+    ]
+
+    # 1) نوافذ Paper Space Viewports المضمنة
+    if ldata.viewports and ldata._model_layout_ref is not None:
+        model_ly = ldata._model_layout_ref
+        for vp in ldata.viewports:
+            px0, py0, px1, py1 = vp['paper_bbox']
+            if px1 < wx0 or px0 > wx1 or py1 < wy0 or py0 > wy1:
+                continue
+            vx = ox + (px0 - wx0) * scale
+            vy = oy + (py0 - wy0) * scale
+            vw = (px1 - px0) * scale
+            vh = (py1 - py0) * scale
+            if vw < 2.0 or vh < 2.0:
+                continue
+            mx0, my0, mx1, my1 = vp['model_bbox']
+            frozen = vp.get('frozen_layers') or frozenset()
+            m_vis = {k for k, v in model_ly.layers.items() if v.get('on', True) and k not in frozen}
+            chunks.extend(_emit_layout_pdf_content(
+                pdf, model_ly, mx0, my0, mx1, my1, vx, vy, vw, vh,
+                m_vis, bg_mode, monochrome, show_text, xobj_map, text_items_out,
+                raster_px_scale=raster_px_scale,
+            ))
+
+    # 2) الكيانات المباشرة (Primitives)
+    p_bb = ldata._prim_bboxes
+    color_lines = defaultdict(list)
+    solid_fills = defaultdict(list)
+    prims = ldata.primitives
+
+    if len(p_bb) > 0:
+        pmask = (
+            vis_mask[ldata._prim_lids]
+            & (p_bb[:, 2] >= wx0) & (p_bb[:, 0] <= wx1)
+            & (p_bb[:, 3] >= wy0) & (p_bb[:, 1] <= wy1)
+        )
+        p_idx = np.nonzero(pmask)[0]
+        if len(p_idx) > 0:
+            vbb = p_bb[p_idx]
+            span_pt = np.maximum(vbb[:, 2] - vbb[:, 0], vbb[:, 3] - vbb[:, 1]) * scale
+            micro_thr = 0.14 if raster_px_scale is None else max(0.14, 0.55 / max(0.1, raster_px_scale))
+            micro_sel = span_pt < micro_thr
+            if np.any(micro_sel):
+                m_idx = p_idx[micro_sel]
+                mbb = p_bb[m_idx]
+                mx = ox + ((mbb[:, 0] + mbb[:, 2]) * 0.5 - wx0) * scale
+                my = oy + ((mbb[:, 1] + mbb[:, 3]) * 0.5 - wy0) * scale
+                mcols = _adapt_colors_array(ldata._prim_rgbs[m_idx], bg_mode, monochrome)
+                uniq_c, inv = np.unique(mcols, axis=0, return_inverse=True)
+                tick = max(0.18, micro_thr)
+                for ci, uc in enumerate(uniq_c):
+                    sel = inv == ci
+                    xs, ys = mx[sel], my[sel]
+                    col_t = (int(uc[0]), int(uc[1]), int(uc[2]))
+                    color_lines[col_t].append('\n'.join(f'{x:.2f} {y:.2f} m {x + tick:.2f} {y:.2f} l' for x, y in zip(xs.tolist(), ys.tolist())))
+
+            for idx in p_idx[~micro_sel].tolist():
+                _lyr, rgb, arr, _bb, is_sol = prims[idx]
+                col = _adapt_color(rgb, bg_mode=bg_mode, monochrome=monochrome)
+                px = ox + (arr[:, 0] - wx0) * scale
+                py = oy + (arr[:, 1] - wy0) * scale
+                coords = list(zip(px.tolist(), py.tolist()))
+                x0, y0 = coords[0]
+                segs = f'{x0:.2f} {y0:.2f} m ' + ' '.join(f'{x:.2f} {y:.2f} l' for x, y in coords[1:])
+                if is_sol and len(coords) >= 3:
+                    solid_fills[col].append(segs + ' h')
+                color_lines[col].append(segs)
+
+    # 3) البلوكات الرمزية المتكررة عبر PDF Form XObjects (بكامل تفاصيلها الهندسية!)
+    xobj_calls = []
+    i_bb = ldata._inst_bboxes
+    if len(i_bb) > 0:
+        imask = (
+            vis_mask[ldata._inst_lids]
+            & vis_mask[ldata._inst_eff_lids]
+            & (i_bb[:, 2] >= wx0) & (i_bb[:, 0] <= wx1)
+            & (i_bb[:, 3] >= wy0) & (i_bb[:, 1] <= wy1)
+        )
+        i_idx = np.nonzero(imask)[0]
+        if len(i_idx) > 0:
+            if raster_px_scale is not None:
+                # عند التصدير لصورة PNG فقط: الرموز الأصغر من 3 بكسل في الصورة النهائية تُرسم كعلامة دقيقة لتسريع الرندر 10× دون أي فرق بصري
+                ivbb = i_bb[i_idx]
+                ispan_px = np.maximum(ivbb[:, 2] - ivbb[:, 0], ivbb[:, 3] - ivbb[:, 1]) * scale * raster_px_scale
+                imicro = ispan_px < 3.0
+                if np.any(imicro):
+                    mi_idx = i_idx[imicro]
+                    mibb = i_bb[mi_idx]
+                    mx = ox + ((mibb[:, 0] + mibb[:, 2]) * 0.5 - wx0) * scale
+                    my = oy + ((mibb[:, 1] + mibb[:, 3]) * 0.5 - wy0) * scale
+                    mcols = _adapt_colors_array(ldata._inst_rgbs[mi_idx], bg_mode, monochrome)
+                    uniq_c, inv = np.unique(mcols, axis=0, return_inverse=True)
+                    r_pt = max(0.28, 0.85 / max(0.1, raster_px_scale))
+                    for ci, uc in enumerate(uniq_c):
+                        sel = inv == ci
+                        xs, ys = mx[sel], my[sel]
+                        col_t = (int(uc[0]), int(uc[1]), int(uc[2]))
+                        color_lines[col_t].append('\n'.join(
+                            f'{x - r_pt:.2f} {y:.2f} m {x + r_pt:.2f} {y:.2f} l {x:.2f} {y - r_pt:.2f} m {x:.2f} {y + r_pt:.2f} l'
+                            for x, y in zip(xs.tolist(), ys.tolist())
+                        ))
+                i_full_idx = i_idx[~imicro]
+            else:
+                # في تصدير PDF الفيكتوري: 100% من البلوكات تُصدَّر بكامل خطوطها ومنحنياتها لتكبير لا نهائي!
+                i_full_idx = i_idx
+
+            bdefs = ldata._block_defs_ref
+            insts = ldata.instances
+            for idx in i_full_idx.tolist():
+                ins_lyr, ins_rgb, bname, aff, _wbb = insts[idx]
+                bdef = bdefs.get(bname)
+                if bdef is None or bdef.bbox is None:
+                    continue
+                m00, m01, m10, m11, tx, ty = aff
+                a = m00 * scale
+                b = m01 * scale
+                c = m10 * scale
+                d = m11 * scale
+                e = ox + (tx - wx0) * scale
+                f = oy + (ty - wy0) * scale
+                pscale = max(math.hypot(a, b), math.hypot(c, d), 1e-6)
+                sbucket = int(round(math.log2(max(1e-6, pscale)) * 2))
+                key = (id(ldata), bname, ins_lyr, ins_rgb, sbucket, bg_mode, monochrome)
+                if key not in xobj_map:
+                    b_lines = defaultdict(list)
+                    b_fills = defaultdict(list)
+                    for s_lyr, s_cm, s_rgb, s_arr, s_sol in bdef.items:
+                        eff_l = ins_lyr if s_lyr == '0' else s_lyr
+                        if eff_l not in vis_set:
+                            continue
+                        col = _adapt_color(_resolve_color(s_cm, s_rgb, eff_l, ldata.layers, ins_rgb), bg_mode=bg_mode, monochrome=monochrome)
+                        coords = list(zip(s_arr[:, 0].tolist(), s_arr[:, 1].tolist()))
+                        x0, y0 = coords[0]
+                        segs = f'{x0:.4f} {y0:.4f} m ' + ' '.join(f'{x:.4f} {y:.4f} l' for x, y in coords[1:])
+                        if s_sol and len(coords) >= 3:
+                            b_fills[col].append(segs + ' h')
+                        b_lines[col].append(segs)
+                    if not b_lines and not b_fills:
+                        xobj_map[key] = None
+                    else:
+                        lw_local = 0.40 / pscale
+                        b_chunks = [f'1 J 1 j {lw_local:.6f} w\n'.encode('ascii')]
+                        for col, fps in b_fills.items():
+                            b_chunks.append(f'{col[0]/255:.4f} {col[1]/255:.4f} {col[2]/255:.4f} rg\n'.encode('ascii'))
+                            b_chunks.append(('\n'.join(fps) + '\nf\n').encode('ascii'))
+                        for col, lps in b_lines.items():
+                            b_chunks.append(f'{col[0]/255:.4f} {col[1]/255:.4f} {col[2]/255:.4f} RG\n'.encode('ascii'))
+                            b_chunks.append(('\n'.join(lps) + '\nS\n').encode('ascii'))
+                        fxref = pdf.get_new_xref()
+                        bx0, by0, bx1, by1 = bdef.bbox
+                        bpad = max(1.0, (bx1 - bx0 + by1 - by0) * 0.1)
+                        pdf.update_object(
+                            fxref,
+                            f'<< /Type /XObject /Subtype /Form /BBox [{bx0 - bpad:.4f} {by0 - bpad:.4f} {bx1 + bpad:.4f} {by1 + bpad:.4f}] >>',
+                        )
+                        pdf.update_stream(fxref, b''.join(b_chunks))
+                        xname = f'Fm{len(xobj_map)}'
+                        xobj_map[key] = (xname, fxref)
+
+                entry = xobj_map[key]
+                if entry is not None:
+                    xobj_calls.append(f'q {a:.5f} {b:.5f} {c:.5f} {d:.5f} {e:.2f} {f:.2f} cm /{entry[0]} Do Q')
+
+                if show_text and bdef.texts:
+                    sc_aff, arot = _affine_scale_and_rot(aff)
+                    for ltx, lty, lth, lrot, clean, t_lyr, t_cm, t_rgb in bdef.texts:
+                        eff_l = ins_lyr if t_lyr == '0' else t_lyr
+                        if eff_l not in vis_set:
+                            continue
+                        w_th = lth * sc_aff
+                        if w_th * scale < 1.8:
+                            continue
+                        pt = _apply_affine6(np.array([[ltx, lty]], dtype=np.float32), aff)
+                        wtx, wty = float(pt[0, 0]), float(pt[0, 1])
+                        if wx0 <= wtx <= wx1 and wy0 <= wty <= wy1:
+                            col = _adapt_color(_resolve_color(t_cm, t_rgb, eff_l, ldata.layers, ins_rgb), bg_mode=bg_mode, monochrome=monochrome)
+                            sx = ox + (wtx - wx0) * scale
+                            sy_pdf = oy + (wty - wy0) * scale
+                            text_items_out.append((sx, sy_pdf, w_th * scale, clean, col, lrot + arot, (dest_x, dest_y, dest_w, dest_h)))
+
+    for col, fpaths in solid_fills.items():
+        chunks.append(f'{col[0]/255:.4f} {col[1]/255:.4f} {col[2]/255:.4f} rg\n'.encode('ascii'))
+        for i in range(0, len(fpaths), 2000):
+            chunks.append(('\n'.join(fpaths[i:i + 2000]) + '\nf\n').encode('ascii'))
+
+    chunks.append(b'0.42 w\n')
+    for col, lpaths in color_lines.items():
+        chunks.append(f'{col[0]/255:.4f} {col[1]/255:.4f} {col[2]/255:.4f} RG\n'.encode('ascii'))
+        for i in range(0, len(lpaths), 4000):
+            chunks.append(('\n'.join(lpaths[i:i + 4000]) + '\nS\n').encode('ascii'))
+
+    if xobj_calls:
+        chunks.append(('\n'.join(xobj_calls) + '\n').encode('ascii'))
+
+    chunks.append(b'Q\n')
+
+    if show_text and ldata.texts:
+        for item in ldata.texts:
+            tx, ty, th, text_val, lyr, rgb = item[:6]
+            rot_deg = item[6] if len(item) > 6 else 0.0
+            if lyr not in vis_set or tx < wx0 or tx > wx1 or ty < wy0 or ty > wy1:
+                continue
+            fsize = th * scale
+            if fsize < 1.8:
+                continue
+            sx = ox + (tx - wx0) * scale
+            sy_pdf = oy + (ty - wy0) * scale
+            col = _adapt_color(rgb, bg_mode=bg_mode, monochrome=monochrome)
+            text_items_out.append((sx, sy_pdf, fsize, text_val, col, rot_deg, (dest_x, dest_y, dest_w, dest_h)))
+
+    return chunks
+
+
+def _build_cad_fitz_pdf(
+    layout_data,
+    target_extents,
+    visible_layers=None,
+    bg_mode='dark',
+    monochrome=False,
+    show_text=True,
+    pad_ratio=0.015,
+    long_side_pt=2800.0,
+    raster_px_long=None,
+):
+    """يبني مستند fitz.Document فيكتوري كامل للمنطقة المطلوبة (سواء نافذة زوم أو اللوحة الكاملة)."""
+    import fitz
+
+    wx0, wy0, wx1, wy1 = (
+        float(min(target_extents[0], target_extents[2])),
+        float(min(target_extents[1], target_extents[3])),
+        float(max(target_extents[0], target_extents[2])),
+        float(max(target_extents[1], target_extents[3])),
+    )
+    wspan = max(1e-6, wx1 - wx0)
+    hspan = max(1e-6, wy1 - wy0)
+    if pad_ratio > 0:
+        wx0 -= wspan * pad_ratio
+        wx1 += wspan * pad_ratio
+        wy0 -= hspan * pad_ratio
+        wy1 += hspan * pad_ratio
+        wspan = wx1 - wx0
+        hspan = wy1 - wy0
+
+    if wspan >= hspan:
+        pw = float(long_side_pt)
+        ph = max(180.0, float(long_side_pt) * (hspan / wspan))
+    else:
+        ph = float(long_side_pt)
+        pw = max(180.0, float(long_side_pt) * (wspan / hspan))
+
+    raster_px_scale = (float(raster_px_long) / max(pw, ph)) if raster_px_long else None
+
+    pdf = fitz.open()
+    page = pdf.new_page(width=pw, height=ph)
+    bg_c = BG_MODES.get(bg_mode, BG_MODES['dark'])
+
+    xobj_map = {}
+    text_items = []
+    body_chunks = _emit_layout_pdf_content(
+        pdf, layout_data, wx0, wy0, wx1, wy1, 0.0, 0.0, pw, ph,
+        visible_layers, bg_mode, monochrome, show_text, xobj_map, text_items,
+        raster_px_scale=raster_px_scale,
+    )
+
+    header_chunk = f'q\n{bg_c[0]/255:.4f} {bg_c[1]/255:.4f} {bg_c[2]/255:.4f} rg 0 0 {pw:.2f} {ph:.2f} re f\nQ\n'.encode('ascii')
+    stream_xref = pdf.get_new_xref()
+    pdf.update_object(stream_xref, '<<>>')
+    pdf.update_stream(stream_xref, header_chunk + b''.join(body_chunks))
+    page.set_contents(stream_xref)
+
+    valid_xobjs = [v for v in xobj_map.values() if v is not None]
+    if valid_xobjs:
+        xdict = ' '.join(f'/{xname} {fxref} 0 R' for xname, fxref in valid_xobjs)
+        rk, rv = pdf.xref_get_key(page.xref, 'Resources')
+        if rk == 'xref':
+            res_xref = int(rv.split()[0])
+            pdf.xref_set_key(res_xref, 'XObject', f'<< {xdict} >>')
+        else:
+            pdf.xref_set_key(page.xref, 'Resources/XObject', f'<< {xdict} >>')
+
+    page.wrap_contents()
+
+    if show_text and text_items:
+        win_fonts = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Fonts'
+        font_file = next((str(win_fonts / fn) for fn in ('tahoma.ttf', 'segoeui.ttf', 'arial.ttf') if (win_fonts / fn).is_file()), None)
+        sh_txt = page.new_shape()
+        t_cnt = 0
+        for sx, sy_pdf, fsize, text_val, col, rot_deg, _clip_r in text_items:
+            sy_fitz = ph - sy_pdf
+            fsize_clamped = min(56.0, max(2.0, fsize))
+            shown = _shape_ar(str(text_val).splitlines()[0][:90])
+            if not shown:
+                continue
+            pt = fitz.Point(sx, sy_fitz)
+            kw = {
+                'fontsize': fsize_clamped,
+                'fontname': 'cadf' if font_file else 'helv',
+                'fontfile': font_file,
+                'color': (col[0] / 255.0, col[1] / 255.0, col[2] / 255.0),
+            }
+            if abs(rot_deg % 360.0) > 2.0:
+                kw['morph'] = (pt, fitz.Matrix(-float(rot_deg)))
+            try:
+                sh_txt.insert_text(pt, shown, **kw)
+                t_cnt += 1
+            except Exception:
+                continue
+        if t_cnt > 0:
+            sh_txt.commit()
+
+    return pdf
+
+
+def export_cad_vector_pdf(
+    layout_data,
+    output_path,
+    target_extents=None,
+    visible_layers=None,
+    bg_mode='dark',
+    monochrome=False,
+    show_text=True,
+    pad_ratio=0.015,
+):
+    """يصدّر المنطقة المحددة (أو اللوحة الكاملة) إلى ملف PDF فيكتوري حقيقي بدقة لا نهائية."""
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ext = target_extents if target_extents is not None else compute_visible_extents(layout_data, visible_layers)
+    try:
+        pdf = _build_cad_fitz_pdf(
+            layout_data, ext, visible_layers=visible_layers,
+            bg_mode=bg_mode, monochrome=monochrome, show_text=show_text,
+            pad_ratio=pad_ratio, long_side_pt=2800.0, raster_px_long=None,
+        )
+        try:
+            pdf.save(str(out), deflate=True)
+        finally:
+            pdf.close()
+        return out
+    except Exception:
+        im = render_cad_ultra_hd_image(
+            layout_data, target_extents=ext, visible_layers=visible_layers,
+            bg_mode=bg_mode, monochrome=monochrome, show_text=show_text,
+            long_side_px=4200, pad_ratio=pad_ratio,
+        )
+        return export_cad_to_pdf(im, out)
+
+
+def render_cad_ultra_hd_image(
+    layout_data,
+    target_extents=None,
+    visible_layers=None,
+    bg_mode='dark',
+    monochrome=False,
+    show_text=True,
+    long_side_px=5200,
+    pad_ratio=0.015,
+):
+    """يولّد صورة PNG فائقة الدقة (Ultra-HD 5200px) من المحرك الفيكتوري مباشرةً مع تنعيم الحواف وكامل التفاصيل."""
+    ext = target_extents if target_extents is not None else compute_visible_extents(layout_data, visible_layers)
+    try:
+        import fitz
+        pdf = _build_cad_fitz_pdf(
+            layout_data, ext, visible_layers=visible_layers,
+            bg_mode=bg_mode, monochrome=monochrome, show_text=show_text,
+            pad_ratio=pad_ratio, long_side_pt=2600.0, raster_px_long=long_side_px,
+        )
+        try:
+            page = pdf[0]
+            scale = float(long_side_px) / max(1.0, max(page.rect.width, page.rect.height))
+            pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+            img = Image.frombytes('RGB', (pix.width, pix.height), pix.samples)
+            del pix
+            return img
+        finally:
+            pdf.close()
+    except Exception:
+        wx0, wy0, wx1, wy1 = ext
+        wspan = max(1e-6, abs(wx1 - wx0))
+        hspan = max(1e-6, abs(wy1 - wy0))
+        if wspan >= hspan:
+            w_px = int(long_side_px)
+            h_px = max(240, int(long_side_px * (hspan / wspan)))
+        else:
+            h_px = int(long_side_px)
+            w_px = max(240, int(long_side_px * (wspan / hspan)))
+        center, zoom = fit_zoom_and_center(ext, w_px, h_px, padding=1.0 - pad_ratio * 2.0)
+        return render_cad_viewport(
+            layout_data, w_px, h_px, center, zoom,
+            visible_layers=visible_layers, bg_mode=bg_mode,
+            monochrome=monochrome, show_text=show_text,
+        )

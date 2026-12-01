@@ -188,6 +188,73 @@ class CadEngineTests(unittest.TestCase):
         finally:
             i18n.set_language(prev)
 
+    def test_prewarm_huge_dwg_skips_heavy_conversion(self):
+        import main
+        from unittest import mock
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as td:
+            dwg = Path(td) / 'huge_test.dwg'
+            # sparse / large stat size mock without writing 40MB to disk
+            dwg.write_bytes(b'AC1032' + b'\x00' * 128)
+            fake_stat = mock.MagicMock()
+            fake_stat.st_size = 50 * 1024 * 1024
+            fake_stat.st_mtime_ns = 123456789
+            fake_stat.st_mode = 0o100644
+            cached_png = Path(td) / 'huge_cached.png'
+
+            orig_stat = Path.stat
+            def _stat_side_effect(self_p, *a, **kw):
+                if self_p.name == 'huge_test.dwg':
+                    return fake_stat
+                return orig_stat(self_p, *a, **kw)
+
+            with mock.patch.object(Path, 'stat', _stat_side_effect), \
+                 mock.patch('preview_render.PreviewRenderMixin._cad_cache_path', return_value=cached_png), \
+                 mock.patch('preview_render.PreviewRenderMixin._fast_dwg_thumbnail', return_value=Image.new('RGB', (120, 80), (10, 20, 30))), \
+                 mock.patch('cad_engine.convert_dwg_to_dxf_cached') as m_conv, \
+                 mock.patch('cad_engine.load_cad_document') as m_load:
+                rc = main._run_cad_prewarm_cli(str(dwg), 'dark')
+            self.assertEqual(rc, 0)
+            m_conv.assert_not_called()
+            m_load.assert_not_called()
+            self.assertTrue(cached_png.is_file())
+
+    def test_corrupt_geom_cache_recovers_cleanly(self):
+        import ezdxf
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / 'recover_cache.dxf'
+            doc = ezdxf.new('R2018')
+            doc.modelspace().add_line((0, 0), (100, 100))
+            doc.saveas(str(p))
+
+            gpath = ce._geom_cache_path(p)
+            gpath.parent.mkdir(parents=True, exist_ok=True)
+            gpath.write_bytes(b'corrupt-truncated-pickle-data')
+            try:
+                cad = ce.load_cad_document(p, use_cache=True)
+                self.assertIn('Model', cad.layouts)
+                self.assertFalse(gpath.is_file())
+            finally:
+                if gpath.is_file():
+                    gpath.unlink(missing_ok=True)
+
+    def test_corrupt_png_cache_recovers_cleanly(self):
+        from preview_render import PreviewRenderMixin
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / 'sample_broken.dwg'
+            p.write_bytes(b'AC1032' + b'\x00' * 128)
+            bad_png = Path(td) / 'bad_preview.png'
+            bad_png.write_bytes(b'not-a-valid-png')
+            helper = PreviewRenderMixin()
+            helper.cad_preview_bg = 'dark'
+            from unittest import mock
+            with mock.patch.object(helper, '_cad_cache_path', return_value=bad_png), \
+                 mock.patch.object(helper, '_spawn_cad_prewarm_subprocess', return_value=False), \
+                 mock.patch.object(helper, '_extract_dwg_thumbnail', return_value=(None, 'fallback')):
+                im, _note = helper._cad_preview(p)
+            self.assertIsNotNone(im)
+            self.assertFalse(bad_png.is_file())
+
 
 if __name__ == '__main__':
     unittest.main()

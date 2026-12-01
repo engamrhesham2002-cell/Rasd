@@ -19,17 +19,18 @@ def _run_cad_prewarm_cli(file_path, bg_mode='dark'):
         cached_png = helper._cad_cache_path(p, bg_mode)
         fsize = p.stat().st_size
 
-        # 1) الملفات الضخمة جدًا (> 35 ميجا): تجهيز المعاينة الفورية أولًا ثم كاش العارض التفاعلي (Model)
+        # 1) الملفات الضخمة جدًا (> 35 ميجا): تجهيز المعاينة الفورية الخفيفة فقط في الخلفية
+        # دون تشغيل accoreconsole أو ezdxf على ملفات بمئات الميجابايت حتى لا يستهلك الذاكرة أو يجمّد الجهاز.
         if ext == '.dwg' and fsize > MAX_DWG_VECTOR_PREVIEW_BYTES:
             if not (cached_png and cached_png.is_file()):
                 thumb = helper._fast_dwg_thumbnail(p)
                 if thumb is not None and cached_png:
-                    from update_utils import sizefmt
+                    import os
+                    from storage import sizefmt
                     framed = helper.frame_image(thumb, f'معاينة فورية للوحة ضخمة ({sizefmt(fsize)})')
-                    framed.save(cached_png, 'PNG')
-            dxf_path, conv_kind, _err = ce.convert_dwg_to_dxf_cached(p, low_priority=True)
-            if dxf_path:
-                ce.load_cad_document(dxf_path, source_kind='dwg_dxf', converter_kind=conv_kind, use_cache=True, include_paperspace=False)
+                    tmp_png = cached_png.with_name(f'{cached_png.name}.part.{os.getpid()}.png')
+                    framed.save(tmp_png, 'PNG')
+                    os.replace(tmp_png, cached_png)
             return 0
 
         # 2) الملفات العادية والمتوسطة (<= 35 ميجا): تجهيز كاش العارض التفاعلي الكامل (Model + Paper Space) + المعاينة الجانبية معًا!
@@ -46,12 +47,15 @@ def _run_cad_prewarm_cli(file_path, bg_mode='dark'):
             return 0
 
         if cached_png and not cached_png.is_file() and doc and doc.layout_order:
+            import os
             ldata = doc.layouts[doc.layout_order[0]]
             vis = {k for k, v in ldata.layers.items() if v.get('on', True)} or set(ldata.layers.keys())
             center, zoom = ce.fit_zoom_and_center(ldata.extents, 840, 620)
             raw_im = ce.render_cad_viewport(ldata, 840, 620, center, zoom, visible_layers=vis, bg_mode=bg_mode)
             framed = helper.frame_image(raw_im, title_tag.format(n=len(ldata.layers)))
-            framed.save(cached_png, 'PNG')
+            tmp_png = cached_png.with_name(f'{cached_png.name}.part.{os.getpid()}.png')
+            framed.save(tmp_png, 'PNG')
+            os.replace(tmp_png, cached_png)
         return 0
     except Exception:
         return 1

@@ -66,8 +66,11 @@ class CadViewerMixin:
         render_q = queue.Queue()
         render_executor = ThreadPoolExecutor(max_workers=1)
 
+        self._active_cad_viewers = getattr(self, '_active_cad_viewers', 0) + 1
+
         def _on_close():
             st['closed'] = True
+            self._active_cad_viewers = max(0, getattr(self, '_active_cad_viewers', 1) - 1)
             try:
                 render_executor.shutdown(wait=False, cancel_futures=True)
             except Exception:
@@ -1054,7 +1057,8 @@ class CadViewerMixin:
             except queue.Empty:
                 pass
             if not st['closed'] and win.winfo_exists():
-                win.after(25, _poll_load)
+                busy = st['render_running'] or st['render_pending'] is not None or (st['doc'] is None and st['fallback_img'] is None)
+                win.after(25 if busy else 120, _poll_load)
 
         def _show_viewer_loading():
             if st['closed'] or not canvas.winfo_exists():

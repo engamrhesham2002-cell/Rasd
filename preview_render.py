@@ -321,12 +321,20 @@ class PreviewRenderMixin:
    deadline=time.monotonic()+float(timeout)
    while proc.poll() is None:
     if stop_check and stop_check():
-     try:proc.kill()
-     except OSError:pass
+     try:
+      import cad_engine as ce
+      ce._kill_process_tree(proc)
+     except Exception:
+      try:proc.kill()
+      except OSError:pass
      return False
     if time.monotonic()>deadline:
-     try:proc.kill()
-     except OSError:pass
+     try:
+      import cad_engine as ce
+      ce._kill_process_tree(proc)
+     except Exception:
+      try:proc.kill()
+      except OSError:pass
      return False
     time.sleep(0.08)
    return proc.returncode==0
@@ -340,8 +348,15 @@ class PreviewRenderMixin:
   if not p.is_file():return False
   bg_mode=getattr(self,'cad_preview_bg','dark')
   cached=self._cad_cache_path(p,bg_mode)
+  try:
+   is_huge=p.suffix.lower()=='.dwg' and p.stat().st_size>MAX_DWG_VECTOR_PREVIEW_BYTES
+  except OSError:
+   return False
   if cached and cached.is_file():
-   # نتحقق أيضًا من وجود كاش العارض التفاعلي للوحات (بما فيها الضخمة) حتى تفتح بسرعة جدًا في المرات التالية
+   # اللوحات الضخمة (> 35 ميجا) نكتفي لها بكاش الصورة الفورية في الخلفية ولا نعيد تحويلها بـ AutoCAD تلقائيًا
+   if is_huge:
+    return False
+   # للملفات العادية/المتوسطة نتحقق أيضًا من وجود كاش العارض التفاعلي
    try:
     if p.suffix.lower()!='.dwg':
      return False
@@ -359,8 +374,7 @@ class PreviewRenderMixin:
     return False
   if stop_check and stop_check():return False
   try:
-   is_huge=p.suffix.lower()=='.dwg' and p.stat().st_size>MAX_DWG_VECTOR_PREVIEW_BYTES
-   tout=320 if is_huge else 120
+   tout=25 if is_huge else 120
    return self._spawn_cad_prewarm_subprocess(p,bg_mode=bg_mode,low_priority=True,timeout=tout,proc_attr='bg_prewarm_process',stop_check=stop_check)
   except Exception:
    return False
@@ -372,7 +386,9 @@ class PreviewRenderMixin:
   if cached and cached.is_file():
    try:
     with Image.open(cached) as im:return im.convert('RGB').copy(),'معاينة CAD جاهزة من الذاكرة السريعة'
-   except Exception:pass
+   except Exception:
+    try:cached.unlink(missing_ok=True)
+    except OSError:pass
 
   def _is_cancelled():
    if stop_check and stop_check():return True
@@ -389,7 +405,10 @@ class PreviewRenderMixin:
     caption=f'معاينة فورية للوحة ضخمة ({sizefmt(file_size)})'
     framed=self.frame_image(fast_thumb,caption)
     if cached:
-     try:framed.save(cached,'PNG')
+     try:
+      tmp_png=cached.with_name(f'{cached.name}.part.{os.getpid()}.{threading.get_ident()}.png')
+      framed.save(tmp_png,'PNG')
+      os.replace(tmp_png,cached)
      except Exception:pass
     return framed,f'معاينة فورية ({sizefmt(file_size)}) — اضغط «عارض CAD التفاعلي» للتفاصيل الكاملة'
 
@@ -422,7 +441,10 @@ class PreviewRenderMixin:
   if thumb:
    framed=self.frame_image(thumb,note)
    if cached and ('AutoCAD' in note or 'مضمنة' in note or 'Windows' in note):
-    try:framed.save(cached,'PNG')
+    try:
+     tmp_png=cached.with_name(f'{cached.name}.part.{os.getpid()}.{threading.get_ident()}.png')
+     framed.save(tmp_png,'PNG')
+     os.replace(tmp_png,cached)
     except Exception:pass
    return framed,note
   return self.make_card(p.name,'لوحة AutoCAD DWG',note),note

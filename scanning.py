@@ -156,18 +156,28 @@ class ScanningMixin:
         except OSError:
          sz = 0
         cad_candidates.append((sz, fp))
-      cad_candidates.sort(key=lambda item: item[0], reverse=True)
+      # نُجهّز الملفات المتوسطة (<= 35 ميجا) أولًا بترتيب الأضخم ثم الملفات الضخمة لمعايناتها الفورية السريعة
+      from preview_render import MAX_DWG_VECTOR_PREVIEW_BYTES
+      cad_candidates.sort(key=lambda item: (0 if item[0] <= MAX_DWG_VECTOR_PREVIEW_BYTES else 1, -item[0]))
 
       for _sz, fp in cad_candidates:
        if self._prewarm_stop.is_set() or self.watch_stop.is_set():
         return
-       # إيقاف مؤقت تلقائي أثناء تصفح المستخدم النشط للملفات حتى لا ننافسه أبدًا
-       while (time.monotonic() - getattr(self, '_last_user_preview_ts', 0.0)) < 6.0:
+       # إيقاف مؤقت تلقائي أثناء تصفح المستخدم أو فتح العارض التفاعلي حتى لا ننافسه أبدًا
+       while ((time.monotonic() - getattr(self, '_last_user_preview_ts', 0.0)) < 8.0
+              or getattr(self, '_active_cad_viewers', 0) > 0
+              or getattr(self, 'cad_preview_process', None) is not None):
         if self._prewarm_stop.wait(1.0) or self.watch_stop.is_set():
          return
        if self.prewarm_cad_preview_file(
         fp,
-        stop_check=lambda: self._prewarm_stop.is_set() or self.watch_stop.is_set() or ((time.monotonic() - getattr(self, '_last_user_preview_ts', 0.0)) < 5.0),
+        stop_check=lambda: (
+         self._prewarm_stop.is_set()
+         or self.watch_stop.is_set()
+         or ((time.monotonic() - getattr(self, '_last_user_preview_ts', 0.0)) < 6.0)
+         or getattr(self, '_active_cad_viewers', 0) > 0
+         or getattr(self, 'cad_preview_process', None) is not None
+        ),
        ):
         did_work = True
         # استراحة 1.5 ثانية بين كل ملف وآخر لإبقاء استهلاك المعالج والقرص منخفضًا جدًا
@@ -207,6 +217,14 @@ class ScanningMixin:
   try:
    if hasattr(self, '_prewarm_stop'):
     self._prewarm_stop.set()
+  except Exception: pass
+  try:
+   import cad_engine as ce
+   for attr in ('bg_prewarm_process', 'cad_preview_process'):
+    proc = getattr(self, attr, None)
+    if proc is not None:
+     ce._kill_process_tree(proc)
+     setattr(self, attr, None)
   except Exception: pass
   try:
    tray = getattr(self, '_tray_icon', None)

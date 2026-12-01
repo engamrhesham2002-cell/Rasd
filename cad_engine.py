@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -226,6 +227,34 @@ class CadLoadCancelled(Exception):
     """يُرفع عند إلغاء قراءة اللوحة لأن المستخدم انتقل إلى ملف آخر."""
 
 
+def _kill_process_tree(proc):
+    """ينهي العملية وكافة عملياتها الفرعية (مثل accoreconsole.exe) لمنع بقاء عمليات يتيمة في الخلفية."""
+    if proc is None:
+        return
+    try:
+        if proc.poll() is not None:
+            return
+    except Exception:
+        pass
+    if os.name == 'nt':
+        try:
+            pid = int(getattr(proc, 'pid', 0) or 0)
+            if pid > 0:
+                subprocess.run(
+                    ['taskkill', '/F', '/T', '/PID', str(pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+                    timeout=5,
+                )
+        except Exception:
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
 def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=None, proc_callback=None, low_priority=False):
     """يحوّل ملف DWG إلى DXF في الكاش (دون أي تعديل على الملف الأصلي)، ويعيد (dxf_path, kind, error_reason)."""
     p = Path(dwg_path)
@@ -300,10 +329,7 @@ def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=None, proc_callb
         try:
             proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            try:
-                proc.kill()
-            except OSError:
-                pass
+            _kill_process_tree(proc)
             raise
         finally:
             if proc_callback:
@@ -342,7 +368,9 @@ def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=None, proc_callb
             _run_managed(cmd)
 
         if produced.is_file() and produced.stat().st_size > 100:
-            shutil.copy2(produced, cached_dxf)
+            tmp_dxf = cached_dxf.with_name(f'{cached_dxf.name}.part.{os.getpid()}.{threading.get_ident()}.dxf')
+            shutil.copy2(produced, tmp_dxf)
+            os.replace(tmp_dxf, cached_dxf)
             return cached_dxf, kind, None
         return None, kind, 'فشل تحويل ملف DWG إلى DXF'
     except subprocess.TimeoutExpired:
@@ -892,7 +920,10 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
                     doc_obj.converter_kind = converter_kind
                 return doc_obj
         except Exception:
-            pass
+            try:
+                cache_file.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     try:
         doc = ezdxf.readfile(str(p))
@@ -1313,14 +1344,19 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
         block_defs=clean_block_defs,
     )
 
-    # حفظ كاش ثنائي سريع للملفات المتوسطة والضخمة لتسريع الفتح التالي إلى جزء من الثانية
+    # حفظ كاش ثنائي سريع للملفات المتوسطة والضخمة لتسريع الفتح التالي إلى جزء من الثانية (كتابة ذرية آمنة)
     if cache_file:
+        tmp_pkl = cache_file.with_name(f'{cache_file.name}.part.{os.getpid()}.{threading.get_ident()}.pkl')
         try:
             if p.stat().st_size > 250_000:
-                with cache_file.open('wb') as fh:
+                with tmp_pkl.open('wb') as fh:
                     pickle.dump(cad_doc, fh, protocol=pickle.HIGHEST_PROTOCOL)
+                os.replace(tmp_pkl, cache_file)
         except Exception:
-            pass
+            try:
+                tmp_pkl.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     model_ly = cad_doc.layouts.get('Model')
     for lname, ldata in cad_doc.layouts.items():

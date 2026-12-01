@@ -47,6 +47,7 @@ class CadViewerMixin:
             'photo': None,
             'img_item': None,
             'closed': False,
+            'has_fit_once': False,
             'load_token': 1,
         }
 
@@ -186,29 +187,23 @@ class CadViewerMixin:
         lscroll_wrap.grid_rowconfigure(0, weight=1)
         lscroll_wrap.grid_columnconfigure(0, weight=1)
 
-        lcanvas = tk.Canvas(lscroll_wrap, bg=BG_VOID, highlightthickness=0)
-        lcanvas._no_global_scroll = True
-        lybar = ttk.Scrollbar(lscroll_wrap, orient='vertical', command=lcanvas.yview)
-        lcanvas.configure(yscrollcommand=lybar.set)
-        lcanvas.grid(row=0, column=0, sticky='nsew')
+        layers_tv = ttk.Treeview(
+            lscroll_wrap,
+            columns=('vis', 'name', 'count'),
+            show='headings',
+            selectmode='browse',
+        )
+        layers_tv.heading('vis', text='✓')
+        layers_tv.heading('name', text='الطبقة')
+        layers_tv.heading('count', text='#')
+        layers_tv.column('vis', width=32, minwidth=32, stretch=False, anchor='center')
+        layers_tv.column('name', width=148, anchor='e')
+        layers_tv.column('count', width=48, minwidth=40, stretch=False, anchor='center')
+        layers_tv.tag_configure('layer_off', foreground=FG_MUTED, background=BG_VOID)
+        layers_tv.grid(row=0, column=0, sticky='nsew')
+        lybar = ttk.Scrollbar(lscroll_wrap, orient='vertical', command=layers_tv.yview)
+        layers_tv.configure(yscrollcommand=lybar.set)
         lybar.grid(row=0, column=1, sticky='ns')
-        linner = tk.Frame(lcanvas, bg=BG_VOID)
-        lwin_id = lcanvas.create_window((0, 0), window=linner, anchor='nw')
-
-        def _sync_lcanvas(_e=None):
-            if lcanvas.winfo_exists():
-                lcanvas.itemconfigure(lwin_id, width=lcanvas.winfo_width())
-                lcanvas.configure(scrollregion=lcanvas.bbox('all'))
-
-        linner.bind('<Configure>', _sync_lcanvas)
-        lcanvas.bind('<Configure>', _sync_lcanvas)
-
-        def _lwheel(e):
-            if lcanvas.winfo_exists():
-                lcanvas.yview_scroll(int(-e.delta / 120), 'units')
-            return 'break'
-
-        lcanvas.bind('<MouseWheel>', _lwheel)
 
         # === الشريط السفلي: Layout tabs + شريط الحالة والإحداثيات ===
         bot_bar = tk.Frame(win, bg=BG_HEADER, highlightbackground=BORDER_DIM, highlightthickness=1)
@@ -422,8 +417,8 @@ class CadViewerMixin:
             _render_scene()
 
         def _rebuild_layers_list(*_):
-            for w in linner.winfo_children():
-                w.destroy()
+            for iid in layers_tv.get_children():
+                layers_tv.delete(iid)
             ldata = _active_layout()
             if not ldata:
                 lcount_var.set('0')
@@ -436,38 +431,41 @@ class CadViewerMixin:
                 if flt and flt not in lname.casefold():
                     continue
                 on = lname in st['visible_layers']
-                row = tk.Frame(linner, bg=BG_PANEL if on else BG_VOID, highlightbackground=BORDER_DIM, highlightthickness=1)
-                row.pack(fill='x', padx=3, pady=2)
-
                 r, g, b = info['color']
-                hex_c = f'#{r:02x}{g:02x}{b:02x}'
+                if r + g + b < 90:
+                    r, g, b = 220, 230, 240
+                tag_name = f'lyr_{r}_{g}_{b}'
+                layers_tv.tag_configure(tag_name, foreground=f'#{r:02x}{g:02x}{b:02x}', background=BG_PANEL)
+                layers_tv.insert(
+                    '', 'end', iid=lname,
+                    values=('✓' if on else ' ', f'  {lname}', str(info['count'])),
+                    tags=(tag_name if on else 'layer_off',),
+                )
 
-                def _toggle_one(layer_key=lname):
-                    if layer_key in st['visible_layers']:
-                        st['visible_layers'].discard(layer_key)
-                    else:
-                        st['visible_layers'].add(layer_key)
-                    _rebuild_layers_list()
-                    _render_scene()
+        def _on_layer_click(event):
+            iid = layers_tv.identify_row(event.y)
+            if not iid:
+                return
+            ldata = _active_layout()
+            if not ldata or iid not in ldata.layers:
+                return
+            if iid in st['visible_layers']:
+                st['visible_layers'].discard(iid)
+                on = False
+            else:
+                st['visible_layers'].add(iid)
+                on = True
+            info = ldata.layers[iid]
+            r, g, b = info['color']
+            if r + g + b < 90:
+                r, g, b = 220, 230, 240
+            tag_name = f'lyr_{r}_{g}_{b}'
+            layers_tv.item(iid, values=('✓' if on else ' ', f'  {iid}', str(info['count'])),
+                           tags=(tag_name if on else 'layer_off',))
+            lcount_var.set(f"{len(st['visible_layers'])}/{len(ldata.layers)}")
+            _render_scene()
 
-                chk = tk.Button(row, text='✓' if on else ' ', command=_toggle_one,
-                                bg=BG_SELECTED if on else BG_VOID, fg=ACCENT_MATRIX if on else FG_MUTED,
-                                relief='solid', borderwidth=1, width=2, font=(MONO_FONT, 8, 'bold'), cursor='hand2')
-                chk.pack(side='right', padx=3, pady=2)
-                sw = tk.Frame(row, bg=hex_c, width=10, height=14, highlightbackground=BORDER_DIM, highlightthickness=1)
-                sw.pack(side='right', padx=3, pady=4)
-                nlbl = tk.Label(row, text=lname[:22], bg=row.cget('bg'), fg=FG_PRIMARY if on else FG_MUTED,
-                                font=(TERM_FONT, 8, 'bold' if on else 'normal'), anchor='e', cursor='hand2')
-                nlbl._rasd_no_translate = True
-                nlbl.pack(side='right', fill='x', expand=True, padx=2)
-                clbl = tk.Label(row, text=str(info['count']), bg=row.cget('bg'), fg=FG_MUTED,
-                                font=(MONO_FONT, 7), padx=4)
-                clbl._rasd_no_translate = True
-                clbl.pack(side='left')
-                for w in (row, sw, nlbl, clbl):
-                    w.bind('<Button-1>', lambda _e, lk=lname: _toggle_one(lk))
-                    w.bind('<MouseWheel>', _lwheel)
-
+        layers_tv.bind('<ButtonRelease-1>', _on_layer_click)
         lsearch_var.trace_add('write', _rebuild_layers_list)
 
         def _switch_layout(name):
@@ -695,7 +693,11 @@ class CadViewerMixin:
                     win.after_cancel(st['resize_job'])
                 except tk.TclError:
                     pass
-            st['resize_job'] = win.after(60, _render_scene)
+            if not st['has_fit_once'] and canvas.winfo_width() > 80 and (st['doc'] is not None or st['fallback_img'] is not None):
+                st['has_fit_once'] = True
+                st['resize_job'] = win.after(40, _zoom_extents)
+            else:
+                st['resize_job'] = win.after(60, _render_scene)
 
         canvas.bind('<ButtonPress-1>', _on_press)
         canvas.bind('<B1-Motion>', _on_motion)
@@ -730,8 +732,10 @@ class CadViewerMixin:
                     else:
                         banner.pack_forget()
                     if doc is not None:
+                        st['has_fit_once'] = canvas.winfo_width() > 80
                         _switch_layout(doc.layout_order[0])
                     else:
+                        st['has_fit_once'] = canvas.winfo_width() > 80
                         _rebuild_layout_tabs()
                         _rebuild_layers_list()
                         _zoom_extents()

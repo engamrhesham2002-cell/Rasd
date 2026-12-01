@@ -17,6 +17,17 @@ class PreviewMixin:
                     fg=ACCENT_MATRIX if printable else FG_MUTED)
     except tk.TclError:
      pass
+  is_cad = bool(path and Path(path).suffix.lower() in ('.dwg', '.dxf'))
+  cad_state = 'normal' if is_cad else 'disabled'
+  for attr in ('preview_cad_btn', 'search_preview_cad_btn'):
+   btn = getattr(self, attr, None)
+   if btn is not None:
+    try:
+     if btn.winfo_exists():
+      btn.configure(state=cad_state, bg=BG_SELECTED if is_cad else BG_HEADER,
+                    fg=ACCENT_CYAN if is_cad else FG_MUTED)
+    except tk.TclError:
+     pass
  def _rtl_lines(self, lines):
   out = []
   for line in lines:
@@ -67,7 +78,6 @@ class PreviewMixin:
   self._sync_preview_print_btn(p)
   if p.suffix.lower() not in ('.xlsx','.xlsm','.xltx','.xltm','.xls','.xlsb','.csv'):self.hide_excel_preview()
   if p.suffix.lower() not in ('.docx','.doc','.rtf'):self.hide_word_preview()
-  if p.suffix.lower() not in ('.dwg','.dxf'):self.hide_cad_preview()
   if not p.exists():
    self.render_related_strip(p,[])
    self.render_preview(self.make_card(p.name,'عنصر غير موجود حالياً','ربما تم نقله أو حذفه من المجلد.'),self._rtl_lines([f'الاسم: \u200e{p.name}\u200f','الحالة: غير موجود في المجلد حالياً']));return
@@ -95,7 +105,7 @@ class PreviewMixin:
   meta = self._rtl_lines(meta_lines)
 
   key=(str(p.resolve()),st.st_mtime_ns,st.st_size,page,getattr(self,'excel_sheet_name',None),getattr(self,'excel_row_limit',150))
-  if key in self.preview_cache and p.suffix.lower() not in ('.xlsx','.xlsm','.xltx','.xltm','.xls','.xlsb','.csv','.docx','.doc','.rtf','.dwg','.dxf'):
+  if key in self.preview_cache and p.suffix.lower() not in ('.xlsx','.xlsm','.xltx','.xltm','.xls','.xlsb','.csv','.docx','.doc','.rtf'):
    image,note=self.preview_cache[key];self.preview_cache.move_to_end(key)
    full_meta = meta + (f'\n{RLM}{note}' if note else '')
    self.render_preview(image,full_meta);return
@@ -111,7 +121,7 @@ class PreviewMixin:
   self.preview_future=self.preview_executor.submit(self.build_preview,token,p,meta,page,key)
 
  def render_preview(self,image,meta):
-  self.hide_excel_preview();self.hide_word_preview();self.hide_cad_preview();self.preview_base=image;self.preview_pan=[0,0];self.paint_preview();self.preview_meta.configure(text=meta)
+  self.hide_excel_preview();self.hide_word_preview();self.preview_base=image;self.preview_pan=[0,0];self.paint_preview();self.preview_meta.configure(text=meta)
 
  def paint_preview(self):
   if not getattr(self,'preview_base',None):return
@@ -119,8 +129,6 @@ class PreviewMixin:
    canvas=self.excel_visual_canvas
   elif getattr(self,'word_visual_active',False) and getattr(self,'word_visual_canvas',None) and self.word_visual_canvas.winfo_exists():
    canvas=self.word_visual_canvas
-  elif getattr(self,'cad_visual_active',False) and getattr(self,'cad_visual_canvas',None) and self.cad_visual_canvas.winfo_exists():
-   canvas=self.cad_visual_canvas
   else:
    canvas=self.preview_image
   canvas.update_idletasks()

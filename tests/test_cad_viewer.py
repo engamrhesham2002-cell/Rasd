@@ -23,17 +23,18 @@ class CadEngineTests(unittest.TestCase):
         doc.layers.add('DIMS', color=3)    # Green
         doc.layers.add('TEXTS', color=5)   # Blue
 
-        # Block INSERT test
+        # Block INSERT test (entities on layer '0' must inherit INSERT layer 'WALLS')
         blk = doc.blocks.new(name='DOOR_BLK')
-        blk.add_line((0, 0), (0, 20), dxfattribs={'layer': 'WALLS'})
-        blk.add_arc((0, 0), radius=20, start_angle=0, end_angle=90, dxfattribs={'layer': 'WALLS'})
+        blk.add_line((0, 0), (0, 20), dxfattribs={'layer': '0'})
+        blk.add_arc((0, 0), radius=20, start_angle=0, end_angle=90, dxfattribs={'layer': '0'})
 
         msp = doc.modelspace()
         msp.add_line((0, 0), (100, 0), dxfattribs={'layer': 'WALLS'})
         msp.add_lwpolyline([(0, 0), (100, 0), (100, 60), (0, 60)], close=True, dxfattribs={'layer': 'DIMS'})
         msp.add_circle((50, 30), radius=12, dxfattribs={'layer': 'DIMS'})
         msp.add_arc((50, 30), radius=18, start_angle=0, end_angle=180, dxfattribs={'layer': 'WALLS'})
-        msp.add_blockref('DOOR_BLK', (10, 0))
+        msp.add_ellipse((50, 30), major_axis=(15, 0), ratio=0.5, dxfattribs={'layer': 'DIMS'})
+        msp.add_blockref('DOOR_BLK', (10, 0), dxfattribs={'layer': 'WALLS'})
         msp.add_text('غرفة التحكم', height=6, dxfattribs={'layer': 'TEXTS', 'insert': (30, 30)})
 
         # Paper space layout test

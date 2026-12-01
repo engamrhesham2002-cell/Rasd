@@ -29,6 +29,8 @@ class SearchMixin:
   ttk.Button(ctr,text='＋',width=3,command=lambda:self.zoom_preview(.15)).pack(side='left')
   self.search_preview_print_btn=tk.Button(ctr,text=RLM+'🖨 طباعة',command=lambda:self.open_quick_print(paths=getattr(self,'preview_current_path',None)),bg=BG_HEADER,fg=FG_MUTED,activebackground=ACCENT_MATRIX,activeforeground=BG_VOID,disabledforeground=FG_MUTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=7,pady=3,cursor='hand2',state='disabled')
   self.search_preview_print_btn.pack(side='left',padx=(5,0))
+  self.search_preview_cad_btn=tk.Button(ctr,text=RLM+'[🔍 عارض CAD التفاعلي]',command=lambda:self.open_cad_viewer(Path(self.preview_current_path)) if getattr(self,'preview_current_path',None) and hasattr(self,'open_cad_viewer') else None,bg=BG_HEADER,fg=FG_MUTED,activebackground=ACCENT_CYAN,activeforeground=BG_VOID,disabledforeground=FG_MUTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=6,pady=3,cursor='hand2',state='disabled')
+  self.search_preview_cad_btn.pack(side='left',padx=(4,0))
   ttk.Button(ctr,text='◀ صفحة',command=lambda:self.change_pdf_page(-1)).pack(side='right',padx=2)
   ttk.Button(ctr,text='صفحة ▶',command=lambda:self.change_pdf_page(1)).pack(side='right',padx=2)
   ttk.Button(ctr,text='[<-> ربط ملفات]',command=self.open_related_from_preview).pack(side='right',padx=3)

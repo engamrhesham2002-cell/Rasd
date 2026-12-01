@@ -195,7 +195,7 @@ class PreviewRenderMixin:
    if ext in ('.dwg','.dxf'):
     img,note=self._cad_preview(p,token)
     if token != getattr(self,'preview_token',0):return
-    self.previewq.put(('cad_visual',token,str(p),meta+f'\n{RLM}{note}',img,note,key));return
+    self.previewq.put(('image',token,img,meta+f'\n{RLM}{note}',key,note));return
    self.previewq.put(('image',token,self.make_card(p.name,classify(ext),'المعاينة المباشرة غير متاحة لهذا الامتداد؛ انقر مرتين لفتح الملف.'),meta,key,''))
   except Exception as e:
    self.previewq.put(('image',token,self.make_card(p.name,'تعذرت المعاينة',str(e)[:120]),meta,key,''))

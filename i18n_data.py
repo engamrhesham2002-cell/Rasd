@@ -1347,6 +1347,7 @@ EN.update({
     '⬛ أبيض وأسود': '⬛ B&W',
     'T النصوص': 'T Texts',
     '▤ الطبقات': '▤ Layers',
+    'الطبقة': 'Layer',
     '▤ طبقات اللوحة (Layers)': '▤ Drawing Layers',
     '✋ تحريك': '✋ Pan',
     '⬚ تكبير نافذة': '⬚ Zoom Window',

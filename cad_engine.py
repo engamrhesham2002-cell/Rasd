@@ -22,8 +22,8 @@ except Exception:
     _bidi_get_display = None
 
 APP_SETTING_CAD_CONVERTER = 'cad_converter_path'
-MAX_DXF_PRIMITIVES = 80_000
-MAX_INSERT_DEPTH = 4
+MAX_DXF_PRIMITIVES = 250_000
+MAX_INSERT_DEPTH = 6
 _ARABIC_RE = re.compile(r'[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]')
 
 # ألوان الخلفية القياسية
@@ -418,7 +418,12 @@ def _collect_layout_entities(doc, entities, layers_dict, primitives, texts, dept
             continue
 
         try:
-            lyr = str(getattr(e.dxf, 'layer', '') or parent_layer or '0')
+            raw_lyr = str(getattr(e.dxf, 'layer', '') or '')
+            # في AutoCAD، الكيانات المرسومة على الطبقة '0' داخل البلوك ترث طبقة الـ INSERT
+            if parent_layer and (not raw_lyr or raw_lyr == '0'):
+                lyr = parent_layer
+            else:
+                lyr = raw_lyr or '0'
         except Exception:
             lyr = parent_layer or '0'
 
@@ -427,7 +432,8 @@ def _collect_layout_entities(doc, entities, layers_dict, primitives, texts, dept
             lon = True
             try:
                 if lyr in doc.layers:
-                    lon = bool(doc.layers.get(lyr).is_on())
+                    lyr_obj = doc.layers.get(lyr)
+                    lon = bool(lyr_obj.is_on()) and not bool(lyr_obj.is_frozen())
             except Exception:
                 pass
             layers_dict[lyr] = {'name': lyr, 'color': lrgb, 'on': lon, 'count': 0}
@@ -478,12 +484,17 @@ def _collect_layout_entities(doc, entities, layers_dict, primitives, texts, dept
                 pts = _arc_points(float(c.x), float(c.y), r, float(e.dxf.start_angle), float(e.dxf.end_angle))
             elif dxftype in ('ELLIPSE', 'SPLINE'):
                 try:
-                    pts = [(float(v.x), float(v.y)) for v in e.flattening(distance=0.1, segments=24)]
+                    from ezdxf import path as ezpath
+                    ep = ezpath.make_path(e)
+                    pts = [(float(v.x), float(v.y)) for v in ep.flattening(distance=0.25)]
                 except Exception:
                     try:
-                        pts = [(float(v[0]), float(v[1])) for v in e.control_points]
+                        pts = [(float(v.x), float(v.y)) for v in e.flattening(0.5)]
                     except Exception:
-                        pts = None
+                        try:
+                            pts = [(float(v[0]), float(v[1])) for v in e.control_points]
+                        except Exception:
+                            pts = None
             elif dxftype in ('SOLID', 'TRACE', '3DFACE'):
                 corners = []
                 for attr in ('vtx0', 'vtx1', 'vtx2', 'vtx3'):

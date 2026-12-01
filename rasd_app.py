@@ -23,6 +23,8 @@ from sync_ops import SyncOpsMixin
 from quick_print import QuickPrintMixin
 from relation_view import RelationsMixin
 from cad_viewer import CadViewerMixin
+from video_player import VideoPlayerMixin
+from archive_browser import ArchiveBrowserMixin
 from settings_ui import SettingsMixin, load_ui_settings
 import ui_dialogs
 
@@ -46,6 +48,8 @@ class App(SecurityMixin,
     QuickPrintMixin,
     RelationsMixin,
     CadViewerMixin,
+    VideoPlayerMixin,
+    ArchiveBrowserMixin,
     SettingsMixin,
     tk.Tk):
  def __init__(self):

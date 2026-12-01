@@ -9,13 +9,13 @@ class ExcelPreviewMixin:
   self.excel_visual_active=False
   frame=getattr(self,'excel_preview_frame',None)
   if frame and frame.winfo_exists():frame.grid_remove()
-  if not getattr(self,'word_visual_active',False) and hasattr(self,'preview_image') and self.preview_image.winfo_exists():self.preview_image.grid()
+  if not getattr(self,'word_visual_active',False) and not getattr(self,'video_preview_active',False) and hasattr(self,'preview_image') and self.preview_image.winfo_exists():self.preview_image.grid()
 
  def hide_word_preview(self):
   self.word_visual_active=False
   frame=getattr(self,'word_preview_frame',None)
   if frame and frame.winfo_exists():frame.grid_remove()
-  if not getattr(self,'excel_preview_active',False) and hasattr(self,'preview_image') and self.preview_image.winfo_exists():self.preview_image.grid()
+  if not getattr(self,'excel_preview_active',False) and not getattr(self,'video_preview_active',False) and hasattr(self,'preview_image') and self.preview_image.winfo_exists():self.preview_image.grid()
 
  def toggle_word_preview_mode(self):
   cur=getattr(self,'word_preview_mode','native')

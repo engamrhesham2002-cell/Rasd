@@ -140,29 +140,39 @@ class ScanningMixin:
      for root_dir in roots:
       if self._prewarm_stop.is_set() or self.watch_stop.is_set():
        return
+      # نجمع ملفات CAD في المشروع ونرتّبها تنازليًا حسب الحجم (الأضخم أولًا)
+      cad_candidates = []
       for dirpath, dirnames, filenames in os.walk(root_dir):
        dirnames[:] = [d for d in dirnames if not d.startswith('.')]
        if self._prewarm_stop.is_set() or self.watch_stop.is_set():
         return
        for fn in filenames:
-        if self._prewarm_stop.is_set() or self.watch_stop.is_set():
-         return
         ext = os.path.splitext(fn)[1].lower()
         if ext not in ('.dwg', '.dxf'):
          continue
-        # إيقاف مؤقت تلقائي أثناء تصفح المستخدم النشط للملفات حتى لا ننافسه أبدًا
-        while (time.monotonic() - getattr(self, '_last_user_preview_ts', 0.0)) < 6.0:
-         if self._prewarm_stop.wait(1.0) or self.watch_stop.is_set():
-          return
         fp = Path(dirpath) / fn
-        if self.prewarm_cad_preview_file(
-         fp,
-         stop_check=lambda: self._prewarm_stop.is_set() or self.watch_stop.is_set() or ((time.monotonic() - getattr(self, '_last_user_preview_ts', 0.0)) < 5.0),
-        ):
-         did_work = True
-         # استراحة 1.5 ثانية بين كل ملف وآخر لإبقاء استهلاك المعالج والقرص منخفضًا جدًا
-         if self._prewarm_stop.wait(1.5):
-          return
+        try:
+         sz = fp.stat().st_size
+        except OSError:
+         sz = 0
+        cad_candidates.append((sz, fp))
+      cad_candidates.sort(key=lambda item: item[0], reverse=True)
+
+      for _sz, fp in cad_candidates:
+       if self._prewarm_stop.is_set() or self.watch_stop.is_set():
+        return
+       # إيقاف مؤقت تلقائي أثناء تصفح المستخدم النشط للملفات حتى لا ننافسه أبدًا
+       while (time.monotonic() - getattr(self, '_last_user_preview_ts', 0.0)) < 6.0:
+        if self._prewarm_stop.wait(1.0) or self.watch_stop.is_set():
+         return
+       if self.prewarm_cad_preview_file(
+        fp,
+        stop_check=lambda: self._prewarm_stop.is_set() or self.watch_stop.is_set() or ((time.monotonic() - getattr(self, '_last_user_preview_ts', 0.0)) < 5.0),
+       ):
+        did_work = True
+        # استراحة 1.5 ثانية بين كل ملف وآخر لإبقاء استهلاك المعالج والقرص منخفضًا جدًا
+        if self._prewarm_stop.wait(1.5):
+         return
      # بعد اكتمال المسح ننام 45 ثانية قبل فحص أي ملفات جديدة أُضيفت
      if self._prewarm_stop.wait(45.0 if not did_work else 15.0):
       return
@@ -190,6 +200,10 @@ class ScanningMixin:
     ):
      return
 
+  try:
+   if hasattr(self, '_stop_vlc_playback'):
+    self._stop_vlc_playback()
+  except Exception: pass
   try:
    if hasattr(self, '_prewarm_stop'):
     self._prewarm_stop.set()
@@ -634,8 +648,11 @@ class ScanningMixin:
   self.save_view_state();self.backstack.append(self.current);self.forwardstack.clear();self.current=p;self.mode='folder';self.folder_group='الكل';self.refresh_directory();self.log_activity('تنقل إلى مجلد',f'فتح المجلد «{p.name}»',path=p);self.animate_window_in()
 
  def open_file(self,p):
-  try:os.startfile(str(p))
-  except Exception as e:messagebox.showerror('تعذر فتح الملف',str(e));return
+  if p.is_file() and p.suffix.lower() in ('.zip','.rar','.7z','.tar','.tgz','.gz','.bz2','.xz') and hasattr(self,'open_archive_viewer'):
+   self.open_archive_viewer(p)
+  else:
+   try:os.startfile(str(p))
+   except Exception as e:messagebox.showerror('تعذر فتح الملف',str(e));return
   opened_at=datetime.now().strftime('%Y-%m-%d %H:%M:%S')
   key=str(p.resolve())
   

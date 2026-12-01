@@ -48,6 +48,7 @@ class PreviewMixin:
    self._sync_preview_print_btn(None)
    if hasattr(self,'hide_excel_preview'):self.hide_excel_preview()
    if hasattr(self,'hide_word_preview'):self.hide_word_preview()
+   if hasattr(self,'hide_video_preview'):self.hide_video_preview()
    if hasattr(self,'preview_image') and self.preview_image.winfo_exists():
     self.preview_image.delete('all')
    if hasattr(self,'preview_meta') and self.preview_meta.winfo_exists():
@@ -82,6 +83,8 @@ class PreviewMixin:
   self._sync_preview_print_btn(p)
   if p.suffix.lower() not in ('.xlsx','.xlsm','.xltx','.xltm','.xls','.xlsb','.csv'):self.hide_excel_preview()
   if p.suffix.lower() not in ('.docx','.doc','.rtf'):self.hide_word_preview()
+  if hasattr(self,'hide_video_preview') and not (hasattr(self,'show_video_preview') and p.suffix.lower() in ('.mp4','.mkv','.avi','.mov','.wmv','.webm','.flv','.m4v','.3gp','.ts','.mpg','.mpeg','.ogv','.mts','.m2ts')):
+   self.hide_video_preview()
   if not p.exists():
    self.render_related_strip(p,[])
    self.render_preview(self.make_card(p.name,'عنصر غير موجود حالياً','ربما تم نقله أو حذفه من المجلد.'),self._rtl_lines([f'الاسم: \u200e{p.name}\u200f','الحالة: غير موجود في المجلد حالياً']));return
@@ -107,6 +110,9 @@ class PreviewMixin:
   if tags:
    meta_lines.append(f"الهاشتاجات: {' '.join('#'+x for x in tags)}")
   meta = self._rtl_lines(meta_lines)
+
+  if p.is_file() and p.suffix.lower() in ('.mp4','.mkv','.avi','.mov','.wmv','.webm','.flv','.m4v','.3gp','.ts','.mpg','.mpeg','.ogv','.mts','.m2ts') and hasattr(self,'show_video_preview'):
+   self.show_video_preview(p,meta);return
 
   key=(str(p.resolve()),st.st_mtime_ns,st.st_size,page,getattr(self,'excel_sheet_name',None),getattr(self,'excel_row_limit',150))
   if key in self.preview_cache and p.suffix.lower() not in ('.xlsx','.xlsm','.xltx','.xltm','.xls','.xlsb','.csv','.docx','.doc','.rtf'):
@@ -190,6 +196,7 @@ class PreviewMixin:
 
  def render_preview(self,image,meta):
   self._stop_preview_loading()
+  if hasattr(self,'hide_video_preview'):self.hide_video_preview()
   self.hide_excel_preview();self.hide_word_preview();self.preview_base=image;self.preview_pan=[0,0];self.paint_preview();self.preview_meta.configure(text=meta)
 
  def paint_preview(self):

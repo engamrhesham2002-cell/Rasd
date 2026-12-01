@@ -197,6 +197,17 @@ class PreviewRenderMixin:
     img,note=self._cad_preview(p,token,meta=meta,key=key)
     if token != getattr(self,'preview_token',0):return
     self.previewq.put(('image',token,img,meta+f'\n{RLM}{note}',key,note));return
+   if ext in ('.zip','.rar','.7z','.tar','.tgz','.gz','.bz2','.xz'):
+    try:
+     from archive_browser import list_archive_entries
+     ents=list_archive_entries(p)
+     n_files=sum(1 for e in ents if not e.is_dir)
+     n_dirs=sum(1 for e in ents if e.is_dir)
+     sample=[(('📁 ' if e.is_dir else '📄 ')+e.inner_path) for e in ents[:16]]
+     img=self._text_image(p.name,f'ملف مضغوط ({ext[1:].upper()}) — {n_files} ملف · {n_dirs} مجلد (انقر مرتين للتصفح)',sample or ['الأرشيف فارغ.'])
+     self.previewq.put(('image',token,img,meta+f'\n{RLM}انقر مرتين لتصفح الأرشيف وفتح ملفاته مباشرةً',key,''));return
+    except Exception:
+     pass
    self.previewq.put(('image',token,self.make_card(p.name,classify(ext),'المعاينة المباشرة غير متاحة لهذا الامتداد؛ انقر مرتين لفتح الملف.'),meta,key,''))
   except Exception as e:
    self.previewq.put(('image',token,self.make_card(p.name,'تعذرت المعاينة',str(e)[:120]),meta,key,''))
@@ -330,9 +341,9 @@ class PreviewRenderMixin:
   bg_mode=getattr(self,'cad_preview_bg','dark')
   cached=self._cad_cache_path(p,bg_mode)
   if cached and cached.is_file():
-   # للملفات المتوسطة: نتحقق أيضًا من وجود كاش العارض التفاعلي؛ إن لم يوجد نجهّزه بهدوء
+   # نتحقق أيضًا من وجود كاش العارض التفاعلي للوحات (بما فيها الضخمة) حتى تفتح بسرعة جدًا في المرات التالية
    try:
-    if p.suffix.lower()!='.dwg' or p.stat().st_size>MAX_DWG_VECTOR_PREVIEW_BYTES:
+    if p.suffix.lower()!='.dwg':
      return False
     import cad_engine as ce
     kind,_exe=ce.find_dwg_converter()
@@ -348,7 +359,9 @@ class PreviewRenderMixin:
     return False
   if stop_check and stop_check():return False
   try:
-   return self._spawn_cad_prewarm_subprocess(p,bg_mode=bg_mode,low_priority=True,timeout=90,proc_attr='bg_prewarm_process',stop_check=stop_check)
+   is_huge=p.suffix.lower()=='.dwg' and p.stat().st_size>MAX_DWG_VECTOR_PREVIEW_BYTES
+   tout=320 if is_huge else 120
+   return self._spawn_cad_prewarm_subprocess(p,bg_mode=bg_mode,low_priority=True,timeout=tout,proc_attr='bg_prewarm_process',stop_check=stop_check)
   except Exception:
    return False
 

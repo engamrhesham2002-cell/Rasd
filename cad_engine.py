@@ -226,7 +226,7 @@ class CadLoadCancelled(Exception):
     """يُرفع عند إلغاء قراءة اللوحة لأن المستخدم انتقل إلى ملف آخر."""
 
 
-def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=60, proc_callback=None, low_priority=False):
+def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=None, proc_callback=None, low_priority=False):
     """يحوّل ملف DWG إلى DXF في الكاش (دون أي تعديل على الملف الأصلي)، ويعيد (dxf_path, kind, error_reason)."""
     p = Path(dwg_path)
     if not p.is_file():
@@ -241,6 +241,15 @@ def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=60, proc_callbac
         key_raw = f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|{kind}|{CAD_DXF_CACHE_VERSION}'
     except OSError as err:
         return None, None, str(err)
+
+    if timeout is None:
+        mb = st.st_size / (1024 * 1024)
+        if mb > 150:
+            timeout = 300
+        elif mb > 35:
+            timeout = 180
+        else:
+            timeout = 75
 
     target_dir = Path(cache_dir) if cache_dir else (LOG / '.preview_cache' / 'cad_dxf')
     try:
@@ -1304,9 +1313,8 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
         block_defs=clean_block_defs,
     )
 
-    # حفظ كاش ثنائي سريع للملفات المتوسطة/الكبيرة لتسريع الفتح التالي إلى جزء من الثانية
-    # ملاحظة: عند المعاينة السريعة بدون Paper Space نحفظ الكاش فقط إذا لم يكن هناك Paper Space أخرى أو كان الملف يحتوي Model فقط
-    if cache_file and (include_paperspace or len(raw_names) <= 1):
+    # حفظ كاش ثنائي سريع للملفات المتوسطة والضخمة لتسريع الفتح التالي إلى جزء من الثانية
+    if cache_file:
         try:
             if p.stat().st_size > 250_000:
                 with cache_file.open('wb') as fh:

@@ -2,11 +2,11 @@
 import ctypes
 from ctypes import wintypes
 import os
+import sys
 import threading
 from pathlib import Path
 
 WM_DESTROY = 0x0002
-WM_COMMAND = 0x0111
 WM_USER = 0x0400
 WM_TRAYICON = WM_USER + 42
 WM_LBUTTONUP = 0x0202
@@ -14,7 +14,6 @@ WM_LBUTTONDBLCLK = 0x0203
 WM_RBUTTONUP = 0x0205
 
 NIM_ADD = 0x00000000
-NIM_MODIFY = 0x00000001
 NIM_DELETE = 0x00000002
 
 NIF_MESSAGE = 0x00000001
@@ -68,12 +67,33 @@ if os.name == 'nt':
         _fields_ = [('x', wintypes.LONG), ('y', wintypes.LONG)]
 
 
+def resolve_app_icon_path(explicit_path=None):
+    """يجد مسار أيقونة البرنامج rasd_logo.ico سواء في التشغيل العادي أو داخل PyInstaller."""
+    candidates = []
+    if explicit_path:
+        candidates.append(Path(explicit_path))
+    meipass = getattr(sys, '_MEIPASS', None)
+    if meipass:
+        candidates.append(Path(meipass) / 'Assets' / 'rasd_logo.ico')
+    exe_dir = Path(sys.executable).resolve().parent
+    here_dir = Path(__file__).resolve().parent
+    for root in (here_dir, exe_dir, exe_dir / '_internal'):
+        candidates.append(root / 'Assets' / 'rasd_logo.ico')
+    for cand in candidates:
+        try:
+            if cand.is_file():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
 class RasdTrayIcon:
     """أيقونة شريط المهام الأصلية على ويندوز مع قائمة كليك يمين لفتح البرنامج أو الإغلاق التام."""
 
-    def __init__(self, icon_path, tooltip='Rasd — رصد (يعمل في الخلفية)', on_restore=None, on_exit=None,
+    def __init__(self, icon_path=None, tooltip='Rasd — رصد (يعمل في الخلفية)', on_restore=None, on_exit=None,
                  restore_label='فتح رصد — Open Rasd', exit_label='إغلاق تام — Exit'):
-        self.icon_path = Path(icon_path) if icon_path else None
+        self.icon_path = resolve_app_icon_path(icon_path)
         self.tooltip = str(tooltip or 'Rasd')[:120]
         self.on_restore = on_restore
         self.on_exit = on_exit
@@ -153,6 +173,28 @@ class RasdTrayIcon:
         finally:
             user32.DestroyMenu(hmenu)
 
+    def _load_hicon(self, user32, shell32, hinst):
+        user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        user32.LoadImageW.restype = wintypes.HANDLE
+        user32.LoadIconW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR]
+        user32.LoadIconW.restype = wintypes.HICON
+        shell32.ExtractIconW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT]
+        shell32.ExtractIconW.restype = wintypes.HICON
+
+        hicon = None
+        resolved = resolve_app_icon_path(self.icon_path)
+        if resolved:
+            hicon = user32.LoadImageW(None, str(resolved), IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
+            if not hicon:
+                hicon = user32.LoadImageW(None, str(resolved), IMAGE_ICON, 16, 16, LR_LOADFROMFILE | LR_DEFAULTSIZE)
+        if not hicon and getattr(sys, 'frozen', False):
+            hicon = shell32.ExtractIconW(hinst, str(sys.executable), 0)
+            if hicon == 1:
+                hicon = None
+        if not hicon:
+            hicon = user32.LoadIconW(None, ctypes.cast(IDI_APPLICATION, wintypes.LPCWSTR))
+        return hicon
+
     def _run_loop(self):
         user32 = ctypes.windll.user32
         kernel32 = ctypes.windll.kernel32
@@ -160,6 +202,14 @@ class RasdTrayIcon:
 
         user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
         user32.DefWindowProcW.restype = _LRESULT
+        user32.CreateWindowExW.argtypes = [
+            wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+        ]
+        user32.CreateWindowExW.restype = wintypes.HWND
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 
         def _wndproc(hwnd, msg, wparam, lparam):
             if msg == WM_TRAYICON:
@@ -185,17 +235,13 @@ class RasdTrayIcon:
         wc.lpszClassName = self._class_name
         user32.RegisterClassW(ctypes.byref(wc))
 
-        hwnd = user32.CreateWindowExW(0, self._class_name, 'RasdTray', 0, 0, 0, 0, 0, 0, 0, hinst, None)
+        hwnd = user32.CreateWindowExW(0, self._class_name, 'RasdTray', 0, 0, 0, 0, 0, None, None, hinst, None)
         if not hwnd:
             self._running = False
             return
         self._hwnd = hwnd
 
-        hicon = None
-        if self.icon_path and self.icon_path.is_file():
-            hicon = user32.LoadImageW(None, str(self.icon_path), IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
-        if not hicon:
-            hicon = user32.LoadIconW(None, IDI_APPLICATION)
+        hicon = self._load_hicon(user32, shell32, hinst)
         self._hicon = hicon
 
         nid = _NOTIFYICONDATAW()

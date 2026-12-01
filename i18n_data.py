@@ -1525,6 +1525,13 @@ EN.update({
         'Minimizing to the System Tray keeps Rasd running quietly in the background with minimal resources to pre-generate CAD previews so they open instantly.',
     '⬇ تصغير في التراي (خلفية)': '⬇ Minimize to Tray (Background)',
     '✕ إغلاق تام': '✕ Exit Completely',
+    '⛶ ملء الشاشة': '⛶ Full Screen',
+    '✕ خروج من ملء الشاشة (Esc)': '✕ Exit Full Screen (Esc)',
+    '▶ تشغيل الفيديو في مشغل النظام': '▶ Play Video in System Player',
+    '📦 تصفح محتوى الأرشيف...': '📦 Browse Archive Contents...',
+    '📂 فتح المحدد': '📂 Open Selected',
+    '📤 استخراج المحدد...': '📤 Extract Selected...',
+    '📦 فك الضغط بالكامل...': '📦 Extract All...',
 })
 
 PHRASES.extend([

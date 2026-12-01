@@ -19,7 +19,7 @@ def _run_cad_prewarm_cli(file_path, bg_mode='dark'):
         cached_png = helper._cad_cache_path(p, bg_mode)
         fsize = p.stat().st_size
 
-        # 1) الملفات الضخمة جدًا (> 35 ميجا): معاينة فورية خفيفة بدون استهلاك رام
+        # 1) الملفات الضخمة جدًا (> 35 ميجا): تجهيز المعاينة الفورية أولًا ثم كاش العارض التفاعلي (Model)
         if ext == '.dwg' and fsize > MAX_DWG_VECTOR_PREVIEW_BYTES:
             if not (cached_png and cached_png.is_file()):
                 thumb = helper._fast_dwg_thumbnail(p)
@@ -27,6 +27,9 @@ def _run_cad_prewarm_cli(file_path, bg_mode='dark'):
                     from update_utils import sizefmt
                     framed = helper.frame_image(thumb, f'معاينة فورية للوحة ضخمة ({sizefmt(fsize)})')
                     framed.save(cached_png, 'PNG')
+            dxf_path, conv_kind, _err = ce.convert_dwg_to_dxf_cached(p, low_priority=True)
+            if dxf_path:
+                ce.load_cad_document(dxf_path, source_kind='dwg_dxf', converter_kind=conv_kind, use_cache=True, include_paperspace=False)
             return 0
 
         # 2) الملفات العادية والمتوسطة (<= 35 ميجا): تجهيز كاش العارض التفاعلي الكامل (Model + Paper Space) + المعاينة الجانبية معًا!

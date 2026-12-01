@@ -1,0 +1,791 @@
+# Rasd - عارض لوحات AutoCAD التفاعلي (على غرار DWG FastView / DWG TrueView)
+from common import *
+from storage import *
+import cad_engine as ce
+
+
+class CadViewerMixin:
+    """عارض CAD تفاعلي ثنائي الأبعاد: تكبير/تحريك فوري، إدارة الطبقات، التخطيطات، القياس، والطباعة."""
+
+    def open_cad_viewer(self, path):
+        p = Path(path)
+        if not p.is_file():
+            messagebox.showwarning('غير موجود', f'ملف اللوحة غير موجود على الجهاز:\n{p}', parent=self)
+            return
+
+        win = tk.Toplevel(self)
+        win.title(f'Rasd // عارض CAD التفاعلي — {p.name}')
+        win.configure(bg=BG_VOID)
+        win.geometry('1180x760')
+        win.minsize(820, 560)
+        win.transient(self)
+
+        st = {
+            'path': p,
+            'doc': None,
+            'layout_name': 'Model',
+            'visible_layers': set(),
+            'bg_mode': 'dark',
+            'monochrome': False,
+            'show_text': True,
+            'tool': 'pan',          # 'pan' | 'zoom_window' | 'measure_dist' | 'measure_area'
+            'center': (0.0, 0.0),
+            'zoom': 1.0,
+            'fit_zoom': 1.0,
+            'fallback_img': None,   # صورة بديلة عند عدم توفر محوّل DWG
+            'fallback_zoom': 1.0,
+            'fallback_pan': [0.0, 0.0],
+            'drag': None,
+            'zoom_box_start': None,
+            'measure_pts': [],      # نقاط القياس بإحداثيات العالم
+            'measure_locked': False,
+            'measure_text': '',
+            'hover_world': None,
+            'layers_visible': True,
+            'wheel_job': None,
+            'resize_job': None,
+            'photo': None,
+            'img_item': None,
+            'closed': False,
+            'load_token': 1,
+        }
+
+        def _on_close():
+            st['closed'] = True
+            win.destroy()
+
+        win.protocol('WM_DELETE_WINDOW', _on_close)
+
+        # === شريط العنوان ومعلومات اللوحة ===
+        top_hdr = tk.Frame(win, bg=BG_HEADER, highlightbackground=ACCENT_MATRIX, highlightthickness=1)
+        top_hdr.pack(fill='x', padx=6, pady=(6, 2))
+        title_lbl = tk.Label(top_hdr, text=f'📐  \u200e{p.name}\u200e', bg=BG_HEADER, fg=ACCENT_MATRIX,
+                             font=(TERM_FONT, 11, 'bold'), anchor='e')
+        title_lbl._rasd_no_translate = True
+        title_lbl.pack(side='right', padx=12, pady=6)
+
+        mode_var = tk.StringVar(value=tr('جارٍ تحميل اللوحة الهندسية...'))
+        mode_var._rasd_no_translate = True
+        mode_lbl = tk.Label(top_hdr, textvariable=mode_var, bg=BG_HEADER, fg=ACCENT_CYAN,
+                            font=(TERM_FONT, 9, 'bold'))
+        mode_lbl._rasd_no_translate = True
+        mode_lbl.pack(side='left', padx=12, pady=6)
+
+        # شريط تنبيه مخفي لربط محوّل DWG عند غيابه
+        banner = tk.Frame(win, bg=BG_PANEL, highlightbackground=ACCENT_AMBER, highlightthickness=1)
+        banner_lbl = tk.Label(
+            banner,
+            text=RLM + 'وضع المعاينة المضمنة (DWG): لعرض كل الطبقات والخطوط والقياس بدقة 100% اربط محوّل ODA File Converter أو AutoCAD.',
+            bg=BG_PANEL, fg=ACCENT_AMBER, font=(TERM_FONT, 8, 'bold'), anchor='e', justify='right',
+        )
+        banner_lbl.pack(side='right', fill='x', expand=True, padx=10, pady=5)
+
+        # === شريط الأدوات الرئيسي ===
+        tbar = tk.Frame(win, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
+        tbar.pack(fill='x', padx=6, pady=2)
+
+        tool_btns = {}
+
+        def _tbtn(parent, txt, cmd, key=None, fg=FG_PRIMARY, bg=BG_VOID, side='right'):
+            b = tk.Button(
+                parent, text=RLM + txt, command=cmd, bg=bg, fg=fg,
+                activebackground=BG_HOVER, activeforeground=ACCENT_MATRIX,
+                relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'),
+                padx=8, pady=4, cursor='hand2',
+            )
+            b.pack(side=side, padx=2, pady=4)
+            if key:
+                tool_btns[key] = b
+            return b
+
+        def _set_tool(name):
+            st['tool'] = name
+            st['zoom_box_start'] = None
+            if name in ('measure_dist', 'measure_area'):
+                st['measure_pts'] = []
+                st['measure_locked'] = False
+                st['measure_text'] = ''
+            for k, btn in tool_btns.items():
+                active = (k == name)
+                btn.configure(bg=BG_SELECTED if active else BG_VOID, fg=ACCENT_MATRIX if active else FG_PRIMARY)
+            canvas.configure(cursor='crosshair' if name != 'pan' else 'hand2')
+            _draw_overlays()
+
+        _tbtn(tbar, '✋ تحريك', lambda: _set_tool('pan'), key='pan')
+        _tbtn(tbar, '⬚ تكبير نافذة', lambda: _set_tool('zoom_window'), key='zoom_window')
+        _tbtn(tbar, '＋', lambda: _zoom_by(1.25))
+        _tbtn(tbar, '−', lambda: _zoom_by(0.8))
+        _tbtn(tbar, '⊡ ملاءمة', lambda: _zoom_extents(), fg=ACCENT_MATRIX)
+        tk.Frame(tbar, bg=BORDER_DIM, width=1, height=22).pack(side='right', padx=4, pady=4)
+        _tbtn(tbar, '📏 قياس مسافة', lambda: _set_tool('measure_dist'), key='measure_dist')
+        _tbtn(tbar, '⬟ قياس مساحة', lambda: _set_tool('measure_area'), key='measure_area')
+        _tbtn(tbar, '× مسح القياس', lambda: _clear_measure(), fg=ACCENT_DANGER)
+        tk.Frame(tbar, bg=BORDER_DIM, width=1, height=22).pack(side='right', padx=4, pady=4)
+        bg_btn = _tbtn(tbar, '☀ خلفية بيضاء', lambda: _toggle_bg())
+        mono_btn = _tbtn(tbar, '🎨 ألوان', lambda: _toggle_mono())
+        txt_btn = _tbtn(tbar, 'T النصوص', lambda: _toggle_text(), fg=ACCENT_MATRIX, bg=BG_SELECTED)
+        lyr_btn = _tbtn(tbar, '▤ الطبقات', lambda: _toggle_layers_panel(), fg=ACCENT_CYAN, bg=BG_SELECTED)
+
+        # أزرار التصدير والفتح الخارجي على اليسار
+        _tbtn(tbar, '📂 فتح في AutoCAD', lambda: _open_external(), fg=ACCENT_CYAN, side='left')
+        _tbtn(tbar, '🖨 طباعة', lambda: _print_cad(), fg=ACCENT_MATRIX, bg=BG_HEADER, side='left')
+        _tbtn(tbar, '📄 PDF', lambda: _export_pdf(), fg=ACCENT_AMBER, side='left')
+        _tbtn(tbar, '🖼 PNG', lambda: _export_png(), fg=FG_PRIMARY, side='left')
+
+        # === جسم النافذة: Canvas + لوحة الطبقات الجانبية ===
+        body = tk.Frame(win, bg=BG_VOID)
+        body.pack(fill='both', expand=True, padx=6, pady=2)
+        body.grid_rowconfigure(0, weight=1)
+        body.grid_columnconfigure(0, weight=1)
+        body.grid_columnconfigure(1, weight=0, minsize=250)
+
+        canvas_wrap = tk.Frame(body, bg=BG_VOID, highlightbackground=BORDER_DIM, highlightthickness=1)
+        canvas_wrap.grid(row=0, column=0, sticky='nsew')
+        canvas_wrap.grid_rowconfigure(0, weight=1)
+        canvas_wrap.grid_columnconfigure(0, weight=1)
+
+        canvas = tk.Canvas(canvas_wrap, bg='#0B0F14', highlightthickness=0, cursor='hand2')
+        canvas._no_global_scroll = True
+        canvas.grid(row=0, column=0, sticky='nsew')
+
+        # === لوحة الطبقات (Layers Panel) ===
+        layers_panel = tk.Frame(body, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1, width=250)
+        layers_panel.grid(row=0, column=1, sticky='nsew', padx=(6, 0))
+        layers_panel.grid_propagate(False)
+        layers_panel.grid_columnconfigure(0, weight=1)
+        layers_panel.grid_rowconfigure(3, weight=1)
+
+        lhdr = tk.Frame(layers_panel, bg=BG_HEADER)
+        lhdr.grid(row=0, column=0, sticky='ew')
+        tk.Label(lhdr, text=RLM + '▤ طبقات اللوحة (Layers)', bg=BG_HEADER, fg=ACCENT_MATRIX,
+                 font=(TERM_FONT, 9, 'bold')).pack(side='right', padx=8, pady=6)
+        lcount_var = tk.StringVar(value='0')
+        lcount_var._rasd_no_translate = True
+        tk.Label(lhdr, textvariable=lcount_var, bg=BG_SELECTED, fg=ACCENT_CYAN,
+                 font=(MONO_FONT, 8, 'bold'), padx=6, pady=1).pack(side='left', padx=6, pady=4)
+
+        lsearch_var = tk.StringVar()
+        lsearch_var._rasd_no_translate = True
+        lsearch_ent = tk.Entry(layers_panel, textvariable=lsearch_var, bg=BG_VOID, fg=FG_PRIMARY,
+                               insertbackground=ACCENT_MATRIX, relief='solid', borderwidth=1,
+                               font=(TERM_FONT, 8), justify='right')
+        lsearch_ent._rasd_no_translate = True
+        lsearch_ent.grid(row=1, column=0, sticky='ew', padx=6, pady=(6, 3), ipady=3)
+
+        lbtns = tk.Frame(layers_panel, bg=BG_PANEL)
+        lbtns.grid(row=2, column=0, sticky='ew', padx=6, pady=(0, 4))
+        tk.Button(lbtns, text=RLM + 'إظهار الكل', command=lambda: _set_all_layers(True),
+                  bg=BG_VOID, fg=ACCENT_MATRIX, relief='solid', borderwidth=1,
+                  font=(TERM_FONT, 8, 'bold'), padx=6, pady=2, cursor='hand2').pack(side='right', fill='x', expand=True, padx=(2, 0))
+        tk.Button(lbtns, text=RLM + 'إخفاء الكل', command=lambda: _set_all_layers(False),
+                  bg=BG_VOID, fg=ACCENT_DANGER, relief='solid', borderwidth=1,
+                  font=(TERM_FONT, 8, 'bold'), padx=6, pady=2, cursor='hand2').pack(side='left', fill='x', expand=True, padx=(0, 2))
+
+        lscroll_wrap = tk.Frame(layers_panel, bg=BG_VOID, highlightbackground=BORDER_DIM, highlightthickness=1)
+        lscroll_wrap.grid(row=3, column=0, sticky='nsew', padx=6, pady=(0, 6))
+        lscroll_wrap.grid_rowconfigure(0, weight=1)
+        lscroll_wrap.grid_columnconfigure(0, weight=1)
+
+        lcanvas = tk.Canvas(lscroll_wrap, bg=BG_VOID, highlightthickness=0)
+        lcanvas._no_global_scroll = True
+        lybar = ttk.Scrollbar(lscroll_wrap, orient='vertical', command=lcanvas.yview)
+        lcanvas.configure(yscrollcommand=lybar.set)
+        lcanvas.grid(row=0, column=0, sticky='nsew')
+        lybar.grid(row=0, column=1, sticky='ns')
+        linner = tk.Frame(lcanvas, bg=BG_VOID)
+        lwin_id = lcanvas.create_window((0, 0), window=linner, anchor='nw')
+
+        def _sync_lcanvas(_e=None):
+            if lcanvas.winfo_exists():
+                lcanvas.itemconfigure(lwin_id, width=lcanvas.winfo_width())
+                lcanvas.configure(scrollregion=lcanvas.bbox('all'))
+
+        linner.bind('<Configure>', _sync_lcanvas)
+        lcanvas.bind('<Configure>', _sync_lcanvas)
+
+        def _lwheel(e):
+            if lcanvas.winfo_exists():
+                lcanvas.yview_scroll(int(-e.delta / 120), 'units')
+            return 'break'
+
+        lcanvas.bind('<MouseWheel>', _lwheel)
+
+        # === الشريط السفلي: Layout tabs + شريط الحالة والإحداثيات ===
+        bot_bar = tk.Frame(win, bg=BG_HEADER, highlightbackground=BORDER_DIM, highlightthickness=1)
+        bot_bar.pack(fill='x', padx=6, pady=(2, 6))
+        layouts_bar = tk.Frame(bot_bar, bg=BG_HEADER)
+        layouts_bar.pack(side='right', padx=6, pady=3)
+        status_var = tk.StringVar(value='')
+        status_var._rasd_no_translate = True
+        status_lbl = tk.Label(bot_bar, textvariable=status_var, bg=BG_HEADER, fg=FG_PRIMARY,
+                              font=(MONO_FONT, 8), anchor='w')
+        status_lbl._rasd_no_translate = True
+        status_lbl.pack(side='left', fill='x', expand=True, padx=10, pady=4)
+
+        # -------------------------------------------------------------------
+        # دوال التحويل والرسم التفاعلي
+        # -------------------------------------------------------------------
+        def _active_layout():
+            doc = st['doc']
+            if not doc:
+                return None
+            return doc.layouts.get(st['layout_name'])
+
+        def _s2w(sx, sy):
+            cw = max(64, canvas.winfo_width())
+            ch = max(64, canvas.winfo_height())
+            cx, cy = st['center']
+            z = st['zoom'] or 1.0
+            return cx + (sx - cw / 2.0) / z, cy + (ch / 2.0 - sy) / z
+
+        def _w2s(wx, wy):
+            cw = max(64, canvas.winfo_width())
+            ch = max(64, canvas.winfo_height())
+            cx, cy = st['center']
+            z = st['zoom'] or 1.0
+            return (wx - cx) * z + cw / 2.0, ch / 2.0 - (wy - cy) * z
+
+        def _update_status():
+            ldata = _active_layout()
+            coord_txt = f"X: {st['hover_world'][0]:.2f}   Y: {st['hover_world'][1]:.2f}" if st['hover_world'] else 'X: —   Y: —'
+            if ldata:
+                pct = int(round((st['zoom'] / max(1e-9, st['fit_zoom'])) * 100))
+                lyrs = f"{len(st['visible_layers'])}/{len(ldata.layers)}"
+                ents = f"{len(ldata.primitives) + len(ldata.texts):,}"
+                m_part = f"  |  {st['measure_text']}" if st['measure_text'] else ''
+                status_var.set(f"{coord_txt}  |  Zoom: {pct}%  |  Layers: {lyrs}  |  Entities: {ents}{m_part}")
+            elif st['fallback_img'] is not None:
+                pct = int(round(st['fallback_zoom'] * 100))
+                status_var.set(f"Preview Zoom: {pct}%  |  {tr('وضع الصورة المضمنة')}")
+            else:
+                status_var.set(coord_txt)
+
+        def _render_scene():
+            if st['closed'] or not canvas.winfo_exists():
+                return
+            cw = max(64, canvas.winfo_width())
+            ch = max(64, canvas.winfo_height())
+            ldata = _active_layout()
+            if ldata is not None:
+                img = ce.render_cad_viewport(
+                    ldata, cw, ch, st['center'], st['zoom'],
+                    visible_layers=st['visible_layers'],
+                    bg_mode=st['bg_mode'],
+                    monochrome=st['monochrome'],
+                    show_text=st['show_text'],
+                )
+            elif st['fallback_img'] is not None:
+                base = st['fallback_img']
+                scale = min(cw / max(1, base.width), ch / max(1, base.height)) * st['fallback_zoom']
+                rw = max(60, min(3200, int(base.width * scale)))
+                rh = max(60, min(3200, int(base.height * scale)))
+                bg_rgb = ce.BG_MODES.get(st['bg_mode'], ce.BG_MODES['dark'])
+                img = Image.new('RGB', (cw, ch), bg_rgb)
+                resized = base.resize((rw, rh), Image.Resampling.BILINEAR)
+                px = int(cw // 2 + st['fallback_pan'][0] - rw // 2)
+                py = int(ch // 2 + st['fallback_pan'][1] - rh // 2)
+                img.paste(resized, (px, py))
+            else:
+                return
+
+            canvas.delete('all')
+            st['photo'] = ImageTk.PhotoImage(img)
+            st['img_item'] = canvas.create_image(0, 0, image=st['photo'], anchor='nw')
+            _draw_overlays()
+            _update_status()
+
+        def _draw_overlays():
+            if not canvas.winfo_exists():
+                return
+            canvas.delete('overlay')
+            # صندوق التكبير
+            if st['tool'] == 'zoom_window' and st['zoom_box_start'] and st.get('drag_cur'):
+                x0, y0 = st['zoom_box_start']
+                x1, y1 = st['drag_cur']
+                canvas.create_rectangle(x0, y0, x1, y1, outline='#00FF66', width=1.5, dash=(4, 3), tags='overlay')
+
+            # قياس المسافة / المساحة
+            mpts = st['measure_pts']
+            if st['tool'] == 'measure_dist' and mpts:
+                spts = [_w2s(wx, wy) for wx, wy in mpts]
+                if len(spts) == 1 and st['hover_world']:
+                    hx, hy = _w2s(*st['hover_world'])
+                    spts = [spts[0], (hx, hy)]
+                    res = ce.measure_distance(mpts[0], st['hover_world'])
+                    st['measure_text'] = f"L={res['dist']:.3f}  (ΔX={res['dx']:.2f}, ΔY={res['dy']:.2f}, ∠={res['angle_deg']:.1f}°)"
+                if len(spts) >= 2:
+                    canvas.create_line(spts[0][0], spts[0][1], spts[1][0], spts[1][1],
+                                       fill='#FFB800', width=2, dash=(5, 3), tags='overlay')
+                    for px, py in spts[:2]:
+                        canvas.create_oval(px - 4, py - 4, px + 4, py + 4, fill='#00FF66', outline='#000000', tags='overlay')
+                    mx, my = (spts[0][0] + spts[1][0]) / 2.0, (spts[0][1] + spts[1][1]) / 2.0
+                    tid = canvas.create_text(mx, my - 12, text=st['measure_text'].split('  (')[0],
+                                             fill='#FFB800', font=(MONO_FONT, 9, 'bold'), tags='overlay')
+                    bb = canvas.bbox(tid)
+                    if bb:
+                        bg = canvas.create_rectangle(bb[0] - 4, bb[1] - 2, bb[2] + 4, bb[3] + 2,
+                                                     fill='#0B0F14', outline='#FFB800', tags='overlay')
+                        canvas.tag_raise(tid, bg)
+            elif st['tool'] == 'measure_area' and mpts:
+                spts = [_w2s(wx, wy) for wx, wy in mpts]
+                live_pts = list(mpts)
+                if not st['measure_locked'] and st['hover_world']:
+                    spts.append(_w2s(*st['hover_world']))
+                    live_pts.append(st['hover_world'])
+                if len(spts) >= 2:
+                    flat = [v for xy in spts for v in xy]
+                    if st['measure_locked'] and len(spts) >= 3:
+                        canvas.create_polygon(*flat, fill='', outline='#00E5FF', width=2, tags='overlay')
+                    else:
+                        canvas.create_line(*flat, fill='#00E5FF', width=2, dash=(4, 3), tags='overlay')
+                for px, py in spts:
+                    canvas.create_oval(px - 3, py - 3, px + 3, py + 3, fill='#00FF66', outline='#000', tags='overlay')
+                if len(live_pts) >= 3:
+                    res = ce.measure_polygon_area(live_pts)
+                    st['measure_text'] = f"Area={res['area']:.3f}  |  Perimeter={res['perimeter']:.3f}"
+
+        def _zoom_extents():
+            ldata = _active_layout()
+            cw = max(200, canvas.winfo_width())
+            ch = max(160, canvas.winfo_height())
+            if ldata is not None:
+                center, zoom = ce.fit_zoom_and_center(ldata.extents, cw, ch)
+                st['center'] = center
+                st['zoom'] = zoom
+                st['fit_zoom'] = zoom
+            else:
+                st['fallback_zoom'] = 1.0
+                st['fallback_pan'] = [0.0, 0.0]
+            _render_scene()
+
+        def _zoom_by(factor, anchor_xy=None):
+            if _active_layout() is None:
+                st['fallback_zoom'] = max(0.3, min(6.0, st['fallback_zoom'] * factor))
+                _render_scene()
+                return
+            cw = max(64, canvas.winfo_width())
+            ch = max(64, canvas.winfo_height())
+            ax, ay = anchor_xy if anchor_xy else (cw / 2.0, ch / 2.0)
+            wx, wy = _s2w(ax, ay)
+            new_z = st['zoom'] * factor
+            min_z = st['fit_zoom'] * 0.05
+            max_z = st['fit_zoom'] * 400.0
+            new_z = max(min_z, min(max_z, new_z))
+            st['zoom'] = new_z
+            st['center'] = (wx - (ax - cw / 2.0) / new_z, wy - (ch / 2.0 - ay) / new_z)
+            _render_scene()
+
+        def _clear_measure():
+            st['measure_pts'] = []
+            st['measure_locked'] = False
+            st['measure_text'] = ''
+            _draw_overlays()
+            _update_status()
+
+        def _toggle_bg():
+            st['bg_mode'] = 'light' if st['bg_mode'] != 'light' else 'dark'
+            bg_btn.configure(text=RLM + ('🌙 خلفية سوداء' if st['bg_mode'] == 'light' else '☀ خلفية بيضاء'))
+            canvas.configure(bg='#FFFFFF' if st['bg_mode'] == 'light' else '#0B0F14')
+            _render_scene()
+
+        def _toggle_mono():
+            st['monochrome'] = not st['monochrome']
+            mono_btn.configure(
+                text=RLM + ('⬛ أبيض وأسود' if st['monochrome'] else '🎨 ألوان'),
+                bg=BG_SELECTED if st['monochrome'] else BG_VOID,
+                fg=ACCENT_MATRIX if st['monochrome'] else FG_PRIMARY,
+            )
+            _render_scene()
+
+        def _toggle_text():
+            st['show_text'] = not st['show_text']
+            txt_btn.configure(bg=BG_SELECTED if st['show_text'] else BG_VOID,
+                              fg=ACCENT_MATRIX if st['show_text'] else FG_MUTED)
+            _render_scene()
+
+        def _toggle_layers_panel():
+            st['layers_visible'] = not st['layers_visible']
+            if st['layers_visible']:
+                layers_panel.grid()
+                lyr_btn.configure(bg=BG_SELECTED, fg=ACCENT_CYAN)
+            else:
+                layers_panel.grid_remove()
+                lyr_btn.configure(bg=BG_VOID, fg=FG_MUTED)
+            win.after(30, _render_scene)
+
+        def _set_all_layers(visible):
+            ldata = _active_layout()
+            if not ldata:
+                return
+            st['visible_layers'] = set(ldata.layers.keys()) if visible else set()
+            _rebuild_layers_list()
+            _render_scene()
+
+        def _rebuild_layers_list(*_):
+            for w in linner.winfo_children():
+                w.destroy()
+            ldata = _active_layout()
+            if not ldata:
+                lcount_var.set('0')
+                return
+            flt = lsearch_var.get().strip().casefold()
+            items = sorted(ldata.layers.values(), key=lambda x: (-x['count'], x['name'].casefold()))
+            lcount_var.set(f"{len(st['visible_layers'])}/{len(ldata.layers)}")
+            for info in items:
+                lname = info['name']
+                if flt and flt not in lname.casefold():
+                    continue
+                on = lname in st['visible_layers']
+                row = tk.Frame(linner, bg=BG_PANEL if on else BG_VOID, highlightbackground=BORDER_DIM, highlightthickness=1)
+                row.pack(fill='x', padx=3, pady=2)
+
+                r, g, b = info['color']
+                hex_c = f'#{r:02x}{g:02x}{b:02x}'
+
+                def _toggle_one(layer_key=lname):
+                    if layer_key in st['visible_layers']:
+                        st['visible_layers'].discard(layer_key)
+                    else:
+                        st['visible_layers'].add(layer_key)
+                    _rebuild_layers_list()
+                    _render_scene()
+
+                chk = tk.Button(row, text='✓' if on else ' ', command=_toggle_one,
+                                bg=BG_SELECTED if on else BG_VOID, fg=ACCENT_MATRIX if on else FG_MUTED,
+                                relief='solid', borderwidth=1, width=2, font=(MONO_FONT, 8, 'bold'), cursor='hand2')
+                chk.pack(side='right', padx=3, pady=2)
+                sw = tk.Frame(row, bg=hex_c, width=10, height=14, highlightbackground=BORDER_DIM, highlightthickness=1)
+                sw.pack(side='right', padx=3, pady=4)
+                nlbl = tk.Label(row, text=lname[:22], bg=row.cget('bg'), fg=FG_PRIMARY if on else FG_MUTED,
+                                font=(TERM_FONT, 8, 'bold' if on else 'normal'), anchor='e', cursor='hand2')
+                nlbl._rasd_no_translate = True
+                nlbl.pack(side='right', fill='x', expand=True, padx=2)
+                clbl = tk.Label(row, text=str(info['count']), bg=row.cget('bg'), fg=FG_MUTED,
+                                font=(MONO_FONT, 7), padx=4)
+                clbl._rasd_no_translate = True
+                clbl.pack(side='left')
+                for w in (row, sw, nlbl, clbl):
+                    w.bind('<Button-1>', lambda _e, lk=lname: _toggle_one(lk))
+                    w.bind('<MouseWheel>', _lwheel)
+
+        lsearch_var.trace_add('write', _rebuild_layers_list)
+
+        def _switch_layout(name):
+            doc = st['doc']
+            if not doc or name not in doc.layouts:
+                return
+            st['layout_name'] = name
+            ldata = doc.layouts[name]
+            st['visible_layers'] = {k for k, v in ldata.layers.items() if v.get('on', True)} or set(ldata.layers.keys())
+            _rebuild_layout_tabs()
+            _rebuild_layers_list()
+            _zoom_extents()
+
+        def _rebuild_layout_tabs():
+            for w in layouts_bar.winfo_children():
+                w.destroy()
+            doc = st['doc']
+            if not doc:
+                return
+            for lname in doc.layout_order:
+                active = (lname == st['layout_name'])
+                b = tk.Button(layouts_bar, text=lname, command=lambda n=lname: _switch_layout(n),
+                              bg=BG_SELECTED if active else BG_VOID,
+                              fg=ACCENT_MATRIX if active else FG_MUTED,
+                              relief='solid', borderwidth=1, font=(MONO_FONT, 8, 'bold'), padx=8, pady=2, cursor='hand2')
+                b._rasd_no_translate = True
+                b.pack(side='right', padx=2)
+
+        # -------------------------------------------------------------------
+        # التصدير والطباعة وربط محوّل DWG
+        # -------------------------------------------------------------------
+        def _capture_full_image():
+            ldata = _active_layout()
+            if ldata is not None:
+                center, zoom = ce.fit_zoom_and_center(ldata.extents, 2200, 1550)
+                return ce.render_cad_viewport(
+                    ldata, 2200, 1550, center, zoom,
+                    visible_layers=st['visible_layers'],
+                    bg_mode=st['bg_mode'],
+                    monochrome=st['monochrome'],
+                    show_text=st['show_text'],
+                )
+            if st['fallback_img'] is not None:
+                return st['fallback_img'].copy()
+            return None
+
+        def _export_png():
+            img = _capture_full_image()
+            if img is None:
+                return
+            out = filedialog.asksaveasfilename(
+                parent=win, title='تصدير اللوحة كصورة PNG',
+                defaultextension='.png', initialfile=f"{st['path'].stem}.png",
+                filetypes=[('PNG Image', '*.png')],
+            )
+            if out:
+                img.save(out, 'PNG')
+                messagebox.showinfo('تم التصدير', f'تم حفظ الصورة بنجاح:\n{out}', parent=win)
+
+        def _export_pdf():
+            img = _capture_full_image()
+            if img is None:
+                return
+            out = filedialog.asksaveasfilename(
+                parent=win, title='تصدير اللوحة إلى PDF',
+                defaultextension='.pdf', initialfile=f"{st['path'].stem}.pdf",
+                filetypes=[('PDF File', '*.pdf')],
+            )
+            if out:
+                ce.export_cad_to_pdf(img, out)
+                messagebox.showinfo('تم التصدير', f'تم حفظ ملف PDF بنجاح:\n{out}', parent=win)
+
+        def _print_cad():
+            img = _capture_full_image()
+            if img is None:
+                return
+            tmp_dir = Path(tempfile.gettempdir()) / 'rasd_cad_print'
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            out_pdf = tmp_dir / f"{st['path'].stem}_cad_print.pdf"
+            ce.export_cad_to_pdf(img, out_pdf)
+            if hasattr(self, 'open_quick_print'):
+                self.open_quick_print(paths=[out_pdf])
+
+        def _open_external():
+            try:
+                os.startfile(str(st['path']))
+            except OSError as err:
+                messagebox.showerror('تعذر الفتح', str(err), parent=win)
+
+        def _pick_converter():
+            chosen = filedialog.askopenfilename(
+                parent=win,
+                title='اختر ملف ODAFileConverter.exe أو accoreconsole.exe',
+                filetypes=[('CAD Converter Executable', '*.exe')],
+            )
+            if not chosen:
+                return
+            ce.save_dwg_converter_path(chosen)
+            banner.pack_forget()
+            _start_async_load()
+
+        tk.Button(banner, text=RLM + '⚙ ربط محوّل DWG...', command=_pick_converter,
+                  bg=BG_HEADER, fg=ACCENT_MATRIX, relief='solid', borderwidth=1,
+                  font=(TERM_FONT, 8, 'bold'), padx=10, pady=3, cursor='hand2').pack(side='left', padx=8, pady=4)
+
+        # -------------------------------------------------------------------
+        # أحداث الماوس على الـ Canvas
+        # -------------------------------------------------------------------
+        def _on_press(e):
+            if _active_layout() is None and st['fallback_img'] is None:
+                return
+            if st['tool'] == 'pan':
+                st['drag'] = {'mode': 'pan', 'sx': e.x, 'sy': e.y, 'last_x': e.x, 'last_y': e.y,
+                              'orig_center': st['center'], 'orig_fb': list(st['fallback_pan'])}
+            elif st['tool'] == 'zoom_window' and _active_layout() is not None:
+                st['zoom_box_start'] = (e.x, e.y)
+                st['drag_cur'] = (e.x, e.y)
+            elif st['tool'] == 'measure_dist' and _active_layout() is not None:
+                wx, wy = _s2w(e.x, e.y)
+                if st['measure_locked'] or len(st['measure_pts']) >= 2:
+                    st['measure_pts'] = [(wx, wy)]
+                    st['measure_locked'] = False
+                    st['measure_text'] = ''
+                elif not st['measure_pts']:
+                    st['measure_pts'] = [(wx, wy)]
+                else:
+                    st['measure_pts'].append((wx, wy))
+                    st['measure_locked'] = True
+                    res = ce.measure_distance(st['measure_pts'][0], st['measure_pts'][1])
+                    st['measure_text'] = f"L={res['dist']:.3f}  (ΔX={res['dx']:.2f}, ΔY={res['dy']:.2f}, ∠={res['angle_deg']:.1f}°)"
+                _draw_overlays()
+                _update_status()
+            elif st['tool'] == 'measure_area' and _active_layout() is not None:
+                wx, wy = _s2w(e.x, e.y)
+                if st['measure_locked']:
+                    st['measure_pts'] = [(wx, wy)]
+                    st['measure_locked'] = False
+                    st['measure_text'] = ''
+                else:
+                    st['measure_pts'].append((wx, wy))
+                _draw_overlays()
+                _update_status()
+
+        def _on_motion(e):
+            if _active_layout() is not None:
+                st['hover_world'] = _s2w(e.x, e.y)
+            if st['drag'] and st['drag']['mode'] == 'pan':
+                dx = e.x - st['drag']['last_x']
+                dy = e.y - st['drag']['last_y']
+                st['drag']['last_x'] = e.x
+                st['drag']['last_y'] = e.y
+                if st['img_item']:
+                    canvas.move(st['img_item'], dx, dy)
+                return
+            if st['tool'] == 'zoom_window' and st['zoom_box_start']:
+                st['drag_cur'] = (e.x, e.y)
+                _draw_overlays()
+            elif st['tool'] in ('measure_dist', 'measure_area') and st['measure_pts'] and not st['measure_locked']:
+                _draw_overlays()
+            _update_status()
+
+        def _on_release(e):
+            if st['drag'] and st['drag']['mode'] == 'pan':
+                total_dx = e.x - st['drag']['sx']
+                total_dy = e.y - st['drag']['sy']
+                if _active_layout() is not None:
+                    z = st['zoom'] or 1.0
+                    ocx, ocy = st['drag']['orig_center']
+                    st['center'] = (ocx - total_dx / z, ocy + total_dy / z)
+                else:
+                    st['fallback_pan'] = [st['drag']['orig_fb'][0] + total_dx, st['drag']['orig_fb'][1] + total_dy]
+                st['drag'] = None
+                _render_scene()
+            elif st['tool'] == 'zoom_window' and st['zoom_box_start'] and _active_layout() is not None:
+                x0, y0 = st['zoom_box_start']
+                x1, y1 = e.x, e.y
+                st['zoom_box_start'] = None
+                st['drag_cur'] = None
+                if abs(x1 - x0) > 10 and abs(y1 - y0) > 10:
+                    w0 = _s2w(x0, y0)
+                    w1 = _s2w(x1, y1)
+                    ext = (min(w0[0], w1[0]), min(w0[1], w1[1]), max(w0[0], w1[0]), max(w0[1], w1[1]))
+                    cw = max(64, canvas.winfo_width())
+                    ch = max(64, canvas.winfo_height())
+                    st['center'], st['zoom'] = ce.fit_zoom_and_center(ext, cw, ch, padding=0.96)
+                    _set_tool('pan')
+                    _render_scene()
+                else:
+                    _draw_overlays()
+
+        def _on_right_click(_e):
+            if st['tool'] == 'measure_area' and len(st['measure_pts']) >= 3:
+                st['measure_locked'] = True
+                res = ce.measure_polygon_area(st['measure_pts'])
+                st['measure_text'] = f"Area={res['area']:.3f}  |  Perimeter={res['perimeter']:.3f}"
+                _draw_overlays()
+                _update_status()
+
+        def _on_mid_press(e):
+            st['drag'] = {'mode': 'pan', 'sx': e.x, 'sy': e.y, 'last_x': e.x, 'last_y': e.y,
+                          'orig_center': st['center'], 'orig_fb': list(st['fallback_pan'])}
+
+        def _on_wheel(e):
+            factor = 1.18 if e.delta > 0 else 0.85
+            if _active_layout() is not None:
+                cw = max(64, canvas.winfo_width())
+                ch = max(64, canvas.winfo_height())
+                wx, wy = _s2w(e.x, e.y)
+                new_z = max(st['fit_zoom'] * 0.05, min(st['fit_zoom'] * 400.0, st['zoom'] * factor))
+                st['zoom'] = new_z
+                st['center'] = (wx - (e.x - cw / 2.0) / new_z, wy - (ch / 2.0 - e.y) / new_z)
+            else:
+                st['fallback_zoom'] = max(0.3, min(6.0, st['fallback_zoom'] * factor))
+            if st['wheel_job']:
+                try:
+                    win.after_cancel(st['wheel_job'])
+                except tk.TclError:
+                    pass
+            st['wheel_job'] = win.after(20, _render_scene)
+            return 'break'
+
+        def _on_configure(_e):
+            if st['resize_job']:
+                try:
+                    win.after_cancel(st['resize_job'])
+                except tk.TclError:
+                    pass
+            st['resize_job'] = win.after(60, _render_scene)
+
+        canvas.bind('<ButtonPress-1>', _on_press)
+        canvas.bind('<B1-Motion>', _on_motion)
+        canvas.bind('<ButtonRelease-1>', _on_release)
+        canvas.bind('<Motion>', _on_motion)
+        canvas.bind('<Button-3>', _on_right_click)
+        canvas.bind('<ButtonPress-2>', _on_mid_press)
+        canvas.bind('<B2-Motion>', _on_motion)
+        canvas.bind('<ButtonRelease-2>', _on_release)
+        canvas.bind('<MouseWheel>', _on_wheel)
+        canvas.bind('<Configure>', _on_configure)
+        win.bind('<Escape>', lambda _e: _set_tool('pan'))
+
+        # -------------------------------------------------------------------
+        # التحميل الخلفي للوحة (DXF مباشر أو تحويل DWG مع fallback عبر Queue آمن للخيوط)
+        # -------------------------------------------------------------------
+        load_q = queue.Queue()
+
+        def _poll_load():
+            if st['closed'] or not win.winfo_exists():
+                return
+            try:
+                while True:
+                    tok, doc, fb_img, note, need_banner = load_q.get_nowait()
+                    if tok != st['load_token']:
+                        continue
+                    st['doc'] = doc
+                    st['fallback_img'] = fb_img
+                    mode_var.set(note)
+                    if need_banner:
+                        banner.pack(fill='x', padx=6, pady=2, before=tbar)
+                    else:
+                        banner.pack_forget()
+                    if doc is not None:
+                        _switch_layout(doc.layout_order[0])
+                    else:
+                        _rebuild_layout_tabs()
+                        _rebuild_layers_list()
+                        _zoom_extents()
+            except queue.Empty:
+                pass
+            if not st['closed'] and win.winfo_exists():
+                win.after(60, _poll_load)
+
+        def _start_async_load():
+            st['load_token'] += 1
+            tok = st['load_token']
+            mode_var.set(tr('جارٍ تحميل اللوحة الهندسية...'))
+
+            def _worker():
+                ext = p.suffix.lower()
+                doc = None
+                fb_img = None
+                note = ''
+                need_banner = False
+                if ext == '.dxf':
+                    try:
+                        doc = ce.load_cad_document(p, source_kind='dxf')
+                        note = tr('وضع الرسم الهندسي الكامل (DXF)')
+                    except Exception as err:
+                        note = f'DXF Error: {str(err)[:60]}'
+                else:  # .dwg
+                    dxf_path, conv_kind, err_reason = ce.convert_dwg_to_dxf_cached(p)
+                    if dxf_path:
+                        try:
+                            doc = ce.load_cad_document(dxf_path, source_kind='dwg_dxf', converter_kind=conv_kind)
+                            note = f"{tr('وضع الرسم الهندسي الكامل')} ({conv_kind.upper()})"
+                        except Exception as err:
+                            note = str(err)[:60]
+                    if doc is None:
+                        need_banner = True
+                        if hasattr(self, '_extract_dwg_thumbnail'):
+                            try:
+                                fb_img, note = self._extract_dwg_thumbnail(p, token=None)
+                            except Exception:
+                                fb_img = None
+                        if fb_img is None and hasattr(self, '_windows_shell_thumbnail'):
+                            try:
+                                fb_img = self._windows_shell_thumbnail(p, 512)
+                            except Exception:
+                                fb_img = None
+                        if fb_img is None and hasattr(self, 'make_card'):
+                            fb_img = self.make_card(p.name, 'لوحة AutoCAD DWG', err_reason or note or 'تعذر استخراج معاينة مضمنة.')
+                        note = err_reason or note or tr('معاينة الصورة المضمنة')
+                load_q.put((tok, doc, fb_img, note, need_banner))
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        _set_tool('pan')
+        win.after(60, _poll_load)
+        _start_async_load()
+        win.focus_force()
+        return win

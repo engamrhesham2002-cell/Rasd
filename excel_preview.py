@@ -9,13 +9,63 @@ class ExcelPreviewMixin:
   self.excel_visual_active=False
   frame=getattr(self,'excel_preview_frame',None)
   if frame and frame.winfo_exists():frame.grid_remove()
-  if not getattr(self,'word_visual_active',False) and hasattr(self,'preview_image') and self.preview_image.winfo_exists():self.preview_image.grid()
+  if not getattr(self,'word_visual_active',False) and not getattr(self,'cad_visual_active',False) and hasattr(self,'preview_image') and self.preview_image.winfo_exists():self.preview_image.grid()
 
  def hide_word_preview(self):
   self.word_visual_active=False
   frame=getattr(self,'word_preview_frame',None)
   if frame and frame.winfo_exists():frame.grid_remove()
-  if not getattr(self,'excel_preview_active',False) and hasattr(self,'preview_image') and self.preview_image.winfo_exists():self.preview_image.grid()
+  if not getattr(self,'excel_preview_active',False) and not getattr(self,'cad_visual_active',False) and hasattr(self,'preview_image') and self.preview_image.winfo_exists():self.preview_image.grid()
+
+ def hide_cad_preview(self):
+  self.cad_visual_active=False
+  frame=getattr(self,'cad_preview_frame',None)
+  if frame and frame.winfo_exists():frame.grid_remove()
+  if not getattr(self,'excel_preview_active',False) and not getattr(self,'word_visual_active',False) and hasattr(self,'preview_image') and self.preview_image.winfo_exists():self.preview_image.grid()
+
+ def toggle_cad_preview_bg(self):
+  cur=getattr(self,'cad_preview_bg','dark')
+  self.cad_preview_bg='light' if cur=='dark' else 'dark'
+  p=self.selected_path()
+  if p:
+   self.request_preview(p)
+
+ def ensure_cad_preview_widgets(self):
+  frame=getattr(self,'cad_preview_frame',None)
+  if frame and frame.winfo_exists() and frame.master is self.preview_image.master:return frame
+  host=self.preview_image.master
+  frame=tk.Frame(host,bg=BG_PANEL,highlightbackground=BORDER_DIM,highlightthickness=1);frame.grid(row=1,column=0,sticky='nsew',padx=7,pady=7);frame.grid_rowconfigure(1,weight=1);frame.grid_columnconfigure(0,weight=1)
+  top=tk.Frame(frame,bg=BG_HEADER);top.grid(row=0,column=0,sticky='ew')
+  tk.Label(top,text=RLM+'لوحة CAD:',bg=BG_HEADER,fg=ACCENT_MATRIX,font=(TERM_FONT,8,'bold')).pack(side='right',padx=(6,4),pady=5)
+  self.cad_open_viewer_btn=tk.Button(
+   top, text=RLM+'[🔍 عارض CAD التفاعلي]',
+   command=lambda: self.open_cad_viewer(Path(self._cad_preview_path)) if getattr(self,'_cad_preview_path',None) and hasattr(self,'open_cad_viewer') else None,
+   bg=BG_SELECTED, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX, activeforeground=BG_VOID,
+   relief='solid', borderwidth=1, font=(TERM_FONT,8,'bold'), padx=8, pady=2, cursor='hand2'
+  )
+  self.cad_open_viewer_btn.pack(side='left',padx=4,pady=4)
+  self.cad_bg_button=ttk.Button(top,text='خلفية بيضاء',command=self.toggle_cad_preview_bg)
+  self.cad_bg_button.pack(side='left',padx=2,pady=4)
+  vcanvas=tk.Canvas(frame,bg=BG_VOID,highlightthickness=0)
+  vcanvas._no_global_scroll=True
+  vcanvas.grid(row=1,column=0,sticky='nsew')
+  vcanvas.bind('<ButtonPress-1>',self.preview_pan_start)
+  vcanvas.bind('<B1-Motion>',self.preview_pan_move)
+  vcanvas.bind('<MouseWheel>',self.preview_wheel)
+  self.cad_preview_frame=frame;self.cad_visual_canvas=vcanvas
+  return frame
+
+ def render_cad_visual_preview(self,path,meta,image,note='',key=None):
+  self.hide_excel_preview()
+  self.hide_word_preview()
+  self.preview_image.grid_remove()
+  self._cad_preview_path=str(path)
+  frame=self.ensure_cad_preview_widgets();frame.grid()
+  self.cad_visual_active=True
+  bg_mode=getattr(self,'cad_preview_bg','dark')
+  self.cad_bg_button.configure(text='خلفية سوداء' if bg_mode=='light' else 'خلفية بيضاء')
+  self.preview_base=image;self.preview_pan=[0,0];self.paint_preview()
+  self.preview_meta.configure(text=meta)
 
  def toggle_word_preview_mode(self):
   cur=getattr(self,'word_preview_mode','native')
@@ -47,6 +97,7 @@ class ExcelPreviewMixin:
 
  def render_word_visual_preview(self,path,meta,image,page,total,mode='native',key=None):
   self.hide_excel_preview()
+  self.hide_cad_preview()
   self.preview_image.grid_remove()
   frame=self.ensure_word_preview_widgets();frame.grid()
   self.word_visual_active=True

@@ -195,7 +195,7 @@ class PreviewRenderMixin:
    if ext in ('.dwg','.dxf'):
     img,note=self._cad_preview(p,token)
     if token != getattr(self,'preview_token',0):return
-    self.previewq.put(('image',token,img,meta+f'\n{RLM}{note}',key,note));return
+    self.previewq.put(('cad_visual',token,str(p),meta+f'\n{RLM}{note}',img,note,key));return
    self.previewq.put(('image',token,self.make_card(p.name,classify(ext),'المعاينة المباشرة غير متاحة لهذا الامتداد؛ انقر مرتين لفتح الملف.'),meta,key,''))
   except Exception as e:
    self.previewq.put(('image',token,self.make_card(p.name,'تعذرت المعاينة',str(e)[:120]),meta,key,''))
@@ -259,48 +259,47 @@ class PreviewRenderMixin:
 
  def _cad_preview(self,p,token=None):
   ext=p.suffix.lower()
-  ezdxf=None
-  try:import ezdxf
-  except ImportError:pass
+  bg_mode=getattr(self,'cad_preview_bg','dark')
   try:
-   st=p.stat();cache_dir=LOG/'.preview_cache';cache_dir.mkdir(exist_ok=True);cache_key=hashlib.sha1(f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}'.encode('utf-8')).hexdigest();cached=cache_dir/f'{cache_key}.png'
+   st=p.stat();cache_dir=LOG/'.preview_cache';cache_dir.mkdir(exist_ok=True);cache_key=hashlib.sha1(f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|{bg_mode}'.encode('utf-8')).hexdigest();cached=cache_dir/f'{cache_key}.png'
    if cached.is_file():
     with Image.open(cached) as im:return im.convert('RGB').copy(),'معاينة CAD جاهزة من الذاكرة السريعة'
   except Exception:cached=None
-  if ext=='.dxf' and ezdxf:
-   try:dxf_size=p.stat().st_size
-   except OSError:dxf_size=0
-   if dxf_size>MAX_DXF_BYTES:
-    return self.make_card(p.name,'DXF كبير الحجم',f'حجم الملف {sizefmt(dxf_size)} أكبر من حد المعاينة الآمن؛ انقر مرتين لفتحه في برنامج CAD.'),'ملف DXF كبير جدًا — تم تجاوز المعاينة المباشرة لحماية البرنامج'
-   try:
-    doc=ezdxf.readfile(str(p));msp=doc.modelspace();pts=[];segs=[]
-    for e in msp:
-     t=e.dxftype()
-     if t=='LINE':
-      a=(float(e.dxf.start.x),float(e.dxf.start.y));b=(float(e.dxf.end.x),float(e.dxf.end.y));segs.append((a,b));pts.extend((a,b))
-     elif t in ('LWPOLYLINE','POLYLINE'):
-      raw=[(float(pt[0]),float(pt[1])) for pt in (e.get_points() if t=='LWPOLYLINE' else [(v.dxf.location.x,v.dxf.location.y) for v in e.vertices])]
-      for i in range(len(raw)-1):segs.append((raw[i],raw[i+1]))
-      pts.extend(raw)
-     elif t=='CIRCLE':
-      cx,cy,r=float(e.dxf.center.x),float(e.dxf.center.y),float(e.dxf.radius);pts.extend([(cx-r,cy-r),(cx+r,cy+r)]);segs.append(('circle',cx,cy,r))
-     if len(segs)>3500:break
-    if pts:
-     xs=[x for x,_ in pts];ys=[y for _,y in pts];minx,maxx=min(xs),max(xs);miny,maxy=min(ys),max(ys);spanx=max(1e-6,maxx-minx);spany=max(1e-6,maxy-miny)
-     im=Image.new('RGB',(700,520),(7,10,14));d=ImageDraw.Draw(im)
-     d.rectangle((0,0,699,58),fill=(19,27,36),outline=(0,255,102),width=1);d.text((16,16),f'[DXF_RENDER] {p.name[:42]}',fill=(0,255,102),font=self._font(14,True))
-     def tr(pt):
-      x=28+int((pt[0]-minx)/spanx*644);y=495-int((pt[1]-miny)/spany*410);return x,y
-     for s in segs:
-      if s[0]=='circle':
-       _,cx,cy,r=s;x1,y1=tr((cx-r,cy+r));x2,y2=tr((cx+r,cy-r));d.ellipse((min(x1,x2),min(y1,y2),max(x1,x2),max(y1,y2)),outline=(0,229,255),width=1)
-      else:d.line([tr(s[0]),tr(s[1])],fill=(0,255,102),width=1)
+
+  # محاولة الرسم الهندسي الكامل عبر cad_engine (يدعم DXF مباشرة وDWG عند توفر ODA / AutoCAD)
+  try:
+   import cad_engine as ce
+   if ext=='.dxf':
+    try:dxf_size=p.stat().st_size
+    except OSError:dxf_size=0
+    if dxf_size>MAX_DXF_BYTES:
+     return self.make_card(p.name,'DXF كبير الحجم',f'حجم الملف {sizefmt(dxf_size)} أكبر من حد المعاينة الجانبية؛ افتح «عارض CAD التفاعلي» لعرضه.'),'ملف DXF كبير جدًا — افتح عارض CAD التفاعلي'
+    doc=ce.load_cad_document(p,source_kind='dxf')
+    ldata=doc.layouts[doc.layout_order[0]]
+    vis={k for k,v in ldata.layers.items() if v.get('on',True)} or set(ldata.layers.keys())
+    center,zoom=ce.fit_zoom_and_center(ldata.extents,860,640)
+    im=ce.render_cad_viewport(ldata,860,640,center,zoom,visible_layers=vis,bg_mode=bg_mode)
+    if cached:
+     try:im.save(cached,'PNG')
+     except Exception:pass
+    return im,f'معاينة هندسية ({len(ldata.primitives):,} عنصر) — اضغط «عارض CAD التفاعلي» للتكبير والقياس'
+   elif ext=='.dwg':
+    conv_dxf,conv_kind,_=ce.convert_dwg_to_dxf_cached(p)
+    if token is not None and token != getattr(self,'preview_token',0):
+     return self.make_card(p.name,'CAD','تم إلغاء المعاينة'),'تم إلغاء المعاينة'
+    if conv_dxf:
+     doc=ce.load_cad_document(conv_dxf,source_kind='dwg_dxf',converter_kind=conv_kind)
+     ldata=doc.layouts[doc.layout_order[0]]
+     vis={k for k,v in ldata.layers.items() if v.get('on',True)} or set(ldata.layers.keys())
+     center,zoom=ce.fit_zoom_and_center(ldata.extents,860,640)
+     im=ce.render_cad_viewport(ldata,860,640,center,zoom,visible_layers=vis,bg_mode=bg_mode)
      if cached:
       try:im.save(cached,'PNG')
       except Exception:pass
-     return im,f'تم رسم {len(segs)} عنصر هندسي من ملف DXF'
-   except Exception as e:
-    return self.make_card(p.name,'DXF',f'تعذر تحليل DXF: {str(e)[:90]}'),'تعذرت معاينة DXF'
+     return im,f'معاينة هندسية كاملة ({conv_kind.upper()}) — {len(ldata.primitives):,} عنصر'
+  except Exception:
+   pass
+
   thumb,note=self._extract_dwg_thumbnail(p,token)
   if thumb:
    framed=self.frame_image(thumb,note)

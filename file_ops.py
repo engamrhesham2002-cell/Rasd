@@ -326,6 +326,8 @@ class FileOpsMixin:
    menu.add_separator()
 
   if len(selected) == 1 and p.is_file():
+   if p.suffix.lower() in ('.dwg', '.dxf') and hasattr(self, 'open_cad_viewer'):
+    menu.add_command(label='📐 معاينة في عارض CAD التفاعلي', command=lambda fp=p: self.open_cad_viewer(fp))
    menu.add_command(label='🔗 إدارة ربط الملفات...', command=lambda: self.manage_file_links(p))
    if hasattr(self, 'show_relations_view'):
     menu.add_command(label='🕸 عرض في شجرة الملفات المرتبطة', command=lambda fp=p: self.show_relations_view(self.project, focus_file=fp))

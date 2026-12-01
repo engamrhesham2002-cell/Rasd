@@ -155,9 +155,6 @@ class ScanningMixin:
          if self._prewarm_stop.wait(1.0) or self.watch_stop.is_set():
           return
         fp = Path(dirpath) / fn
-        cached = self._cad_cache_path(fp, getattr(self, 'cad_preview_bg', 'dark'))
-        if cached and cached.is_file():
-         continue
         if self.prewarm_cad_preview_file(
          fp,
          stop_check=lambda: self._prewarm_stop.is_set() or self.watch_stop.is_set() or ((time.monotonic() - getattr(self, '_last_user_preview_ts', 0.0)) < 5.0),

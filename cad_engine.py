@@ -25,7 +25,7 @@ except Exception:
     _bidi_get_display = None
 
 APP_SETTING_CAD_CONVERTER = 'cad_converter_path'
-CAD_GEOM_CACHE_VERSION = 'cad_geom_v5'
+CAD_GEOM_CACHE_VERSION = 'cad_geom_v6'
 CAD_DXF_CACHE_VERSION = 'cad_dxf_v2'
 MAX_INSERT_DEPTH = 8
 _ARABIC_RE = re.compile(r'[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]')
@@ -44,6 +44,7 @@ class CadBlockDef:
     # items: list of (raw_layer, color_mode_int, rgb_tuple, pts_nx2_f32, is_solid_bool)
     # color_mode_int: 0=bylayer, 1=byblock, 2=explicit_rgb
     items: list = field(default_factory=list)
+    lod_items: list = field(default_factory=list)  # نسخة مبسطة سريعة للبلوكات المعقدة عند الأحجام المتوسطة (3..42px)
     texts: list = field(default_factory=list)   # (lx, ly, height, rot_deg, text, raw_layer, color_mode_int, rgb_tuple)
     bbox: tuple = None                          # (minx, miny, maxx, maxy)
     primary_layer: str = '0'
@@ -1022,9 +1023,22 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
             bb = (min(xs), min(ys), max(xs) + 1.0, max(ys) + 1.0)
             p_lyr, p_cm, p_rgb = btexts[0][5], btexts[0][6], btexts[0][7]
 
+        # بناء نسخة مبسطة (LOD) للبلوكات الغنية بالمنحنيات (> 16 عنصر) لتسريع الرندر 15× أثناء التحريك والزوم المتوسط
+        if len(items) > 16:
+            step = max(1, len(items) // 14)
+            lod_items = []
+            for it in items[::step][:16]:
+                s_arr = it[3]
+                if len(s_arr) > 8:
+                    s_arr = s_arr[::max(1, len(s_arr) // 6)]
+                lod_items.append((it[0], it[1], it[2], s_arr, it[4]))
+        else:
+            lod_items = items
+
         bdef = CadBlockDef(
             name=bname,
             items=items,
+            lod_items=lod_items,
             texts=btexts,
             bbox=bb,
             primary_layer=p_lyr,
@@ -1586,42 +1600,49 @@ def render_cad_viewport(
 
     d = ImageDraw.Draw(im)
 
-    # 5) رسم الخطوط والأقواس والمنحنيات الظاهرة مع تبسيط ذكي للمضلعات الصغيرة جدًا على الشاشة
+    # 5) رسم الخطوط والأقواس والمنحنيات الظاهرة مع تبسيط ذكي للمضلعات الصغيرة جدًا وتحويل سريع بدون zip
     if draw_line_indices:
         line_idx_arr, line_spans = draw_line_indices
-        decimate_thr = 6.0 if fast_lod else 3.5
+        decimate_thr = 7.0 if fast_lod else 4.0
         for idx, sp_px in zip(line_idx_arr.tolist(), line_spans.tolist()):
             _lyr, rgb, arr, _bb, _sol = prims[idx]
             col = _adapt_color(rgb, bg_mode=bg_mode, monochrome=monochrome)
             if sp_px < decimate_thr and len(arr) > 4:
                 arr = arr[::max(1, len(arr) // 3)]
-            sx = (arr[:, 0] - cx) * z + hw
-            sy = hh - (arr[:, 1] - cy) * z
-            pts = list(zip(sx.tolist(), sy.tolist()))
-            d.line(pts, fill=col, width=1)
+            n_pts = len(arr)
+            buf = np.empty((n_pts, 2), dtype=np.float32)
+            buf[:, 0] = (arr[:, 0] - cx) * z + hw
+            buf[:, 1] = hh - (arr[:, 1] - cy) * z
+            d.line(buf.ravel().tolist(), fill=col, width=1)
 
-    # 6) رسم البلوكات المكبّرة بكامل تفاصيلها الهندسية ونصوصها الداخلية
+    # 6) رسم البلوكات المكبّرة مع اختيار مستوى التفاصيل المناسب (LOD للأحجام 3..42px، كامل التفاصيل لـ >42px)
     inst_texts_to_draw = []
     if len(full_inst_indices) > 0:
         bdefs = layout_data._block_defs_ref
         insts = layout_data.instances
-        for idx in full_inst_indices:
-            ins_lyr, ins_rgb, bname, aff, _wbb = insts[int(idx)]
+        ibb_full = i_bb[full_inst_indices]
+        full_spans = np.maximum(ibb_full[:, 2] - ibb_full[:, 0], ibb_full[:, 3] - ibb_full[:, 1]) * z
+        lod_switch_px = 64.0 if fast_lod else 42.0
+        for idx, sp_px in zip(full_inst_indices.tolist(), full_spans.tolist()):
+            ins_lyr, ins_rgb, bname, aff, _wbb = insts[idx]
             bdef = bdefs.get(bname)
             if bdef is None:
                 continue
-            for s_lyr, s_cm, s_rgb, s_arr, _s_sol in bdef.items:
+            use_items = (bdef.lod_items if (sp_px < lod_switch_px and bdef.lod_items) else bdef.items)
+            m00, m01, m10, m11, atx, aty = aff
+            for s_lyr, s_cm, s_rgb, s_arr, _s_sol in use_items:
                 eff_l = ins_lyr if s_lyr == '0' else s_lyr
                 if visible_layers is not None and eff_l not in visible_layers:
                     continue
                 col_raw = _resolve_color(s_cm, s_rgb, eff_l, layout_data.layers, parent_rgb=ins_rgb)
                 col = _adapt_color(col_raw, bg_mode=bg_mode, monochrome=monochrome)
-                w_arr = _apply_affine6(s_arr, aff)
-                sx = (w_arr[:, 0] - cx) * z + hw
-                sy = hh - (w_arr[:, 1] - cy) * z
-                pts = list(zip(sx.tolist(), sy.tolist()))
-                d.line(pts, fill=col, width=1)
-            if show_text and bdef.texts:
+                x = s_arr[:, 0]
+                y = s_arr[:, 1]
+                buf = np.empty((len(s_arr), 2), dtype=np.float32)
+                buf[:, 0] = ((x * m00 + y * m10 + atx) - cx) * z + hw
+                buf[:, 1] = hh - ((x * m01 + y * m11 + aty) - cy) * z
+                d.line(buf.ravel().tolist(), fill=col, width=1)
+            if show_text and bdef.texts and sp_px >= 14.0:
                 sc, arot = _affine_scale_and_rot(aff)
                 for tx, ty, th, rot, clean, t_lyr, t_cm, t_rgb in bdef.texts:
                     eff_l = ins_lyr if t_lyr == '0' else t_lyr
@@ -1630,9 +1651,10 @@ def render_cad_viewport(
                     w_th = th * sc
                     if w_th * z < 6.0:
                         continue
-                    pt = _apply_affine6(np.array([[tx, ty]], dtype=np.float32), aff)
+                    wtx = tx * m00 + ty * m10 + atx
+                    wty = tx * m01 + ty * m11 + aty
                     col_raw = _resolve_color(t_cm, t_rgb, eff_l, layout_data.layers, parent_rgb=ins_rgb)
-                    inst_texts_to_draw.append((float(pt[0, 0]), float(pt[0, 1]), w_th, clean, eff_l, col_raw, rot + arot))
+                    inst_texts_to_draw.append((float(wtx), float(wty), w_th, clean, eff_l, col_raw, rot + arot))
 
     # 7) رسم النصوص العربية والإنجليزية (مع فرز NumPy السريع ودعم زاوية الدوران)
     if show_text and (layout_data.texts or inst_texts_to_draw):

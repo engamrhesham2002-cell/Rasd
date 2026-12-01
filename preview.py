@@ -159,7 +159,6 @@ class PreviewMixin:
     return
    if not canvas.winfo_exists():
     return
-   canvas.update_idletasks()
    cw=max(260,canvas.winfo_width())
    ch=max(220,canvas.winfo_height())
    cx,cy=cw//2,ch//2-18

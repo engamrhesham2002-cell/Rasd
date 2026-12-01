@@ -294,17 +294,61 @@ class PreviewRenderMixin:
     pass
   return thumb
 
+ def _spawn_cad_prewarm_subprocess(self,p,bg_mode='dark',low_priority=True,timeout=75,proc_attr='bg_prewarm_process',stop_check=None):
+  """يشغّل عامل --prewarm-cad في عملية منفصلة تمامًا (Zero-GIL) لتجهيز المعاينة + كاش العارض التفاعلي."""
+  if getattr(sys,'frozen',False):
+   cmd=[sys.executable,'--prewarm-cad',str(p),str(bg_mode)]
+  else:
+   main_py=Path(__file__).resolve().parent/'main.py'
+   cmd=[sys.executable,str(main_py),'--prewarm-cad',str(p),str(bg_mode)]
+  flags=getattr(subprocess,'CREATE_NO_WINDOW',0)
+  if low_priority:
+   flags|=getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0x00004000)
+  proc=subprocess.Popen(cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=flags)
+  setattr(self,proc_attr,proc)
+  try:
+   deadline=time.monotonic()+float(timeout)
+   while proc.poll() is None:
+    if stop_check and stop_check():
+     try:proc.kill()
+     except OSError:pass
+     return False
+    if time.monotonic()>deadline:
+     try:proc.kill()
+     except OSError:pass
+     return False
+    time.sleep(0.08)
+   return proc.returncode==0
+  finally:
+   if getattr(self,proc_attr,None) is proc:
+    setattr(self,proc_attr,None)
+
  def prewarm_cad_preview_file(self,p,stop_check=None):
-  """يُجهّز معاينة ملف CAD في الخلفية بأولوية منخفضة ويحفظها في الكاش لتظهر لاحقًا فورًا."""
+  """يُجهّز معاينة ملف CAD + كاش العارض التفاعلي في عملية خلفية منفصلة بأولوية منخفضة بدون تجميد الواجهة."""
   p=Path(p)
   if not p.is_file():return False
   bg_mode=getattr(self,'cad_preview_bg','dark')
   cached=self._cad_cache_path(p,bg_mode)
-  if cached and cached.is_file():return False
+  if cached and cached.is_file():
+   # للملفات المتوسطة: نتحقق أيضًا من وجود كاش العارض التفاعلي؛ إن لم يوجد نجهّزه بهدوء
+   try:
+    if p.suffix.lower()!='.dwg' or p.stat().st_size>MAX_DWG_VECTOR_PREVIEW_BYTES:
+     return False
+    import cad_engine as ce
+    kind,_exe=ce.find_dwg_converter()
+    if not kind:return False
+    st=p.stat()
+    dxf_dir=LOG/'.preview_cache'/'cad_dxf'
+    k2=hashlib.sha1(f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|{kind}|{ce.CAD_DXF_CACHE_VERSION}'.encode('utf-8')).hexdigest()
+    dxf_c=dxf_dir/f'{k2}.dxf'
+    if dxf_c.is_file():
+     gpath=ce._geom_cache_path(dxf_c)
+     if gpath and gpath.is_file():return False
+   except Exception:
+    return False
   if stop_check and stop_check():return False
   try:
-   self._cad_preview(p,token=None,low_priority=True,stop_check=stop_check)
-   return True
+   return self._spawn_cad_prewarm_subprocess(p,bg_mode=bg_mode,low_priority=True,timeout=90,proc_attr='bg_prewarm_process',stop_check=stop_check)
   except Exception:
    return False
 
@@ -347,54 +391,17 @@ class PreviewRenderMixin:
      self.previewq.put(('image',token,quick_framed,meta+f'\n{RLM}{quick_note}',None,quick_note))
     except Exception:pass
 
-  # المرحلة الثانية: الرسم الهندسي الكامل عبر cad_engine (يدعم DXF مباشرة وDWG عند توفر ODA / AutoCAD)
-  try:
-   import cad_engine as ce
-   if ext=='.dxf':
-    if file_size>MAX_DXF_BYTES:
-     return self.make_card(p.name,'DXF كبير الحجم',f'حجم الملف {sizefmt(file_size)} أكبر من حد المعاينة الجانبية؛ افتح «عارض CAD التفاعلي» لعرضه.'),'ملف DXF كبير جدًا — افتح عارض CAD التفاعلي'
+  # المرحلة الثانية: تشغيل عامل --prewarm-cad في عملية منفصلة تمامًا (Zero-GIL) لتوليد المعاينة وكاش العارض التفاعلي معًا
+  if not _is_cancelled() and ext in ('.dwg','.dxf') and (ext=='.dwg' or file_size<=MAX_DXF_BYTES):
+   try:
+    ok=self._spawn_cad_prewarm_subprocess(p,bg_mode=bg_mode,low_priority=low_priority,timeout=75,proc_attr='cad_preview_process',stop_check=_is_cancelled)
     if _is_cancelled():
      return self.make_card(p.name,'CAD','تم إلغاء المعاينة'),'تم إلغاء المعاينة'
-    doc=ce.load_cad_document(p,source_kind='dxf',include_paperspace=False,cancel_check=_is_cancelled)
-    if _is_cancelled():
-     return self.make_card(p.name,'CAD','تم إلغاء المعاينة'),'تم إلغاء المعاينة'
-    ldata=doc.layouts[doc.layout_order[0]]
-    vis={k for k,v in ldata.layers.items() if v.get('on',True)} or set(ldata.layers.keys())
-    center,zoom=ce.fit_zoom_and_center(ldata.extents,840,620)
-    raw_im=ce.render_cad_viewport(ldata,840,620,center,zoom,visible_layers=vis,bg_mode=bg_mode)
-    total_e=getattr(ldata,'total_entities',0) or len(ldata.primitives)
-    framed=self.frame_image(raw_im,f'معاينة CAD هندسية ({len(ldata.layers)} طبقة)')
-    if cached:
-     try:framed.save(cached,'PNG')
-     except Exception:pass
-    return framed,f'معاينة هندسية ({total_e:,} عنصر · {len(ldata.layers)} طبقة) — اضغط «عارض CAD التفاعلي» للتكبير والقياس'
-   elif ext=='.dwg':
-    if _is_cancelled():
-     return self.make_card(p.name,'CAD','تم إلغاء المعاينة'),'تم إلغاء المعاينة'
-    def _track_proc(proc):
-     if token is not None:
-      self.cad_preview_process=proc
-     else:
-      self.bg_prewarm_process=proc
-    conv_dxf,conv_kind,_=ce.convert_dwg_to_dxf_cached(p,proc_callback=_track_proc,low_priority=low_priority)
-    if _is_cancelled():
-     return self.make_card(p.name,'CAD','تم إلغاء المعاينة'),'تم إلغاء المعاينة'
-    if conv_dxf:
-     doc=ce.load_cad_document(conv_dxf,source_kind='dwg_dxf',converter_kind=conv_kind,include_paperspace=False,cancel_check=_is_cancelled)
-     if _is_cancelled():
-      return self.make_card(p.name,'CAD','تم إلغاء المعاينة'),'تم إلغاء المعاينة'
-     ldata=doc.layouts[doc.layout_order[0]]
-     vis={k for k,v in ldata.layers.items() if v.get('on',True)} or set(ldata.layers.keys())
-     center,zoom=ce.fit_zoom_and_center(ldata.extents,840,620)
-     raw_im=ce.render_cad_viewport(ldata,840,620,center,zoom,visible_layers=vis,bg_mode=bg_mode)
-     total_e=getattr(ldata,'total_entities',0) or len(ldata.primitives)
-     framed=self.frame_image(raw_im,f'معاينة CAD هندسية ({conv_kind.upper()} · {len(ldata.layers)} طبقة)')
-     if cached:
-      try:framed.save(cached,'PNG')
-      except Exception:pass
-     return framed,f'معاينة هندسية كاملة ({conv_kind.upper()}) — {total_e:,} عنصر · {len(ldata.layers)} طبقة'
-  except Exception:
-   pass
+    if ok and cached and cached.is_file():
+     with Image.open(cached) as im:
+      return im.convert('RGB').copy(),'معاينة هندسية كاملة جاهزة — اضغط «عارض CAD التفاعلي» للتكبير والقياس'
+   except Exception:
+    pass
 
   if _is_cancelled():
    return self.make_card(p.name,'CAD','تم إلغاء المعاينة'),'تم إلغاء المعاينة'

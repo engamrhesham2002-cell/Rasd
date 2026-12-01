@@ -282,6 +282,8 @@ class CadViewerMixin:
             else:
                 status_var.set(coord_txt)
 
+        OVERSCAN = 200  # هامش رسم إضافي حول الشاشة لسلاسة التحريك (Pan) بدون أي فراغات سوداء
+
         def _scene_style_key():
             return (
                 st['layout_name'],
@@ -291,12 +293,12 @@ class CadViewerMixin:
                 st['show_text'],
             )
 
-        def _apply_canvas_image(img):
+        def _apply_canvas_image(img, offset_xy=(0, 0)):
             if st['closed'] or not canvas.winfo_exists():
                 return
             canvas.delete('all')
             st['photo'] = ImageTk.PhotoImage(img)
-            st['img_item'] = canvas.create_image(0, 0, image=st['photo'], anchor='nw')
+            st['img_item'] = canvas.create_image(offset_xy[0], offset_xy[1], image=st['photo'], anchor='nw')
             _draw_overlays()
             _update_status()
 
@@ -324,18 +326,20 @@ class CadViewerMixin:
                 resample=Image.Resampling.NEAREST,
                 fillcolor=bg_rgb,
             )
-            _apply_canvas_image(preview_im)
+            _apply_canvas_image(preview_im, offset_xy=(0, 0))
 
         def _launch_render_task(req):
             tok, ldata, cw, ch, center, zoom, vis_copy, bg_mode, mono, show_txt, skey, fast_lod = req
             st['render_running'] = True
+            bw = cw + OVERSCAN * 2
+            bh = ch + OVERSCAN * 2
 
             def _worker():
                 img = None
                 try:
                     if not st['closed'] and tok == st['render_token']:
                         img = ce.render_cad_viewport(
-                            ldata, cw, ch, center, zoom,
+                            ldata, bw, bh, center, zoom,
                             visible_layers=vis_copy,
                             bg_mode=bg_mode,
                             monochrome=mono,
@@ -344,7 +348,7 @@ class CadViewerMixin:
                         )
                 except Exception:
                     img = None
-                render_q.put((tok, img, center, zoom, skey))
+                render_q.put((tok, img, center, zoom, skey, (-OVERSCAN, -OVERSCAN)))
 
             render_executor.submit(_worker)
 
@@ -972,7 +976,7 @@ class CadViewerMixin:
                     win.after_cancel(st['wheel_job'])
                 except tk.TclError:
                     pass
-            st['wheel_job'] = win.after(95, _render_scene)
+            st['wheel_job'] = win.after(55, _render_scene)
             return 'break'
 
         def _on_configure(_e):
@@ -1013,14 +1017,14 @@ class CadViewerMixin:
                 return
             try:
                 while True:
-                    tok, img, r_center, r_zoom, skey = render_q.get_nowait()
+                    tok, img, r_center, r_zoom, skey, off_xy = render_q.get_nowait()
                     st['render_running'] = False
                     if img is not None and tok == st['render_token']:
                         st['rendered_img'] = img
                         st['rendered_center'] = r_center
                         st['rendered_zoom'] = r_zoom
                         st['rendered_key'] = skey
-                        _apply_canvas_image(img)
+                        _apply_canvas_image(img, offset_xy=off_xy)
                     if st['render_pending'] is not None:
                         next_req = st['render_pending']
                         st['render_pending'] = None

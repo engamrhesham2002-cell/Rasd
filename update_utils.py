@@ -237,9 +237,16 @@ while ($AppPid -gt 0) {
     $running = Get-Process -Id $AppPid -ErrorAction SilentlyContinue
     if (-not $running) { break }
     if ((Get-Date) -gt $deadline) { break }
-    Start-Sleep -Milliseconds 400
+    Start-Sleep -Milliseconds 350
 }
-Start-Sleep -Milliseconds 900
+# Also stop any remaining Rasd tray/prewarmer instances so Rasd.exe is never locked
+for ($i = 0; $i -lt 10; $i++) {
+    $left = Get-Process -Name 'Rasd' -ErrorAction SilentlyContinue
+    if (-not $left) { break }
+    $left | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 350
+}
+Start-Sleep -Milliseconds 700
 
 # Silent install; fall back to the regular installer UI if silent start fails
 $started = $false

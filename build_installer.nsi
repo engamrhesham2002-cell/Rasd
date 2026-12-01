@@ -112,11 +112,31 @@ FunctionEnd
 Section "MainSection" SEC01
   SetShellVarContext current
 
-  ; Make sure a running copy does not block file replacement
-  nsExec::Exec 'taskkill /F /IM ${APP_EXE}'
-  Sleep 800
+  ; Make sure all running copies & child processes (Tray / prewarmer) exit before file replacement
+  nsExec::Exec 'taskkill /F /T /IM ${APP_EXE}'
+  Sleep 1200
 
   SetOutPath "$INSTDIR"
+  Delete "$INSTDIR\${APP_EXE}.old"
+
+  ; Guarantee Rasd.exe is replaced (never silently skipped if Windows briefly holds a handle)
+  StrCpy $R9 0
+  retry_del_exe:
+    IfFileExists "$INSTDIR\${APP_EXE}" 0 exe_cleared
+    ClearErrors
+    Delete "$INSTDIR\${APP_EXE}"
+    IfFileExists "$INSTDIR\${APP_EXE}" 0 exe_cleared
+    IntOp $R9 $R9 + 1
+    IntCmp $R9 6 rename_locked_exe 0 rename_locked_exe
+    nsExec::Exec 'taskkill /F /T /IM ${APP_EXE}'
+    Sleep 500
+    Goto retry_del_exe
+  rename_locked_exe:
+    Rename "$INSTDIR\${APP_EXE}" "$INSTDIR\${APP_EXE}.old"
+    Delete /REBOOTOK "$INSTDIR\${APP_EXE}.old"
+  exe_cleared:
+
+  SetOverwrite on
   ; Whole PyInstaller output folder (Rasd.exe + _internal)
   File /r "${ROOT}\dist\Rasd\*"
 
@@ -143,8 +163,8 @@ SectionEnd
 Section "Uninstall"
   SetShellVarContext current
 
-  nsExec::Exec 'taskkill /F /IM ${APP_EXE}'
-  Sleep 800
+  nsExec::Exec 'taskkill /F /T /IM ${APP_EXE}'
+  Sleep 1000
 
   ; Program files only. Projects/settings in %LOCALAPPDATA%\Rasd are kept.
   RMDir /r "$INSTDIR"

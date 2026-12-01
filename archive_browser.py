@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from common import *
+from storage import *
 
 ARCHIVE_EXTENSIONS = frozenset({
     '.zip', '.rar', '.7z', '.tar', '.tgz', '.gz', '.bz2', '.xz',
@@ -498,11 +499,33 @@ class ArchiveBrowserMixin:
         tk.Button(foot, text=RLM + '📦 فك الضغط بالكامل...', command=_extract_all, bg=BG_VOID, fg=ACCENT_AMBER,
                   relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=10, pady=4, cursor='hand2').pack(side='left', padx=4, pady=4)
 
-        try:
-            state['entries'] = list_archive_entries(p)
-            _populate()
-        except Exception as err:
-            status_var.set(f'تعذر قراءة الأرشيف: {err}')
+        load_q = queue.Queue()
+
+        def _poll_archive():
+            if not win.winfo_exists():
+                return
+            try:
+                while True:
+                    ok, payload = load_q.get_nowait()
+                    if ok:
+                        state['entries'] = payload
+                        _populate()
+                    else:
+                        status_var.set(f'تعذر قراءة الأرشيف: {payload}')
+            except queue.Empty:
+                pass
+            if win.winfo_exists():
+                win.after(50, _poll_archive)
+
+        def _load_worker():
+            try:
+                ents = list_archive_entries(p)
+                load_q.put((True, ents))
+            except Exception as err:
+                load_q.put((False, str(err)))
+
+        win.after(20, _poll_archive)
+        threading.Thread(target=_load_worker, daemon=True).start()
 
         win.focus_force()
         return win

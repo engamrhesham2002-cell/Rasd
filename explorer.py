@@ -75,12 +75,14 @@ class ExplorerMixin(ExplorerActivityMixin):
   self.preview_related_canvas.bind('<Shift-MouseWheel>', _scroll_related_strip)
 
   controls=tk.Frame(self.preview_area,bg=BG_PANEL);controls.grid(row=4,column=0,sticky='ew',padx=8,pady=(0,8))
-  ttk.Button(controls,text='−',width=3,command=lambda:self.zoom_preview(-.15)).pack(side='left');ttk.Button(controls,text='＋',width=3,command=lambda:self.zoom_preview(.15)).pack(side='left')
+  self.preview_zoom_out_btn=ttk.Button(controls,text='−',width=3,command=lambda:self.zoom_preview(-.15))
+  self.preview_zoom_in_btn=ttk.Button(controls,text='＋',width=3,command=lambda:self.zoom_preview(.15))
   self.preview_print_btn=tk.Button(controls,text=RLM+'🖨 طباعة',command=lambda:self.open_quick_print(paths=getattr(self,'preview_current_path',None)),bg=BG_HEADER,fg=ACCENT_MATRIX,activebackground=ACCENT_MATRIX,activeforeground=BG_VOID,disabledforeground=FG_MUTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=3,cursor='hand2',state='disabled')
-  self.preview_print_btn.pack(side='left',padx=(6,0))
-  self.preview_cad_btn=tk.Button(controls,text=RLM+'[🔍 عارض CAD التفاعلي]',command=lambda:self.open_cad_viewer(Path(self.preview_current_path)) if getattr(self,'preview_current_path',None) and hasattr(self,'open_cad_viewer') else None,bg=BG_HEADER,fg=FG_MUTED,activebackground=ACCENT_CYAN,activeforeground=BG_VOID,disabledforeground=FG_MUTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=7,pady=3,cursor='hand2',state='disabled')
-  self.preview_cad_btn.pack(side='left',padx=(4,0))
-  ttk.Button(controls,text=RLM+'◀ صفحة',command=lambda:self.change_pdf_page(-1)).pack(side='right',padx=2);ttk.Button(controls,text=RLM+'صفحة ▶',command=lambda:self.change_pdf_page(1)).pack(side='right',padx=2)
+  self.preview_cad_btn=tk.Button(controls,text=RLM+'[🔍 عارض CAD التفاعلي]',command=lambda:self.open_cad_viewer(Path(self.preview_current_path)) if getattr(self,'preview_current_path',None) and hasattr(self,'open_cad_viewer') else None,bg=BG_SELECTED,fg=ACCENT_CYAN,activebackground=ACCENT_CYAN,activeforeground=BG_VOID,disabledforeground=FG_MUTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=7,pady=3,cursor='hand2')
+  self.preview_archive_btn=tk.Button(controls,text=RLM+'[📦 تصفح الأرشيف]',command=lambda:self.open_archive_viewer(Path(self.preview_current_path)) if getattr(self,'preview_current_path',None) and hasattr(self,'open_archive_viewer') else None,bg=BG_SELECTED,fg=ACCENT_AMBER,activebackground=ACCENT_AMBER,activeforeground=BG_VOID,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=7,pady=3,cursor='hand2')
+  self.preview_page_prev_btn=ttk.Button(controls,text=RLM+'◀ صفحة',command=lambda:self.change_pdf_page(-1))
+  self.preview_page_next_btn=ttk.Button(controls,text=RLM+'صفحة ▶',command=lambda:self.change_pdf_page(1))
+  self._sync_preview_print_btn(None)
   
   # === المنطقة الوسطى (Center Grid) ===
   self.center=tk.Frame(self.explorer_page,bg=BG_VOID);self.center.grid(row=0,column=1,sticky='nsew');self.center.grid_rowconfigure(5,weight=1);self.center.grid_columnconfigure(0,weight=1)

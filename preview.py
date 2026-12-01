@@ -6,28 +6,53 @@ import print_engine as pe
 
 class PreviewMixin:
  def _sync_preview_print_btn(self, path=None):
-  printable = bool(path and pe.is_printable_file(path))
-  state = 'normal' if printable else 'disabled'
-  for attr in ('preview_print_btn', 'search_preview_print_btn'):
+  p = Path(path) if path else None
+  is_file = bool(p and p.is_file())
+  ext = p.suffix.lower() if is_file else ''
+
+  is_cad = ext in ('.dwg', '.dxf')
+  is_video = ext in ('.mp4', '.mkv', '.avi', '.mov', '.wmv', '.webm', '.flv', '.m4v', '.3gp', '.ts', '.mpg', '.mpeg', '.ogv', '.mts', '.m2ts')
+  is_archive = ext in ('.zip', '.rar', '.7z', '.tar', '.tgz', '.gz', '.bz2', '.xz')
+  is_paged = ext in ('.pdf', '.docx', '.doc', '.rtf', '.xlsx', '.xlsm', '.xltx', '.xltm', '.xls', '.xlsb', '.csv')
+  is_zoomable_img = ext in ('.png', '.jpg', '.jpeg', '.bmp', '.gif', '.tif', '.tiff', '.txt', '.md', '.py', '.json', '.xml', '.ini', '.log', '.lsp')
+  printable = bool(is_file and not is_video and not is_archive and not is_cad and pe.is_printable_file(p))
+
+  show_zoom = bool(is_file and not is_video and not is_archive and (is_cad or is_paged or is_zoomable_img))
+  show_pages = bool(is_file and is_paged)
+
+  def _pack_or_hide(attr, visible, **pack_kw):
    btn = getattr(self, attr, None)
-   if btn is not None:
+   if btn is None:
+    return
+   try:
+    if not btn.winfo_exists():
+     return
+    if visible:
+     if not btn.winfo_manager():
+      btn.pack(**pack_kw)
+    else:
+     if btn.winfo_manager():
+      btn.pack_forget()
+   except tk.TclError:
+    pass
+
+  for prefix in ('preview', 'search_preview'):
+   _pack_or_hide(f'{prefix}_zoom_out_btn', show_zoom, side='left')
+   _pack_or_hide(f'{prefix}_zoom_in_btn', show_zoom, side='left')
+   pbtn = getattr(self, f'{prefix}_print_btn', None)
+   if pbtn is not None:
     try:
-     if btn.winfo_exists():
-      btn.configure(state=state, bg=BG_SELECTED if printable else BG_HEADER,
-                    fg=ACCENT_MATRIX if printable else FG_MUTED)
+     if pbtn.winfo_exists():
+      pbtn.configure(state='normal' if printable else 'disabled',
+                     bg=BG_SELECTED if printable else BG_HEADER,
+                     fg=ACCENT_MATRIX if printable else FG_MUTED)
     except tk.TclError:
      pass
-  is_cad = bool(path and Path(path).suffix.lower() in ('.dwg', '.dxf'))
-  cad_state = 'normal' if is_cad else 'disabled'
-  for attr in ('preview_cad_btn', 'search_preview_cad_btn'):
-   btn = getattr(self, attr, None)
-   if btn is not None:
-    try:
-     if btn.winfo_exists():
-      btn.configure(state=cad_state, bg=BG_SELECTED if is_cad else BG_HEADER,
-                    fg=ACCENT_CYAN if is_cad else FG_MUTED)
-    except tk.TclError:
-     pass
+   _pack_or_hide(f'{prefix}_print_btn', printable, side='left', padx=(6, 0))
+   _pack_or_hide(f'{prefix}_cad_btn', is_cad, side='left', padx=(4, 0))
+   _pack_or_hide(f'{prefix}_archive_btn', is_archive, side='left', padx=(4, 0))
+   _pack_or_hide(f'{prefix}_page_prev_btn', show_pages, side='right', padx=2)
+   _pack_or_hide(f'{prefix}_page_next_btn', show_pages, side='right', padx=2)
  def _rtl_lines(self, lines):
   out = []
   for line in lines:

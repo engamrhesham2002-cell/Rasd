@@ -1532,6 +1532,7 @@ EN.update({
     '📂 فتح المحدد': '📂 Open Selected',
     '📤 استخراج المحدد...': '📤 Extract Selected...',
     '📦 فك الضغط بالكامل...': '📦 Extract All...',
+    '[📦 تصفح الأرشيف]': '[📦 Browse Archive]',
 })
 
 PHRASES.extend([

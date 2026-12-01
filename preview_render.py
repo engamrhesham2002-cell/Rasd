@@ -9,7 +9,8 @@ MAX_PDF_PIXEL_SIDE = 1600        # أقصى طول/عرض لبكسلات صفح�
 MAX_PDF_PIXELS = 4_000_000       # أقصى عدد بكسلات لصفحة PDF
 MAX_IMAGE_PREVIEW_PIXELS = 40_000_000
 MAX_EMBEDDED_IMAGE_PIXELS = 24_000_000
-MAX_DWG_SCAN_BYTES = 32 * 1024 * 1024
+MAX_DWG_SCAN_BYTES = 8 * 1024 * 1024
+MAX_DWG_VECTOR_PREVIEW_BYTES = 35 * 1024 * 1024
 MAX_DWG_PLOT_BYTES = 80 * 1024 * 1024
 MAX_DXF_BYTES = 120 * 1024 * 1024
 
@@ -193,7 +194,7 @@ class PreviewRenderMixin:
     txt=p.read_text(encoding='utf-8',errors='replace').splitlines()[:22]
     self.previewq.put(('image',token,self._text_image(p.name,f'معاينة ملف نصي ({ext})',txt or ['الملف فارغ.']),meta,key,''));return
    if ext in ('.dwg','.dxf'):
-    img,note=self._cad_preview(p,token)
+    img,note=self._cad_preview(p,token,meta=meta,key=key)
     if token != getattr(self,'preview_token',0):return
     self.previewq.put(('image',token,img,meta+f'\n{RLM}{note}',key,note));return
    self.previewq.put(('image',token,self.make_card(p.name,classify(ext),'المعاينة المباشرة غير متاحة لهذا الامتداد؛ انقر مرتين لفتح الملف.'),meta,key,''))
@@ -257,24 +258,106 @@ class PreviewRenderMixin:
   d.rectangle((0,0,759,539),outline=(28,42,56),width=1)
   return im
 
- def _cad_preview(self,p,token=None):
+ def _cad_cache_path(self,p,bg_mode='dark'):
+  try:
+   st=p.stat();cache_dir=LOG/'.preview_cache';cache_dir.mkdir(exist_ok=True)
+   cache_key=hashlib.sha1(f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|{bg_mode}|cad_v4'.encode('utf-8')).hexdigest()
+   return cache_dir/f'{cache_key}.png'
+  except Exception:
+   return None
+
+ def _fast_dwg_thumbnail(self,p):
+  """يستخرج صورة معاينة فورية لملف DWG في أقل من 0.15 ثانية (حتى للملفات الضخمة بحجم 1 جيجا)."""
+  thumb=None
+  try:
+   thumb=self._windows_shell_thumbnail(p,1024)
+  except Exception:
+   thumb=None
+  if thumb is None:
+   try:
+    with p.open('rb') as fh:data=fh.read(4*1024*1024)
+    for sig in (b'\x89PNG\r\n\x1a\n',b'\xff\xd8\xff'):
+     idx=data.find(sig)
+     if idx!=-1:
+      thumb=self._fit_embedded_image(data[idx:idx+1_500_000],32)
+      if thumb is not None:break
+   except Exception:
+    thumb=None
+  if thumb is not None and max(thumb.size)<620:
+   scale=min(3.0,680.0/max(1,max(thumb.size)))
+   nw,nh=max(64,int(thumb.width*scale)),max(64,int(thumb.height*scale))
+   thumb=thumb.resize((nw,nh),Image.Resampling.LANCZOS)
+   try:
+    from PIL import ImageFilter
+    thumb=thumb.filter(ImageFilter.UnsharpMask(radius=1.0,percent=115,threshold=3))
+   except Exception:
+    pass
+  return thumb
+
+ def prewarm_cad_preview_file(self,p,stop_check=None):
+  """يُجهّز معاينة ملف CAD في الخلفية بأولوية منخفضة ويحفظها في الكاش لتظهر لاحقًا فورًا."""
+  p=Path(p)
+  if not p.is_file():return False
+  bg_mode=getattr(self,'cad_preview_bg','dark')
+  cached=self._cad_cache_path(p,bg_mode)
+  if cached and cached.is_file():return False
+  if stop_check and stop_check():return False
+  try:
+   self._cad_preview(p,token=None,low_priority=True,stop_check=stop_check)
+   return True
+  except Exception:
+   return False
+
+ def _cad_preview(self,p,token=None,meta=None,key=None,low_priority=False,stop_check=None):
   ext=p.suffix.lower()
   bg_mode=getattr(self,'cad_preview_bg','dark')
-  try:
-   st=p.stat();cache_dir=LOG/'.preview_cache';cache_dir.mkdir(exist_ok=True);cache_key=hashlib.sha1(f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|{bg_mode}|cad_v3'.encode('utf-8')).hexdigest();cached=cache_dir/f'{cache_key}.png'
-   if cached.is_file():
+  cached=self._cad_cache_path(p,bg_mode)
+  if cached and cached.is_file():
+   try:
     with Image.open(cached) as im:return im.convert('RGB').copy(),'معاينة CAD جاهزة من الذاكرة السريعة'
-  except Exception:cached=None
+   except Exception:pass
 
-  # محاولة الرسم الهندسي الكامل عبر cad_engine (يدعم DXF مباشرة وDWG عند توفر ODA / AutoCAD)
+  def _is_cancelled():
+   if stop_check and stop_check():return True
+   if token is not None and token != getattr(self,'preview_token',0):return True
+   return False
+
+  try:file_size=p.stat().st_size
+  except OSError:file_size=0
+
+  # للملفات الضخمة جدًا (> 35 ميجا مثل لوحات BIND بـ 70–976 ميجا): معاينة فورية خلال < 0.2 ثانية بدون تجميد الجهاز!
+  if ext=='.dwg' and file_size>MAX_DWG_VECTOR_PREVIEW_BYTES:
+   fast_thumb=self._fast_dwg_thumbnail(p)
+   if fast_thumb is not None:
+    caption=f'معاينة فورية للوحة ضخمة ({sizefmt(file_size)})'
+    framed=self.frame_image(fast_thumb,caption)
+    if cached:
+     try:framed.save(cached,'PNG')
+     except Exception:pass
+    return framed,f'معاينة فورية ({sizefmt(file_size)}) — اضغط «عارض CAD التفاعلي» للتفاصيل الكاملة'
+
+  # المرحلة الأولى (للملفات المتوسطة والصغيرة عند نقر المستخدم): عرض المعاينة السريعة خلال 0.05 ثانية فورًا
+  # ريثما يكتمل الرسم الفيكتوري الكامل في الخلفية!
+  if ext=='.dwg' and token is not None and meta is not None and not _is_cancelled():
+   fast_thumb=self._fast_dwg_thumbnail(p)
+   if fast_thumb is not None and not _is_cancelled():
+    quick_note='معاينة سريعة — جارٍ تحسين دقة الرسم الهندسي...'
+    quick_framed=self.frame_image(fast_thumb,quick_note)
+    try:
+     self.previewq.put(('image',token,quick_framed,meta+f'\n{RLM}{quick_note}',None,quick_note))
+    except Exception:pass
+
+  # المرحلة الثانية: الرسم الهندسي الكامل عبر cad_engine (يدعم DXF مباشرة وDWG عند توفر ODA / AutoCAD)
   try:
    import cad_engine as ce
    if ext=='.dxf':
-    try:dxf_size=p.stat().st_size
-    except OSError:dxf_size=0
-    if dxf_size>MAX_DXF_BYTES:
-     return self.make_card(p.name,'DXF كبير الحجم',f'حجم الملف {sizefmt(dxf_size)} أكبر من حد المعاينة الجانبية؛ افتح «عارض CAD التفاعلي» لعرضه.'),'ملف DXF كبير جدًا — افتح عارض CAD التفاعلي'
-    doc=ce.load_cad_document(p,source_kind='dxf',include_paperspace=False)
+    if file_size>MAX_DXF_BYTES:
+     return self.make_card(p.name,'DXF كبير الحجم',f'حجم الملف {sizefmt(file_size)} أكبر من حد المعاينة الجانبية؛ افتح «عارض CAD التفاعلي» لعرضه.'),'ملف DXF كبير جدًا — افتح عارض CAD التفاعلي'
+    if _is_cancelled():
+     return self.make_card(p.name,'CAD','تم إلغاء المعاينة'),'تم إلغاء المعاينة'
+    doc=ce.load_cad_document(p,source_kind='dxf',include_paperspace=False,cancel_check=_is_cancelled)
+    if _is_cancelled():
+     return self.make_card(p.name,'CAD','تم إلغاء المعاينة'),'تم إلغاء المعاينة'
     ldata=doc.layouts[doc.layout_order[0]]
     vis={k for k,v in ldata.layers.items() if v.get('on',True)} or set(ldata.layers.keys())
     center,zoom=ce.fit_zoom_and_center(ldata.extents,840,620)
@@ -286,11 +369,20 @@ class PreviewRenderMixin:
      except Exception:pass
     return framed,f'معاينة هندسية ({total_e:,} عنصر · {len(ldata.layers)} طبقة) — اضغط «عارض CAD التفاعلي» للتكبير والقياس'
    elif ext=='.dwg':
-    conv_dxf,conv_kind,_=ce.convert_dwg_to_dxf_cached(p)
-    if token is not None and token != getattr(self,'preview_token',0):
+    if _is_cancelled():
+     return self.make_card(p.name,'CAD','تم إلغاء المعاينة'),'تم إلغاء المعاينة'
+    def _track_proc(proc):
+     if token is not None:
+      self.cad_preview_process=proc
+     else:
+      self.bg_prewarm_process=proc
+    conv_dxf,conv_kind,_=ce.convert_dwg_to_dxf_cached(p,proc_callback=_track_proc,low_priority=low_priority)
+    if _is_cancelled():
      return self.make_card(p.name,'CAD','تم إلغاء المعاينة'),'تم إلغاء المعاينة'
     if conv_dxf:
-     doc=ce.load_cad_document(conv_dxf,source_kind='dwg_dxf',converter_kind=conv_kind,include_paperspace=False)
+     doc=ce.load_cad_document(conv_dxf,source_kind='dwg_dxf',converter_kind=conv_kind,include_paperspace=False,cancel_check=_is_cancelled)
+     if _is_cancelled():
+      return self.make_card(p.name,'CAD','تم إلغاء المعاينة'),'تم إلغاء المعاينة'
      ldata=doc.layouts[doc.layout_order[0]]
      vis={k for k,v in ldata.layers.items() if v.get('on',True)} or set(ldata.layers.keys())
      center,zoom=ce.fit_zoom_and_center(ldata.extents,840,620)
@@ -304,10 +396,12 @@ class PreviewRenderMixin:
   except Exception:
    pass
 
+  if _is_cancelled():
+   return self.make_card(p.name,'CAD','تم إلغاء المعاينة'),'تم إلغاء المعاينة'
   thumb,note=self._extract_dwg_thumbnail(p,token)
   if thumb:
    framed=self.frame_image(thumb,note)
-   if cached and 'AutoCAD' in note:
+   if cached and ('AutoCAD' in note or 'مضمنة' in note or 'Windows' in note):
     try:framed.save(cached,'PNG')
     except Exception:pass
    return framed,note

@@ -221,7 +221,11 @@ def save_dwg_converter_path(exe_path):
     return val
 
 
-def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=60):
+class CadLoadCancelled(Exception):
+    """يُرفع عند إلغاء قراءة اللوحة لأن المستخدم انتقل إلى ملف آخر."""
+
+
+def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=60, proc_callback=None, low_priority=False):
     """يحوّل ملف DWG إلى DXF في الكاش (دون أي تعديل على الملف الأصلي)، ويعيد (dxf_path, kind, error_reason)."""
     p = Path(dwg_path)
     if not p.is_file():
@@ -265,10 +269,38 @@ def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=60):
 
     workdir = Path(tempfile.mkdtemp(prefix='rasd_dwg2dxf_'))
     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    if low_priority:
+        flags |= getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0x00004000)
     env = os.environ.copy()
     # إضافة مجلد اللوحة الأصلي لمسار البحث عن المراجع الخارجية (XREFs) للقراءة فقط دون لمس الملف الأصلي
     orig_dir = str(p.parent)
     env['ACAD'] = orig_dir + (';' + env['ACAD'] if env.get('ACAD') else '')
+
+    def _run_managed(cmd):
+        proc = subprocess.Popen(
+            cmd, cwd=str(workdir), env=env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=flags,
+        )
+        if proc_callback:
+            try:
+                proc_callback(proc)
+            except Exception:
+                pass
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            raise
+        finally:
+            if proc_callback:
+                try:
+                    proc_callback(None)
+                except Exception:
+                    pass
 
     try:
         if kind == 'oda':
@@ -279,8 +311,7 @@ def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=60):
             src = in_dir / 'input.dwg'
             shutil.copy2(p, src)
             cmd = [str(exe), str(in_dir), str(out_dir), 'ACAD2018', 'DXF', '0', '1', src.name]
-            subprocess.run(cmd, cwd=str(workdir), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=timeout, creationflags=flags, check=False)
+            _run_managed(cmd)
             produced = out_dir / 'input.dxf'
             if not produced.is_file():
                 dxf_cands = list(out_dir.glob('*.dxf'))
@@ -290,18 +321,15 @@ def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=60):
             produced = workdir / 'output.dxf'
             scr = workdir / 'to_dxf.scr'
             shutil.copy2(p, src)
-            dxf_str = str(produced).replace('\\', '/')
-            scr.write_text(f'FILEDIA 0\nCMDDIA 0\n_.DXFOUT "{dxf_str}" 16\n_.QUIT _Y\n', encoding='utf-8')
+            scr.write_text('FILEDIA 0\nCMDDIA 0\n_.DXFOUT "output.dxf" 16\n_.QUIT _Y\n', encoding='ascii')
             cmd = [str(exe), '/i', str(src), '/s', str(scr), '/l', 'en-US']
-            subprocess.run(cmd, cwd=str(workdir), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=timeout, creationflags=flags, check=False)
+            _run_managed(cmd)
         else:  # libredwg
             src = workdir / 'input.dwg'
             produced = workdir / 'output.dxf'
             shutil.copy2(p, src)
             cmd = [str(exe), '-o', str(produced), str(src)]
-            subprocess.run(cmd, cwd=str(workdir), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=timeout, creationflags=flags, check=False)
+            _run_managed(cmd)
 
         if produced.is_file() and produced.stat().st_size > 100:
             shutil.copy2(produced, cached_dxf)
@@ -833,7 +861,7 @@ def _geom_cache_path(p):
         return None
 
 
-def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True, include_paperspace=True):
+def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True, include_paperspace=True, cancel_check=None):
     """يقرأ ملف DXF (أو DXF محوّل من DWG) ويعيد CadDocument فائق السرعة والدقة."""
     import ezdxf
     from ezdxf import path as ezpath
@@ -1068,7 +1096,11 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
     def collect_entities(entities, layers_dict, primitives, instances, texts, viewports, is_paperspace=False,
                          depth=0, parent_layer=None, parent_rgb=None, parent_aff=None):
         vp_seen = 0
+        ent_tick = 0
         for e in entities:
+            ent_tick += 1
+            if cancel_check and (ent_tick & 255) == 0 and cancel_check():
+                raise CadLoadCancelled()
             if getattr(e.dxf, 'invisible', 0):
                 continue
             try:

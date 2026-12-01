@@ -19,8 +19,170 @@ class ScanningMixin:
    return 'فهرسة ملفات المشروع'
   return None
 
+ def _ask_close_action(self):
+  """نافذة اختيار عند الضغط على زر X: تصغير في التراي بالخلفية أم إغلاق تام أم إلغاء."""
+  choice = {'val': 'cancel'}
+  win = tk.Toplevel(self)
+  win.title(tr('إغلاق البرنامج — Rasd'))
+  win.configure(bg=BG_VOID)
+  win.resizable(False, False)
+  win.transient(self)
+  win.grab_set()
+
+  card = tk.Frame(win, bg=BG_PANEL, highlightbackground=ACCENT_MATRIX, highlightthickness=1)
+  card.pack(fill='both', expand=True, padx=14, pady=14)
+
+  tk.Label(
+   card, text=RLM + tr('كيف تريد إغلاق برنامج رصد؟'),
+   bg=BG_PANEL, fg=ACCENT_MATRIX, font=(TERM_FONT, 11, 'bold'), anchor='e', justify='right',
+  ).pack(fill='x', padx=16, pady=(14, 6))
+
+  tk.Label(
+   card,
+   text=RLM + tr('عند التصغير في شريط المهام (Tray) يستمر البرنامج في الخلفية بأقل موارد لتجهيز معاينات لوحات CAD والملفات مسبقًا لتفتح معك فورًا.'),
+   bg=BG_PANEL, fg=FG_MUTED, font=(TERM_FONT, 9), anchor='e', justify='right', wraplength=400,
+  ).pack(fill='x', padx=16, pady=(0, 14))
+
+  btns = tk.Frame(card, bg=BG_PANEL)
+  btns.pack(fill='x', padx=14, pady=(0, 14))
+
+  def _pick(val):
+   choice['val'] = val
+   try: win.destroy()
+   except tk.TclError: pass
+
+  tk.Button(
+   btns, text=RLM + tr('⬇ تصغير في التراي (خلفية)'), command=lambda: _pick('tray'),
+   bg=BG_SELECTED, fg=ACCENT_CYAN, activebackground=BG_HOVER, activeforeground=ACCENT_MATRIX,
+   relief='solid', borderwidth=1, font=(TERM_FONT, 9, 'bold'), padx=12, pady=7, cursor='hand2',
+  ).pack(side='right', padx=(0, 6))
+
+  tk.Button(
+   btns, text=RLM + tr('✕ إغلاق تام'), command=lambda: _pick('exit'),
+   bg=BG_VOID, fg=ACCENT_DANGER, activebackground=BG_HOVER, activeforeground=ACCENT_DANGER,
+   relief='solid', borderwidth=1, font=(TERM_FONT, 9, 'bold'), padx=12, pady=7, cursor='hand2',
+  ).pack(side='right', padx=(0, 6))
+
+  tk.Button(
+   btns, text=RLM + tr('إلغاء'), command=lambda: _pick('cancel'),
+   bg=BG_VOID, fg=FG_MUTED, activebackground=BG_HOVER, activeforeground=FG_PRIMARY,
+   relief='solid', borderwidth=1, font=(TERM_FONT, 9), padx=10, pady=7, cursor='hand2',
+  ).pack(side='left')
+
+  win.bind('<Escape>', lambda _e: _pick('cancel'))
+  win.protocol('WM_DELETE_WINDOW', lambda: _pick('cancel'))
+  win.update_idletasks()
+  w, h = max(440, win.winfo_reqwidth()), max(170, win.winfo_reqheight())
+  x = self.winfo_rootx() + max(20, (self.winfo_width() - w) // 2)
+  y = self.winfo_rooty() + max(20, (self.winfo_height() - h) // 2)
+  win.geometry(f'{w}x{h}+{x}+{y}')
+  win.focus_force()
+  self.wait_window(win)
+  return choice['val']
+
+ def minimize_to_tray(self):
+  """يُخفي النافذة في شريط المهام (System Tray) مع استمرار التحضير الخلفي الهادئ."""
+  try:
+   from tray_icon import RasdTrayIcon
+   tray = getattr(self, '_tray_icon', None)
+   if tray is None or not tray.is_running:
+    icon_p = Path(BASE) / 'Assets' / 'rasd_logo.ico'
+    tray = RasdTrayIcon(
+     icon_path=icon_p,
+     tooltip='Rasd — رصد (يعمل في الخلفية)',
+     on_restore=lambda: self.after(0, self.restore_from_tray),
+     on_exit=lambda: self.after(0, lambda: self.close_app(force=True)),
+    )
+    self._tray_icon = tray
+    tray.start()
+   self._in_tray = True
+   self.withdraw()
+  except Exception:
+   try: self.iconify()
+   except Exception: pass
+
+ def restore_from_tray(self):
+  """يعيد إظهار نافذة البرنامج من شريط المهام."""
+  self._in_tray = False
+  try:
+   self.deiconify()
+   self.state('normal')
+   self.lift()
+   self.focus_force()
+  except Exception:
+   pass
+
+ def _start_preview_prewarmer(self):
+  """مُحضّر معاينات خلفي خفيف جدًا: يجهّز معاينات ملفات CAD غير المكاشّة واحدًا تلو الآخر بدون استهلاك موارد."""
+  if getattr(self, '_prewarmer_started', False):
+   return
+  self._prewarmer_started = True
+  if not hasattr(self, '_prewarm_stop'):
+   self._prewarm_stop = threading.Event()
+
+  def _worker():
+   # انتظار هادئ بعد فتح البرنامج حتى يستقر الفهرس والواجهة
+   if self._prewarm_stop.wait(6.0):
+    return
+   while not self._prewarm_stop.is_set() and not self.watch_stop.is_set():
+    try:
+     # نُعطي الأولوية الكاملة للمشروع المفتوح حاليًا ثم لبقية المشاريع في LOG
+     roots = []
+     cur_root = getattr(self, 'root', None)
+     if cur_root and Path(cur_root).is_dir():
+      roots.append(Path(cur_root))
+     if LOG.is_dir():
+      for entry in sorted(LOG.iterdir(), key=lambda x: x.name.casefold()):
+       if entry.is_dir() and not entry.name.startswith('.') and entry not in roots:
+        roots.append(entry)
+
+     did_work = False
+     for root_dir in roots:
+      if self._prewarm_stop.is_set() or self.watch_stop.is_set():
+       return
+      for dirpath, dirnames, filenames in os.walk(root_dir):
+       dirnames[:] = [d for d in dirnames if not d.startswith('.')]
+       if self._prewarm_stop.is_set() or self.watch_stop.is_set():
+        return
+       for fn in filenames:
+        if self._prewarm_stop.is_set() or self.watch_stop.is_set():
+         return
+        ext = os.path.splitext(fn)[1].lower()
+        if ext not in ('.dwg', '.dxf'):
+         continue
+        # إيقاف مؤقت تلقائي أثناء تصفح المستخدم النشط للملفات حتى لا ننافسه أبدًا
+        while (time.monotonic() - getattr(self, '_last_user_preview_ts', 0.0)) < 6.0:
+         if self._prewarm_stop.wait(1.0) or self.watch_stop.is_set():
+          return
+        fp = Path(dirpath) / fn
+        cached = self._cad_cache_path(fp, getattr(self, 'cad_preview_bg', 'dark'))
+        if cached and cached.is_file():
+         continue
+        if self.prewarm_cad_preview_file(
+         fp,
+         stop_check=lambda: self._prewarm_stop.is_set() or self.watch_stop.is_set() or ((time.monotonic() - getattr(self, '_last_user_preview_ts', 0.0)) < 5.0),
+        ):
+         did_work = True
+         # استراحة 1.5 ثانية بين كل ملف وآخر لإبقاء استهلاك المعالج والقرص منخفضًا جدًا
+         if self._prewarm_stop.wait(1.5):
+          return
+     # بعد اكتمال المسح ننام 45 ثانية قبل فحص أي ملفات جديدة أُضيفت
+     if self._prewarm_stop.wait(45.0 if not did_work else 15.0):
+      return
+    except Exception:
+     if self._prewarm_stop.wait(20.0):
+      return
+
+  threading.Thread(target=_worker, name='rasd-preview-prewarmer', daemon=True).start()
+
  def close_app(self, force=False):
   if not force and not getattr(self, '_update_install_on_close', False):
+   action = self._ask_close_action()
+   if action == 'cancel':
+    return
+   if action == 'tray':
+    self.minimize_to_tray()
+    return
    task_name = self._get_active_background_task_name()
    if task_name:
     if not messagebox.askyesno(
@@ -30,6 +192,16 @@ class ScanningMixin:
      parent=self
     ):
      return
+
+  try:
+   if hasattr(self, '_prewarm_stop'):
+    self._prewarm_stop.set()
+  except Exception: pass
+  try:
+   tray = getattr(self, '_tray_icon', None)
+   if tray:
+    tray.stop()
+  except Exception: pass
 
   try:
    for job in self.tk.call('after','info'):
@@ -67,7 +239,7 @@ class ScanningMixin:
     try: ex.shutdown(wait=False, cancel_futures=True)
     except Exception: pass
 
-  for proc_attr in ('cad_preview_process', 'everything_proc', 'everything_exit_proc'):
+  for proc_attr in ('cad_preview_process', 'bg_prewarm_process', 'everything_proc', 'everything_exit_proc'):
    proc = getattr(self, proc_attr, None)
    if proc:
     try:

@@ -1519,6 +1519,12 @@ EN.update({
     'تصدير اللوحة كصورة PNG فائقة الدقة': 'Export Drawing as Ultra-HD PNG',
     'تصدير اللوحة إلى PDF فيكتوري فائق الدقة': 'Export Drawing as Vector PDF',
     'جارٍ قراءة وتجهيز لوحة CAD...': 'Loading CAD drawing...',
+    'إغلاق البرنامج — Rasd': 'Close Application — Rasd',
+    'كيف تريد إغلاق برنامج رصد؟': 'How would you like to close Rasd?',
+    'عند التصغير في شريط المهام (Tray) يستمر البرنامج في الخلفية بأقل موارد لتجهيز معاينات لوحات CAD والملفات مسبقًا لتفتح معك فورًا.':
+        'Minimizing to the System Tray keeps Rasd running quietly in the background with minimal resources to pre-generate CAD previews so they open instantly.',
+    '⬇ تصغير في التراي (خلفية)': '⬇ Minimize to Tray (Background)',
+    '✕ إغلاق تام': '✕ Exit Completely',
 })
 
 PHRASES.extend([

@@ -77,6 +77,7 @@ class App(SecurityMixin,
   self.after(10, self._apply_frameless_terminal_window)
   self.show_lock_screen() if self.password_enabled() else self.show_welcome()
   self.after(15000, self._calendar_global_tick)
+  self.after(4000, self._start_preview_prewarmer)
   self._poll_after_id=self.after(150,self.poll_queue)
   if UPDATE_FAILURE.is_file():
    try:self.after(900,lambda:self._show_update_failure(UPDATE_FAILURE.read_text(encoding='utf-8',errors='replace')))

@@ -115,16 +115,25 @@ class PreviewMixin:
    self.render_preview(image,full_meta);return
   self.preview_base=None
   self.preview_photo=None
+  self._last_user_preview_ts=time.monotonic()
+  old_deb=getattr(self,'_preview_debounce_job',None)
+  if old_deb:
+   try:self.after_cancel(old_deb)
+   except (tk.TclError,AttributeError):pass
+   self._preview_debounce_job=None
   self.hide_excel_preview()
   self.hide_word_preview()
   self._show_preview_loading(p.name,token,is_cad=(p.suffix.lower() in ('.dwg','.dxf')))
   self.preview_meta.configure(text=meta+f'\n{RLM}جارٍ تجهيز المعاينة...')
-  if p.suffix.lower()=='.dwg':
+  if p.suffix.lower() in ('.dwg','.dxf'):
    proc=getattr(self,'cad_preview_process',None)
    if proc and proc.poll() is None:
     try:proc.kill()
     except OSError:pass
-   self.cad_preview_executor.submit(self.build_preview,token,p,meta,page,key)
+   def _launch_cad(t=token,path=p,m=meta,pg=page,k=key):
+    if t!=getattr(self,'preview_token',0):return
+    self.cad_preview_executor.submit(self.build_preview,t,path,m,pg,k)
+   self._preview_debounce_job=self.after(90,_launch_cad)
    return
   if self.preview_future and not self.preview_future.done():self.preview_future.cancel()
   self.preview_future=self.preview_executor.submit(self.build_preview,token,p,meta,page,key)

@@ -41,9 +41,13 @@ class PreviewMixin:
   sel=tree.selection()
   if not sel:
    self.preview_token+=1
+   self._stop_preview_loading()
+   self.preview_base=None
+   self.preview_photo=None
    self.preview_current_path=None
    self._sync_preview_print_btn(None)
    if hasattr(self,'hide_excel_preview'):self.hide_excel_preview()
+   if hasattr(self,'hide_word_preview'):self.hide_word_preview()
    if hasattr(self,'preview_image') and self.preview_image.winfo_exists():
     self.preview_image.delete('all')
    if hasattr(self,'preview_meta') and self.preview_meta.winfo_exists():
@@ -109,6 +113,11 @@ class PreviewMixin:
    image,note=self.preview_cache[key];self.preview_cache.move_to_end(key)
    full_meta = meta + (f'\n{RLM}{note}' if note else '')
    self.render_preview(image,full_meta);return
+  self.preview_base=None
+  self.preview_photo=None
+  self.hide_excel_preview()
+  self.hide_word_preview()
+  self._show_preview_loading(p.name,token,is_cad=(p.suffix.lower() in ('.dwg','.dxf')))
   self.preview_meta.configure(text=meta+f'\n{RLM}جارٍ تجهيز المعاينة...')
   if p.suffix.lower()=='.dwg':
    proc=getattr(self,'cad_preview_process',None)
@@ -120,7 +129,59 @@ class PreviewMixin:
   if self.preview_future and not self.preview_future.done():self.preview_future.cancel()
   self.preview_future=self.preview_executor.submit(self.build_preview,token,p,meta,page,key)
 
+ def _stop_preview_loading(self):
+  self.preview_loading_token=0
+  job=getattr(self,'_preview_loading_job',None)
+  if job:
+   try:self.after_cancel(job)
+   except (tk.TclError,AttributeError):pass
+   self._preview_loading_job=None
+
+ def _show_preview_loading(self,filename,token,is_cad=False):
+  self._stop_preview_loading()
+  self.preview_loading_token=token
+  self._preview_loading_phase=0
+  canvas=getattr(self,'preview_image',None)
+  if not canvas or not canvas.winfo_exists():return
+  sub_txt=tr('جارٍ قراءة وتجهيز لوحة CAD...') if is_cad else tr('جارٍ تجهيز المعاينة...')
+
+  def _tick():
+   if getattr(self,'preview_loading_token',0)!=token or getattr(self,'preview_token',0)!=token:
+    return
+   if not canvas.winfo_exists():
+    return
+   canvas.update_idletasks()
+   cw=max(260,canvas.winfo_width())
+   ch=max(220,canvas.winfo_height())
+   cx,cy=cw//2,ch//2-18
+   phase=getattr(self,'_preview_loading_phase',0)
+   self._preview_loading_phase=(phase+1)%360
+   start_ang=(phase*16)%360
+   canvas.delete('all')
+   pad=14
+   canvas.create_rectangle(pad,pad,cw-pad,ch-pad,fill=BG_PANEL,outline=BORDER_DIM,width=1)
+   # حلقة تحميل دوّارة واضحة
+   r=24
+   canvas.create_oval(cx-r,cy-r,cx+r,cy+r,outline=BORDER_DIM,width=3)
+   canvas.create_arc(cx-r,cy-r,cx+r,cy+r,start=start_ang,extent=245,style='arc',outline=ACCENT_CYAN,width=4)
+   canvas.create_text(cx,cy+44,text=str(filename)[:42],fill=FG_PRIMARY,font=(TERM_FONT,10,'bold'),width=max(180,cw-48),justify='center')
+   canvas.create_text(cx,cy+72,text=RLM+sub_txt,fill=ACCENT_MATRIX,font=(TERM_FONT,9,'bold'),justify='center')
+   # شريط تقدم متحرك أسفل النص
+   bw=min(220,max(120,cw-80))
+   bx0,bx1=cx-bw//2,cx+bw//2
+   by0,by1=cy+92,cy+98
+   canvas.create_rectangle(bx0,by0,bx1,by1,fill=BG_VOID,outline=BORDER_DIM)
+   seg_w=max(36,bw//3)
+   travel=bw-seg_w
+   t_pos=((phase*7)%(travel*2)) if travel>0 else 0
+   if t_pos>travel:t_pos=travel*2-t_pos
+   canvas.create_rectangle(bx0+t_pos,by0+1,bx0+t_pos+seg_w,by1-1,fill=ACCENT_CYAN,outline='')
+   self._preview_loading_job=self.after(55,_tick)
+
+  _tick()
+
  def render_preview(self,image,meta):
+  self._stop_preview_loading()
   self.hide_excel_preview();self.hide_word_preview();self.preview_base=image;self.preview_pan=[0,0];self.paint_preview();self.preview_meta.configure(text=meta)
 
  def paint_preview(self):

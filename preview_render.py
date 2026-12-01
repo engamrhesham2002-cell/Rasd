@@ -274,7 +274,7 @@ class PreviewRenderMixin:
     except OSError:dxf_size=0
     if dxf_size>MAX_DXF_BYTES:
      return self.make_card(p.name,'DXF كبير الحجم',f'حجم الملف {sizefmt(dxf_size)} أكبر من حد المعاينة الجانبية؛ افتح «عارض CAD التفاعلي» لعرضه.'),'ملف DXF كبير جدًا — افتح عارض CAD التفاعلي'
-    doc=ce.load_cad_document(p,source_kind='dxf')
+    doc=ce.load_cad_document(p,source_kind='dxf',include_paperspace=False)
     ldata=doc.layouts[doc.layout_order[0]]
     vis={k for k,v in ldata.layers.items() if v.get('on',True)} or set(ldata.layers.keys())
     center,zoom=ce.fit_zoom_and_center(ldata.extents,840,620)
@@ -290,7 +290,7 @@ class PreviewRenderMixin:
     if token is not None and token != getattr(self,'preview_token',0):
      return self.make_card(p.name,'CAD','تم إلغاء المعاينة'),'تم إلغاء المعاينة'
     if conv_dxf:
-     doc=ce.load_cad_document(conv_dxf,source_kind='dwg_dxf',converter_kind=conv_kind)
+     doc=ce.load_cad_document(conv_dxf,source_kind='dwg_dxf',converter_kind=conv_kind,include_paperspace=False)
      ldata=doc.layouts[doc.layout_order[0]]
      vis={k for k,v in ldata.layers.items() if v.get('on',True)} or set(ldata.layers.keys())
      center,zoom=ce.fit_zoom_and_center(ldata.extents,840,620)

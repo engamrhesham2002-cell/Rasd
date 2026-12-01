@@ -25,7 +25,7 @@ except Exception:
     _bidi_get_display = None
 
 APP_SETTING_CAD_CONVERTER = 'cad_converter_path'
-CAD_GEOM_CACHE_VERSION = 'cad_geom_v4'
+CAD_GEOM_CACHE_VERSION = 'cad_geom_v5'
 CAD_DXF_CACHE_VERSION = 'cad_dxf_v2'
 MAX_INSERT_DEPTH = 8
 _ARABIC_RE = re.compile(r'[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]')
@@ -76,6 +76,9 @@ class CadLayoutData:
     _inst_rgbs: object = field(default=None, repr=False)
     _inst_affines: object = field(default=None, repr=False)
     _inst_bnames: list = field(default_factory=list, repr=False)
+    _text_xy: object = field(default=None, repr=False)
+    _text_lids: object = field(default=None, repr=False)
+    _text_th: object = field(default=None, repr=False)
     _block_defs_ref: dict = field(default_factory=dict, repr=False)
     _model_layout_ref: object = field(default=None, repr=False)
 
@@ -477,8 +480,20 @@ def _bulge_segment_points(p1, p2, bulge, steps=16):
         return [p2]
 
 
+_COS24 = np.cos(np.linspace(0.0, 2.0 * np.pi, 25, dtype=np.float64))
+_SIN24 = np.sin(np.linspace(0.0, 2.0 * np.pi, 25, dtype=np.float64))
+
+
+def _is_default_ocs(entity):
+    try:
+        ex = entity.dxf.extrusion
+        return abs(float(ex[0])) < 1e-6 and abs(float(ex[1])) < 1e-6 and abs(float(ex[2]) - 1.0) < 1e-6
+    except Exception:
+        return True
+
+
 def _extract_entity_paths_2d(entity, ezpath_mod):
-    """يحوّل كيان DXF إلى قائمة مصفوفات Nx2 (float32) بإحداثيات العالم WCS بدقة كاملة."""
+    """يحوّل كيان DXF إلى قائمة مصفوفات Nx2 (float32) بإحداثيات العالم WCS بدقة كاملة وسرعة فائقة."""
     dxftype = entity.dxftype()
     polys = []
 
@@ -495,6 +510,96 @@ def _extract_entity_paths_2d(entity, ezpath_mod):
         if math.isfinite(px) and math.isfinite(py):
             polys.append(np.array([[px, py], [px, py]], dtype=np.float32))
         return polys
+
+    # مسار سريع مباشر للكيانات ثنائية الأبعاد القياسية (extrusion = 0,0,1) — أسرع بـ 30× من ezpath
+    if _is_default_ocs(entity):
+        if dxftype == 'LWPOLYLINE':
+            try:
+                raw = list(entity.get_points('xyb'))
+                n_raw = len(raw)
+                if n_raw >= 2:
+                    has_bulge = any(abs(float(pt[2])) >= 1e-6 for pt in raw)
+                    if not has_bulge:
+                        pts = [(float(pt[0]), float(pt[1])) for pt in raw]
+                        if entity.closed:
+                            pts.append(pts[0])
+                        arr = np.asarray(pts, dtype=np.float32)
+                        if np.all(np.isfinite(arr)):
+                            polys.append(arr)
+                        return polys
+                    pts = [(float(raw[0][0]), float(raw[0][1]))]
+                    for i in range(n_raw - 1):
+                        p1 = (float(raw[i][0]), float(raw[i][1]))
+                        p2 = (float(raw[i + 1][0]), float(raw[i + 1][1]))
+                        b = float(raw[i][2])
+                        if abs(b) < 1e-6:
+                            pts.append(p2)
+                        else:
+                            pts.extend(_bulge_segment_points(p1, p2, b))
+                    if entity.closed:
+                        p1 = (float(raw[-1][0]), float(raw[-1][1]))
+                        p2 = (float(raw[0][0]), float(raw[0][1]))
+                        b = float(raw[-1][2])
+                        if abs(b) < 1e-6:
+                            pts.append(p2)
+                        else:
+                            pts.extend(_bulge_segment_points(p1, p2, b))
+                    arr = np.asarray(pts, dtype=np.float32)
+                    if len(arr) >= 2 and np.all(np.isfinite(arr)):
+                        polys.append(arr)
+                return polys
+            except Exception:
+                pass
+        elif dxftype == 'CIRCLE':
+            try:
+                c = entity.dxf.center
+                cx, cy, r = float(c.x), float(c.y), float(entity.dxf.radius)
+                if r > 1e-9 and math.isfinite(cx) and math.isfinite(cy) and math.isfinite(r):
+                    arr = np.empty((25, 2), dtype=np.float32)
+                    arr[:, 0] = cx + r * _COS24
+                    arr[:, 1] = cy + r * _SIN24
+                    polys.append(arr)
+                return polys
+            except Exception:
+                pass
+        elif dxftype == 'ARC':
+            try:
+                c = entity.dxf.center
+                cx, cy, r = float(c.x), float(c.y), float(entity.dxf.radius)
+                if r > 1e-9 and math.isfinite(cx) and math.isfinite(cy) and math.isfinite(r):
+                    a1 = math.radians(float(entity.dxf.start_angle))
+                    a2 = math.radians(float(entity.dxf.end_angle))
+                    while a2 <= a1:
+                        a2 += 2.0 * math.pi
+                    span = a2 - a1
+                    n = max(6, min(28, int(span / (2.0 * math.pi) * 28) + 3))
+                    angs = np.linspace(a1, a2, n, dtype=np.float64)
+                    arr = np.empty((n, 2), dtype=np.float32)
+                    arr[:, 0] = cx + r * np.cos(angs)
+                    arr[:, 1] = cy + r * np.sin(angs)
+                    polys.append(arr)
+                return polys
+            except Exception:
+                pass
+        elif dxftype in ('SOLID', 'TRACE', '3DFACE'):
+            try:
+                corners = []
+                for attr in ('vtx0', 'vtx1', 'vtx2', 'vtx3'):
+                    if hasattr(entity.dxf, attr):
+                        v = getattr(entity.dxf, attr)
+                        corners.append((float(v.x), float(v.y)))
+                if len(corners) >= 3:
+                    if len(corners) == 4 and corners[2] != corners[3]:
+                        # في DXF، ترتيب رؤوس SOLID/TRACE يكون v0, v1, v3, v2
+                        corners = [corners[0], corners[1], corners[3], corners[2], corners[0]]
+                    else:
+                        corners.append(corners[0])
+                    arr = np.asarray(corners, dtype=np.float32)
+                    if np.all(np.isfinite(arr)):
+                        polys.append(arr)
+                return polys
+            except Exception:
+                pass
 
     if dxftype == 'HATCH':
         try:
@@ -706,6 +811,15 @@ def _finalize_layout(ldata, block_defs, model_layout=None):
         ldata._inst_affines = np.zeros((0, 6), dtype=np.float32)
         ldata._inst_bnames = []
 
+    if ldata.texts:
+        ldata._text_xy = np.array([(t[0], t[1]) for t in ldata.texts], dtype=np.float32)
+        ldata._text_lids = np.array([lidx.get(t[4], 0) for t in ldata.texts], dtype=np.int32)
+        ldata._text_th = np.array([float(t[2]) for t in ldata.texts], dtype=np.float32)
+    else:
+        ldata._text_xy = np.zeros((0, 2), dtype=np.float32)
+        ldata._text_lids = np.zeros((0,), dtype=np.int32)
+        ldata._text_th = np.zeros((0,), dtype=np.float32)
+
 
 def _geom_cache_path(p):
     try:
@@ -719,7 +833,7 @@ def _geom_cache_path(p):
         return None
 
 
-def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True):
+def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True, include_paperspace=True):
     """يقرأ ملف DXF (أو DXF محوّل من DWG) ويعيد CadDocument فائق السرعة والدقة."""
     import ezdxf
     from ezdxf import path as ezpath
@@ -1070,7 +1184,10 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
     all_layers = {}
 
     raw_names = [ly.name for ly in doc.layouts]
-    ordered_names = (['Model'] if 'Model' in raw_names else []) + sorted(n for n in raw_names if n != 'Model')
+    if include_paperspace:
+        ordered_names = (['Model'] if 'Model' in raw_names else []) + sorted(n for n in raw_names if n != 'Model')
+    else:
+        ordered_names = ['Model'] if 'Model' in raw_names else (raw_names[:1] if raw_names else [])
 
     for lname in ordered_names:
         try:
@@ -1142,7 +1259,8 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
     )
 
     # حفظ كاش ثنائي سريع للملفات المتوسطة/الكبيرة لتسريع الفتح التالي إلى جزء من الثانية
-    if cache_file:
+    # ملاحظة: عند المعاينة السريعة بدون Paper Space نحفظ الكاش فقط إذا لم يكن هناك Paper Space أخرى أو كان الملف يحتوي Model فقط
+    if cache_file and (include_paperspace or len(raw_names) <= 1):
         try:
             if p.stat().st_size > 250_000:
                 with cache_file.open('wb') as fh:
@@ -1272,6 +1390,7 @@ def render_cad_viewport(
     bg_mode='dark',
     monochrome=False,
     show_text=True,
+    fast_lod=False,
     _allow_viewports=True,
 ):
     """يرسم الجزء الظاهر من اللوحة بدقة وسرعة عالية عبر فرز NumPy ودعم البلوكات والـ Viewports."""
@@ -1359,7 +1478,8 @@ def render_cad_viewport(
         if len(vis_idx) > 0:
             vbb = p_bb[vis_idx]
             span_px = np.maximum(vbb[:, 2] - vbb[:, 0], vbb[:, 3] - vbb[:, 1]) * z
-            sub_sel = span_px < 0.85
+            sub_thr = 1.4 if fast_lod else 0.9
+            sub_sel = span_px < sub_thr
             if np.any(sub_sel):
                 sub_idx = vis_idx[sub_sel]
                 sbb = p_bb[sub_idx]
@@ -1369,12 +1489,14 @@ def render_cad_viewport(
                 if np.any(inb):
                     cols = _adapt_colors_array(layout_data._prim_rgbs[sub_idx[inb]], bg_mode, monochrome)
                     canvas_np[my[inb], mx[inb]] = cols
-            big_idx = vis_idx[~sub_sel]
+            big_mask = ~sub_sel
+            big_idx = vis_idx[big_mask]
             if len(big_idx) > 0:
+                big_spans = span_px[big_mask]
                 sol_flags = layout_data._prim_solid[big_idx]
                 if np.any(sol_flags):
-                    draw_solid_indices = big_idx[sol_flags]
-                draw_line_indices = big_idx
+                    draw_solid_indices = big_idx[sol_flags & (big_spans >= 2.0)]
+                draw_line_indices = (big_idx, big_spans)
 
     # 3) فرز البلوكات الرمزية المتكررة (Instances) مع مستوى تفاصيل ذكي (LOD)
     i_bb = layout_data._inst_bboxes
@@ -1390,7 +1512,8 @@ def render_cad_viewport(
         if len(ivis_idx) > 0:
             ivbb = i_bb[ivis_idx]
             ispan_px = np.maximum(ivbb[:, 2] - ivbb[:, 0], ivbb[:, 3] - ivbb[:, 1]) * z
-            small_sel = ispan_px < 3.0
+            inst_thr = 5.5 if fast_lod else 3.2
+            small_sel = ispan_px < inst_thr
             if np.any(small_sel):
                 s_idx = ivis_idx[small_sel]
                 sbb = i_bb[s_idx]
@@ -1418,8 +1541,8 @@ def render_cad_viewport(
         im_rgba = im.convert('RGBA')
         fill_ov = Image.new('RGBA', (w, h), (0, 0, 0, 0))
         df = ImageDraw.Draw(fill_ov)
-        for idx in draw_solid_indices:
-            _lyr, rgb, arr, _bb, _sol = prims[int(idx)]
+        for idx in draw_solid_indices.tolist():
+            _lyr, rgb, arr, _bb, _sol = prims[idx]
             if len(arr) < 3:
                 continue
             col = _adapt_color(rgb, bg_mode=bg_mode, monochrome=monochrome)
@@ -1431,14 +1554,19 @@ def render_cad_viewport(
 
     d = ImageDraw.Draw(im)
 
-    # 5) رسم الخطوط والأقواس والمنحنيات الظاهرة
-    for idx in draw_line_indices:
-        _lyr, rgb, arr, _bb, _sol = prims[int(idx)]
-        col = _adapt_color(rgb, bg_mode=bg_mode, monochrome=monochrome)
-        sx = (arr[:, 0] - cx) * z + hw
-        sy = hh - (arr[:, 1] - cy) * z
-        pts = list(zip(sx.tolist(), sy.tolist()))
-        d.line(pts, fill=col, width=1)
+    # 5) رسم الخطوط والأقواس والمنحنيات الظاهرة مع تبسيط ذكي للمضلعات الصغيرة جدًا على الشاشة
+    if draw_line_indices:
+        line_idx_arr, line_spans = draw_line_indices
+        decimate_thr = 6.0 if fast_lod else 3.5
+        for idx, sp_px in zip(line_idx_arr.tolist(), line_spans.tolist()):
+            _lyr, rgb, arr, _bb, _sol = prims[idx]
+            col = _adapt_color(rgb, bg_mode=bg_mode, monochrome=monochrome)
+            if sp_px < decimate_thr and len(arr) > 4:
+                arr = arr[::max(1, len(arr) // 3)]
+            sx = (arr[:, 0] - cx) * z + hw
+            sy = hh - (arr[:, 1] - cy) * z
+            pts = list(zip(sx.tolist(), sy.tolist()))
+            d.line(pts, fill=col, width=1)
 
     # 6) رسم البلوكات المكبّرة بكامل تفاصيلها الهندسية ونصوصها الداخلية
     inst_texts_to_draw = []
@@ -1474,17 +1602,26 @@ def render_cad_viewport(
                     col_raw = _resolve_color(t_cm, t_rgb, eff_l, layout_data.layers, parent_rgb=ins_rgb)
                     inst_texts_to_draw.append((float(pt[0, 0]), float(pt[0, 1]), w_th, clean, eff_l, col_raw, rot + arot))
 
-    # 7) رسم النصوص العربية والإنجليزية (مع دعم زاوية الدوران)
+    # 7) رسم النصوص العربية والإنجليزية (مع فرز NumPy السريع ودعم زاوية الدوران)
     if show_text and (layout_data.texts or inst_texts_to_draw):
         font_cache = {}
-        all_texts_iter = list(layout_data.texts) + inst_texts_to_draw if inst_texts_to_draw else layout_data.texts
+        vis_texts = []
+        txy = layout_data._text_xy
+        if txy is not None and len(txy) > 0:
+            tmask = (
+                vis_mask[layout_data._text_lids]
+                & (txy[:, 0] >= v_minx) & (txy[:, 0] <= v_maxx)
+                & (txy[:, 1] >= v_miny) & (txy[:, 1] <= v_maxy)
+                & ((layout_data._text_th * z) >= 6.0)
+            )
+            t_indices = np.nonzero(tmask)[0]
+            if len(t_indices) > 0:
+                l_texts = layout_data.texts
+                vis_texts = [l_texts[i] for i in t_indices.tolist()]
+        all_texts_iter = vis_texts + inst_texts_to_draw if inst_texts_to_draw else vis_texts
         for item in all_texts_iter:
             tx, ty, th, text_val, lyr, rgb = item[:6]
             rot_deg = item[6] if len(item) > 6 else 0.0
-            if visible_layers is not None and lyr not in visible_layers:
-                continue
-            if tx < v_minx or tx > v_maxx or ty < v_miny or ty > v_maxy:
-                continue
             px_h = int(round(th * z))
             if px_h < 6:
                 continue

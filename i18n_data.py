@@ -1518,6 +1518,7 @@ EN.update({
     'جارٍ تجهيز اللوحة للطباعة بدقة فائقة...': 'Preparing Ultra-HD drawing for print...',
     'تصدير اللوحة كصورة PNG فائقة الدقة': 'Export Drawing as Ultra-HD PNG',
     'تصدير اللوحة إلى PDF فيكتوري فائق الدقة': 'Export Drawing as Vector PDF',
+    'جارٍ قراءة وتجهيز لوحة CAD...': 'Loading CAD drawing...',
 })
 
 PHRASES.extend([

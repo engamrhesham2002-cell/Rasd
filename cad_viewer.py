@@ -49,6 +49,13 @@ class CadViewerMixin:
             'layers_visible': True,
             'wheel_job': None,
             'resize_job': None,
+            'render_token': 0,
+            'render_pending': None,
+            'render_running': False,
+            'rendered_img': None,
+            'rendered_center': (0.0, 0.0),
+            'rendered_zoom': 1.0,
+            'rendered_key': None,
             'photo': None,
             'img_item': None,
             'closed': False,
@@ -56,8 +63,15 @@ class CadViewerMixin:
             'load_token': 1,
         }
 
+        render_q = queue.Queue()
+        render_executor = ThreadPoolExecutor(max_workers=1)
+
         def _on_close():
             st['closed'] = True
+            try:
+                render_executor.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
             win.destroy()
 
         win.protocol('WM_DELETE_WINDOW', _on_close)
@@ -268,21 +282,102 @@ class CadViewerMixin:
             else:
                 status_var.set(coord_txt)
 
-        def _render_scene():
+        def _scene_style_key():
+            return (
+                st['layout_name'],
+                frozenset(st['visible_layers']),
+                st['bg_mode'],
+                st['monochrome'],
+                st['show_text'],
+            )
+
+        def _apply_canvas_image(img):
+            if st['closed'] or not canvas.winfo_exists():
+                return
+            canvas.delete('all')
+            st['photo'] = ImageTk.PhotoImage(img)
+            st['img_item'] = canvas.create_image(0, 0, image=st['photo'], anchor='nw')
+            _draw_overlays()
+            _update_status()
+
+        def _show_instant_zoom_preview():
+            """تكبير/تصغير فوري للصورة المعروضة حاليًا بدون أي تجميد للواجهة أثناء تحريك عجلة الماوس."""
+            base_img = st['rendered_img']
+            if base_img is None or st['rendered_key'] != _scene_style_key():
+                return
+            cw = max(64, canvas.winfo_width())
+            ch = max(64, canvas.winfo_height())
+            rcx, rcy = st['rendered_center']
+            rz = st['rendered_zoom'] or 1.0
+            cx, cy = st['center']
+            z = st['zoom'] or 1.0
+            rw, rh = base_img.size
+            # تحويل عكسي من بكسل الشاشة الجديدة (x, y) -> بكسل الصورة المرسومة سابقًا (rx, ry)
+            ratio = rz / z
+            tx = rw * 0.5 + (cx - rcx) * rz - (cw * 0.5) * ratio
+            ty = rh * 0.5 - (cy - rcy) * rz - (ch * 0.5) * ratio
+            bg_rgb = ce.BG_MODES.get(st['bg_mode'], ce.BG_MODES['dark'])
+            preview_im = base_img.transform(
+                (cw, ch),
+                Image.Transform.AFFINE,
+                (ratio, 0.0, tx, 0.0, ratio, ty),
+                resample=Image.Resampling.NEAREST,
+                fillcolor=bg_rgb,
+            )
+            _apply_canvas_image(preview_im)
+
+        def _launch_render_task(req):
+            tok, ldata, cw, ch, center, zoom, vis_copy, bg_mode, mono, show_txt, skey, fast_lod = req
+            st['render_running'] = True
+
+            def _worker():
+                img = None
+                try:
+                    if not st['closed'] and tok == st['render_token']:
+                        img = ce.render_cad_viewport(
+                            ldata, cw, ch, center, zoom,
+                            visible_layers=vis_copy,
+                            bg_mode=bg_mode,
+                            monochrome=mono,
+                            show_text=show_txt,
+                            fast_lod=fast_lod,
+                        )
+                except Exception:
+                    img = None
+                render_q.put((tok, img, center, zoom, skey))
+
+            render_executor.submit(_worker)
+
+        def _render_scene(fast_lod=False):
             if st['closed'] or not canvas.winfo_exists():
                 return
             cw = max(64, canvas.winfo_width())
             ch = max(64, canvas.winfo_height())
             ldata = _active_layout()
             if ldata is not None:
-                img = ce.render_cad_viewport(
-                    ldata, cw, ch, st['center'], st['zoom'],
-                    visible_layers=st['visible_layers'],
-                    bg_mode=st['bg_mode'],
-                    monochrome=st['monochrome'],
-                    show_text=st['show_text'],
+                st['render_token'] += 1
+                tok = st['render_token']
+                req = (
+                    tok,
+                    ldata,
+                    cw,
+                    ch,
+                    st['center'],
+                    st['zoom'],
+                    set(st['visible_layers']),
+                    st['bg_mode'],
+                    st['monochrome'],
+                    st['show_text'],
+                    _scene_style_key(),
+                    bool(fast_lod),
                 )
-            elif st['fallback_img'] is not None:
+                if st['render_running']:
+                    st['render_pending'] = req
+                else:
+                    _launch_render_task(req)
+                _update_status()
+                return
+            if st['fallback_img'] is not None:
                 base = st['fallback_img']
                 scale = min(cw / max(1, base.width), ch / max(1, base.height)) * st['fallback_zoom']
                 rw = max(60, min(3200, int(base.width * scale)))
@@ -293,14 +388,7 @@ class CadViewerMixin:
                 px = int(cw // 2 + st['fallback_pan'][0] - rw // 2)
                 py = int(ch // 2 + st['fallback_pan'][1] - rh // 2)
                 img.paste(resized, (px, py))
-            else:
-                return
-
-            canvas.delete('all')
-            st['photo'] = ImageTk.PhotoImage(img)
-            st['img_item'] = canvas.create_image(0, 0, image=st['photo'], anchor='nw')
-            _draw_overlays()
-            _update_status()
+                _apply_canvas_image(img)
 
         def _draw_badge(cx_s, cy_s, text_str, fg_col='#FFB800', border_col='#FFB800'):
             tid = canvas.create_text(
@@ -876,6 +964,7 @@ class CadViewerMixin:
                 new_z = max(st['fit_zoom'] * 0.05, min(st['fit_zoom'] * 400.0, st['zoom'] * factor))
                 st['zoom'] = new_z
                 st['center'] = (wx - (e.x - cw / 2.0) / new_z, wy - (ch / 2.0 - e.y) / new_z)
+                _show_instant_zoom_preview()
             else:
                 st['fallback_zoom'] = max(0.3, min(6.0, st['fallback_zoom'] * factor))
             if st['wheel_job']:
@@ -883,7 +972,7 @@ class CadViewerMixin:
                     win.after_cancel(st['wheel_job'])
                 except tk.TclError:
                     pass
-            st['wheel_job'] = win.after(20, _render_scene)
+            st['wheel_job'] = win.after(95, _render_scene)
             return 'break'
 
         def _on_configure(_e):
@@ -924,6 +1013,22 @@ class CadViewerMixin:
                 return
             try:
                 while True:
+                    tok, img, r_center, r_zoom, skey = render_q.get_nowait()
+                    st['render_running'] = False
+                    if img is not None and tok == st['render_token']:
+                        st['rendered_img'] = img
+                        st['rendered_center'] = r_center
+                        st['rendered_zoom'] = r_zoom
+                        st['rendered_key'] = skey
+                        _apply_canvas_image(img)
+                    if st['render_pending'] is not None:
+                        next_req = st['render_pending']
+                        st['render_pending'] = None
+                        _launch_render_task(next_req)
+            except queue.Empty:
+                pass
+            try:
+                while True:
                     tok, doc, fb_img, note, need_banner = load_q.get_nowait()
                     if tok != st['load_token']:
                         continue
@@ -945,12 +1050,23 @@ class CadViewerMixin:
             except queue.Empty:
                 pass
             if not st['closed'] and win.winfo_exists():
-                win.after(60, _poll_load)
+                win.after(25, _poll_load)
+
+        def _show_viewer_loading():
+            if st['closed'] or not canvas.winfo_exists():
+                return
+            cw = max(240, canvas.winfo_width() or 860)
+            ch = max(200, canvas.winfo_height() or 580)
+            canvas.delete('all')
+            canvas.create_text(cw // 2, ch // 2 - 12, text=RLM + tr('جارٍ تحميل اللوحة الهندسية...'),
+                               fill=ACCENT_CYAN, font=(TERM_FONT, 12, 'bold'))
+            canvas.create_text(cw // 2, ch // 2 + 18, text=p.name, fill=FG_PRIMARY, font=(MONO_FONT, 9))
 
         def _start_async_load():
             st['load_token'] += 1
             tok = st['load_token']
             mode_var.set(tr('جارٍ تحميل اللوحة الهندسية...'))
+            win.after(20, _show_viewer_loading)
 
             def _worker():
                 ext = p.suffix.lower()
@@ -992,7 +1108,7 @@ class CadViewerMixin:
             threading.Thread(target=_worker, daemon=True).start()
 
         _set_tool('pan')
-        win.after(60, _poll_load)
+        win.after(25, _poll_load)
         _start_async_load()
         win.focus_force()
         return win

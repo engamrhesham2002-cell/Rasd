@@ -113,6 +113,58 @@ class CadEngineTests(unittest.TestCase):
             self.assertEqual(Path(found).resolve(), fake_conv.resolve())
             ce.save_dwg_converter_path('')
 
+    def test_negative_bulge_ocs_instancing_and_viewports(self):
+        """اختبار انحدار (Regression): عدم تحوّل أقواس bulge السالبة لدوائر عملاقة، ودعم OCS والبلوكات المتكررة."""
+        import ezdxf
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / 'regression_civil.dxf'
+            doc = ezdxf.new('R2010')
+            doc.layers.add('ROAD', color=5)      # Deep blue
+            doc.layers.add('TREES', color=3)     # Green
+            doc.layers.add('OUTLIER', color=1)
+
+            # بلوك شجرة يتكرر 5 مرات (يُختبر كـ Leaf Symbol Instance)
+            tree = doc.blocks.new(name='TREE_SYM')
+            tree.add_circle((0, 0), radius=1.5, dxfattribs={'layer': '0'})
+            tree.add_line((-1, 0), (1, 0), dxfattribs={'layer': '0'})
+
+            msp = doc.modelspace()
+            # مضلع بـ bulge سالب (قوس صغير باتجاه عقارب الساعة حول زاوية رصيف بعرض 100×50)
+            pts = [
+                (1000.0, 2000.0, 0.0),
+                (1080.0, 2000.0, -0.25),   # قوس CW صغير جدًا، كان سابقًا يتحول لدائرة ضخمة!
+                (1100.0, 2020.0, 0.0),
+                (1100.0, 2050.0, 0.0),
+                (1000.0, 2050.0, 0.0),
+            ]
+            msp.add_lwpolyline(pts, format='xyb', close=True, dxfattribs={'layer': 'ROAD'})
+
+            # قوس مقلوب بـ OCS extrusion=(0, 0, -1): إحداثي X في OCS سالب ليصبح موجبًا في WCS (حول X=+1050)
+            msp.add_arc(center=(-1050.0, 2025.0, 0.0), radius=8.0, start_angle=0, end_angle=90,
+                        dxfattribs={'layer': 'ROAD', 'extrusion': (0, 0, -1)})
+
+            for i in range(5):
+                msp.add_blockref('TREE_SYM', (1010.0 + i * 18.0, 2025.0), dxfattribs={'layer': 'TREES'})
+
+            doc.saveas(str(p))
+            cad = ce.load_cad_document(p, use_cache=False)
+            model = cad.layouts['Model']
+
+            minx, miny, maxx, maxy = model.extents
+            # يجب أن تبقى حدود اللوحة محصورة بدقة حول (1000..1100, 2000..2050) بدون أي دائرة عملاقة أو انعكاس لـ -1050!
+            self.assertGreaterEqual(minx, 990.0)
+            self.assertLessEqual(maxx, 1110.0)
+            self.assertGreaterEqual(miny, 1990.0)
+            self.assertLessEqual(maxy, 2060.0)
+            self.assertEqual(len(model.instances), 5)
+
+            # التحقق من ملاءمة طبقة الأشجار منفردة ورسمها
+            tree_ext = ce.compute_visible_extents(model, {'TREES'})
+            self.assertGreaterEqual(tree_ext[0], 1005.0)
+            center, zoom = ce.fit_zoom_and_center(model.extents, 640, 420)
+            im = ce.render_cad_viewport(model, 640, 420, center, zoom, visible_layers={'ROAD', 'TREES'}, bg_mode='dark')
+            self.assertGreater(max(ImageStat.Stat(im).stddev), 4.0)
+
     def test_cad_viewer_translations(self):
         prev = i18n.get_language()
         try:

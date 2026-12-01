@@ -246,7 +246,8 @@ class CadViewerMixin:
             if ldata:
                 pct = int(round((st['zoom'] / max(1e-9, st['fit_zoom'])) * 100))
                 lyrs = f"{len(st['visible_layers'])}/{len(ldata.layers)}"
-                ents = f"{len(ldata.primitives) + len(ldata.texts):,}"
+                total_e = getattr(ldata, 'total_entities', 0) or (len(ldata.primitives) + len(ldata.texts))
+                ents = f"{total_e:,}"
                 m_part = f"  |  {st['measure_text']}" if st['measure_text'] else ''
                 status_var.set(f"{coord_txt}  |  Zoom: {pct}%  |  Layers: {lyrs}  |  Entities: {ents}{m_part}")
             elif st['fallback_img'] is not None:
@@ -344,7 +345,8 @@ class CadViewerMixin:
             cw = max(200, canvas.winfo_width())
             ch = max(160, canvas.winfo_height())
             if ldata is not None:
-                center, zoom = ce.fit_zoom_and_center(ldata.extents, cw, ch)
+                ext = ce.compute_visible_extents(ldata, st['visible_layers'])
+                center, zoom = ce.fit_zoom_and_center(ext, cw, ch)
                 st['center'] = center
                 st['zoom'] = zoom
                 st['fit_zoom'] = zoom
@@ -416,6 +418,17 @@ class CadViewerMixin:
             _rebuild_layers_list()
             _render_scene()
 
+        def _readable_layer_hex(rgb):
+            r, g, b = int(rgb[0]), int(rgb[1]), int(rgb[2])
+            luma = 0.299 * r + 0.587 * g + 0.114 * b
+            if luma < 85:
+                if b > 150 and r < 80 and g < 80:
+                    return '#58a6ff'
+                r = min(255, int(r * 0.45 + 150))
+                g = min(255, int(g * 0.45 + 155))
+                b = min(255, int(b * 0.45 + 165))
+            return f'#{r:02x}{g:02x}{b:02x}'
+
         def _rebuild_layers_list(*_):
             for iid in layers_tv.get_children():
                 layers_tv.delete(iid)
@@ -431,11 +444,9 @@ class CadViewerMixin:
                 if flt and flt not in lname.casefold():
                     continue
                 on = lname in st['visible_layers']
-                r, g, b = info['color']
-                if r + g + b < 90:
-                    r, g, b = 220, 230, 240
-                tag_name = f'lyr_{r}_{g}_{b}'
-                layers_tv.tag_configure(tag_name, foreground=f'#{r:02x}{g:02x}{b:02x}', background=BG_PANEL)
+                fg_hex = _readable_layer_hex(info['color'])
+                tag_name = f'lyr_{fg_hex[1:]}'
+                layers_tv.tag_configure(tag_name, foreground=fg_hex, background=BG_PANEL)
                 layers_tv.insert(
                     '', 'end', iid=lname,
                     values=('✓' if on else ' ', f'  {lname}', str(info['count'])),
@@ -456,10 +467,9 @@ class CadViewerMixin:
                 st['visible_layers'].add(iid)
                 on = True
             info = ldata.layers[iid]
-            r, g, b = info['color']
-            if r + g + b < 90:
-                r, g, b = 220, 230, 240
-            tag_name = f'lyr_{r}_{g}_{b}'
+            fg_hex = _readable_layer_hex(info['color'])
+            tag_name = f'lyr_{fg_hex[1:]}'
+            layers_tv.tag_configure(tag_name, foreground=fg_hex, background=BG_PANEL)
             layers_tv.item(iid, values=('✓' if on else ' ', f'  {iid}', str(info['count'])),
                            tags=(tag_name if on else 'layer_off',))
             lcount_var.set(f"{len(st['visible_layers'])}/{len(ldata.layers)}")
@@ -485,7 +495,9 @@ class CadViewerMixin:
             doc = st['doc']
             if not doc:
                 return
-            for lname in doc.layout_order:
+            order = doc.layout_order
+            shown_tabs = order if len(order) <= 5 else order[:4]
+            for lname in shown_tabs:
                 active = (lname == st['layout_name'])
                 b = tk.Button(layouts_bar, text=lname, command=lambda n=lname: _switch_layout(n),
                               bg=BG_SELECTED if active else BG_VOID,
@@ -493,6 +505,14 @@ class CadViewerMixin:
                               relief='solid', borderwidth=1, font=(MONO_FONT, 8, 'bold'), padx=8, pady=2, cursor='hand2')
                 b._rasd_no_translate = True
                 b.pack(side='right', padx=2)
+            if len(order) > 5:
+                combo_var = tk.StringVar(value=st['layout_name'])
+                combo_var._rasd_no_translate = True
+                cb = ttk.Combobox(layouts_bar, textvariable=combo_var, values=tuple(order),
+                                  state='readonly', width=22, style='Office.TCombobox')
+                cb._rasd_no_translate = True
+                cb.pack(side='right', padx=(4, 2))
+                cb.bind('<<ComboboxSelected>>', lambda _e: _switch_layout(combo_var.get()))
 
         # -------------------------------------------------------------------
         # التصدير والطباعة وربط محوّل DWG
@@ -705,6 +725,7 @@ class CadViewerMixin:
         canvas.bind('<Motion>', _on_motion)
         canvas.bind('<Button-3>', _on_right_click)
         canvas.bind('<ButtonPress-2>', _on_mid_press)
+        canvas.bind('<Double-Button-2>', lambda _e: _zoom_extents())
         canvas.bind('<B2-Motion>', _on_motion)
         canvas.bind('<ButtonRelease-2>', _on_release)
         canvas.bind('<MouseWheel>', _on_wheel)

@@ -11,7 +11,7 @@ MAX_IMAGE_PREVIEW_PIXELS = 40_000_000
 MAX_EMBEDDED_IMAGE_PIXELS = 24_000_000
 MAX_DWG_SCAN_BYTES = 32 * 1024 * 1024
 MAX_DWG_PLOT_BYTES = 80 * 1024 * 1024
-MAX_DXF_BYTES = 45 * 1024 * 1024
+MAX_DXF_BYTES = 120 * 1024 * 1024
 
 # تشكيل الحروف العربية وإعادة ترتيب اتجاه النص قبل رسمه على صور المعاينة.
 # مكتبة PIL ترسم النص كما هو من اليسار لليمين، لذلك النص العربي يظهر مفككًا
@@ -261,7 +261,7 @@ class PreviewRenderMixin:
   ext=p.suffix.lower()
   bg_mode=getattr(self,'cad_preview_bg','dark')
   try:
-   st=p.stat();cache_dir=LOG/'.preview_cache';cache_dir.mkdir(exist_ok=True);cache_key=hashlib.sha1(f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|{bg_mode}'.encode('utf-8')).hexdigest();cached=cache_dir/f'{cache_key}.png'
+   st=p.stat();cache_dir=LOG/'.preview_cache';cache_dir.mkdir(exist_ok=True);cache_key=hashlib.sha1(f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|{bg_mode}|cad_v3'.encode('utf-8')).hexdigest();cached=cache_dir/f'{cache_key}.png'
    if cached.is_file():
     with Image.open(cached) as im:return im.convert('RGB').copy(),'معاينة CAD جاهزة من الذاكرة السريعة'
   except Exception:cached=None
@@ -277,12 +277,14 @@ class PreviewRenderMixin:
     doc=ce.load_cad_document(p,source_kind='dxf')
     ldata=doc.layouts[doc.layout_order[0]]
     vis={k for k,v in ldata.layers.items() if v.get('on',True)} or set(ldata.layers.keys())
-    center,zoom=ce.fit_zoom_and_center(ldata.extents,860,640)
-    im=ce.render_cad_viewport(ldata,860,640,center,zoom,visible_layers=vis,bg_mode=bg_mode)
+    center,zoom=ce.fit_zoom_and_center(ldata.extents,840,620)
+    raw_im=ce.render_cad_viewport(ldata,840,620,center,zoom,visible_layers=vis,bg_mode=bg_mode)
+    total_e=getattr(ldata,'total_entities',0) or len(ldata.primitives)
+    framed=self.frame_image(raw_im,f'معاينة CAD هندسية ({len(ldata.layers)} طبقة)')
     if cached:
-     try:im.save(cached,'PNG')
+     try:framed.save(cached,'PNG')
      except Exception:pass
-    return im,f'معاينة هندسية ({len(ldata.primitives):,} عنصر) — اضغط «عارض CAD التفاعلي» للتكبير والقياس'
+    return framed,f'معاينة هندسية ({total_e:,} عنصر · {len(ldata.layers)} طبقة) — اضغط «عارض CAD التفاعلي» للتكبير والقياس'
    elif ext=='.dwg':
     conv_dxf,conv_kind,_=ce.convert_dwg_to_dxf_cached(p)
     if token is not None and token != getattr(self,'preview_token',0):
@@ -291,12 +293,14 @@ class PreviewRenderMixin:
      doc=ce.load_cad_document(conv_dxf,source_kind='dwg_dxf',converter_kind=conv_kind)
      ldata=doc.layouts[doc.layout_order[0]]
      vis={k for k,v in ldata.layers.items() if v.get('on',True)} or set(ldata.layers.keys())
-     center,zoom=ce.fit_zoom_and_center(ldata.extents,860,640)
-     im=ce.render_cad_viewport(ldata,860,640,center,zoom,visible_layers=vis,bg_mode=bg_mode)
+     center,zoom=ce.fit_zoom_and_center(ldata.extents,840,620)
+     raw_im=ce.render_cad_viewport(ldata,840,620,center,zoom,visible_layers=vis,bg_mode=bg_mode)
+     total_e=getattr(ldata,'total_entities',0) or len(ldata.primitives)
+     framed=self.frame_image(raw_im,f'معاينة CAD هندسية ({conv_kind.upper()} · {len(ldata.layers)} طبقة)')
      if cached:
-      try:im.save(cached,'PNG')
+      try:framed.save(cached,'PNG')
       except Exception:pass
-     return im,f'معاينة هندسية كاملة ({conv_kind.upper()}) — {len(ldata.primitives):,} عنصر'
+     return framed,f'معاينة هندسية كاملة ({conv_kind.upper()}) — {total_e:,} عنصر · {len(ldata.layers)} طبقة'
   except Exception:
    pass
 
@@ -384,6 +388,13 @@ class PreviewRenderMixin:
  def _find_accoreconsole(self):
   cached=getattr(self,'_accoreconsole_path',None)
   if cached is not None:return cached if cached and cached.is_file() else None
+  try:
+   import cad_engine as ce
+   kind,exe=ce.find_dwg_converter()
+   if kind=='autocad' and exe and Path(exe).is_file():
+    self._accoreconsole_path=Path(exe)
+    return Path(exe)
+  except Exception:pass
   roots=[Path(os.environ.get('ProgramFiles','C:/Program Files'))/'Autodesk',Path(os.environ.get('ProgramFiles(x86)','C:/Program Files (x86)'))/'Autodesk']
   found=[]
   for root in roots:

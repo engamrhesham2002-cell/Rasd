@@ -1,14 +1,17 @@
-# Rasd - محرك قراءة وتحويل ورسم لوحات AutoCAD (DXF / DWG) مستقل عن واجهة Tk
+# Rasd - محرك قراءة وتحويل ورسم لوحات AutoCAD (DXF / DWG) عالي الدقة والسرعة
 import hashlib
 import math
 import os
+import pickle
 import re
 import shutil
 import subprocess
 import tempfile
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from config import BASE
@@ -22,8 +25,9 @@ except Exception:
     _bidi_get_display = None
 
 APP_SETTING_CAD_CONVERTER = 'cad_converter_path'
-MAX_DXF_PRIMITIVES = 250_000
-MAX_INSERT_DEPTH = 6
+CAD_GEOM_CACHE_VERSION = 'cad_geom_v4'
+CAD_DXF_CACHE_VERSION = 'cad_dxf_v2'
+MAX_INSERT_DEPTH = 8
 _ARABIC_RE = re.compile(r'[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]')
 
 # ألوان الخلفية القياسية
@@ -35,12 +39,45 @@ BG_MODES = {
 
 
 @dataclass
+class CadBlockDef:
+    name: str
+    # items: list of (raw_layer, color_mode_int, rgb_tuple, pts_nx2_f32, is_solid_bool)
+    # color_mode_int: 0=bylayer, 1=byblock, 2=explicit_rgb
+    items: list = field(default_factory=list)
+    texts: list = field(default_factory=list)   # (lx, ly, height, rot_deg, text, raw_layer, color_mode_int, rgb_tuple)
+    bbox: tuple = None                          # (minx, miny, maxx, maxy)
+    primary_layer: str = '0'
+    primary_cmode: int = 0
+    primary_rgb: tuple = (220, 230, 240)
+
+
+@dataclass
 class CadLayoutData:
     name: str
     layers: dict = field(default_factory=dict)       # layer_name -> {'name', 'color', 'on', 'count'}
-    primitives: list = field(default_factory=list)   # [(layer_name, rgb_tuple, points_tuple, bbox_4tuple)]
-    texts: list = field(default_factory=list)        # [(x, y, height, text, layer_name, rgb_tuple)]
+    primitives: list = field(default_factory=list)   # [(layer_name, rgb_tuple, arr_nx2_f32, bbox_4tuple, is_solid)]
+    instances: list = field(default_factory=list)    # [(ins_layer, ins_rgb, block_name, affine6_tuple, world_bbox_4tuple)]
+    texts: list = field(default_factory=list)        # [(x, y, height, text, layer_name, rgb_tuple, rot_deg)]
+    viewports: list = field(default_factory=list)    # Paper Space viewports -> [{'paper_bbox', 'model_bbox', 'frozen_layers'}]
     extents: tuple = (-100.0, -100.0, 100.0, 100.0)
+    total_entities: int = 0
+
+    # فهارس NumPy سريعة للفرز والرسم الفوري (تُبنى تلقائيًا عبر _finalize_layout)
+    _layer_names: list = field(default_factory=list, repr=False)
+    _layer_index: dict = field(default_factory=dict, repr=False)
+    _layer_rgbs: object = field(default=None, repr=False)
+    _prim_bboxes: object = field(default=None, repr=False)
+    _prim_lids: object = field(default=None, repr=False)
+    _prim_rgbs: object = field(default=None, repr=False)
+    _prim_solid: object = field(default=None, repr=False)
+    _inst_bboxes: object = field(default=None, repr=False)
+    _inst_lids: object = field(default=None, repr=False)
+    _inst_eff_lids: object = field(default=None, repr=False)
+    _inst_rgbs: object = field(default=None, repr=False)
+    _inst_affines: object = field(default=None, repr=False)
+    _inst_bnames: list = field(default_factory=list, repr=False)
+    _block_defs_ref: dict = field(default_factory=dict, repr=False)
+    _model_layout_ref: object = field(default=None, repr=False)
 
 
 @dataclass
@@ -51,6 +88,7 @@ class CadDocument:
     layouts: dict = field(default_factory=dict)      # layout_name -> CadLayoutData
     layout_order: list = field(default_factory=list)
     layers: dict = field(default_factory=dict)       # union of layers
+    block_defs: dict = field(default_factory=dict)   # block_name -> CadBlockDef
 
 
 # ---------------------------------------------------------------------------
@@ -147,6 +185,7 @@ def find_dwg_converter():
     acad_roots = [
         Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'Autodesk',
         Path(os.environ.get('ProgramFiles(x86)', 'C:/Program Files (x86)')) / 'Autodesk',
+        Path('C:/2020'),
         Path('D:/Autodesk'),
         Path('E:/Autodesk'),
     ]
@@ -179,8 +218,8 @@ def save_dwg_converter_path(exe_path):
     return val
 
 
-def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=45):
-    """يحوّل ملف DWG إلى DXF في الكاش، ويعيد (dxf_path, kind, error_reason)."""
+def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=60):
+    """يحوّل ملف DWG إلى DXF في الكاش (دون أي تعديل على الملف الأصلي)، ويعيد (dxf_path, kind, error_reason)."""
     p = Path(dwg_path)
     if not p.is_file():
         return None, None, 'الملف غير موجود'
@@ -191,7 +230,7 @@ def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=45):
 
     try:
         st = p.stat()
-        key_raw = f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|{kind}'
+        key_raw = f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|{kind}|{CAD_DXF_CACHE_VERSION}'
     except OSError as err:
         return None, None, str(err)
 
@@ -211,8 +250,23 @@ def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=45):
         except OSError:
             pass
 
+    # التوافق مع ملفات الكاش المحوّلة مسبقًا إن وُجدت بنفس المفتاح القديم
+    legacy_key = hashlib.sha1(f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|{kind}'.encode('utf-8')).hexdigest()
+    legacy_dxf = target_dir / f'{legacy_key}.dxf'
+    if legacy_dxf.is_file():
+        try:
+            if legacy_dxf.stat().st_size > 100:
+                return legacy_dxf, kind, None
+        except OSError:
+            pass
+
     workdir = Path(tempfile.mkdtemp(prefix='rasd_dwg2dxf_'))
     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    env = os.environ.copy()
+    # إضافة مجلد اللوحة الأصلي لمسار البحث عن المراجع الخارجية (XREFs) للقراءة فقط دون لمس الملف الأصلي
+    orig_dir = str(p.parent)
+    env['ACAD'] = orig_dir + (';' + env['ACAD'] if env.get('ACAD') else '')
+
     try:
         if kind == 'oda':
             in_dir = workdir / 'in'
@@ -222,7 +276,7 @@ def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=45):
             src = in_dir / 'input.dwg'
             shutil.copy2(p, src)
             cmd = [str(exe), str(in_dir), str(out_dir), 'ACAD2018', 'DXF', '0', '1', src.name]
-            subprocess.run(cmd, cwd=str(workdir), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            subprocess.run(cmd, cwd=str(workdir), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            timeout=timeout, creationflags=flags, check=False)
             produced = out_dir / 'input.dxf'
             if not produced.is_file():
@@ -236,14 +290,14 @@ def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=45):
             dxf_str = str(produced).replace('\\', '/')
             scr.write_text(f'FILEDIA 0\nCMDDIA 0\n_.DXFOUT "{dxf_str}" 16\n_.QUIT _Y\n', encoding='utf-8')
             cmd = [str(exe), '/i', str(src), '/s', str(scr), '/l', 'en-US']
-            subprocess.run(cmd, cwd=str(workdir), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            subprocess.run(cmd, cwd=str(workdir), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            timeout=timeout, creationflags=flags, check=False)
         else:  # libredwg
             src = workdir / 'input.dwg'
             produced = workdir / 'output.dxf'
             shutil.copy2(p, src)
             cmd = [str(exe), '-o', str(produced), str(src)]
-            subprocess.run(cmd, cwd=str(workdir), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            subprocess.run(cmd, cwd=str(workdir), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            timeout=timeout, creationflags=flags, check=False)
 
         if produced.is_file() and produced.stat().st_size > 100:
@@ -259,12 +313,14 @@ def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=45):
 
 
 # ---------------------------------------------------------------------------
-# استخراج الكيانات والطبقات والـ Layouts من DXF عبر ezdxf
+# دوال الألوان والتحويلات الهندسية الدقيقة (OCS / Matrix44 / Bulge / Paths)
 # ---------------------------------------------------------------------------
 def _aci_to_rgb(aci, fallback=(220, 230, 240)):
     try:
         import ezdxf
-        idx = int(aci)
+        idx = abs(int(aci))
+        if idx == 7:
+            return (255, 255, 255)
         if 1 <= idx <= 255:
             rgb = ezdxf.colors.aci2rgb(idx)
             return (int(rgb[0]), int(rgb[1]), int(rgb[2]))
@@ -273,36 +329,110 @@ def _aci_to_rgb(aci, fallback=(220, 230, 240)):
     return fallback
 
 
-def _layer_rgb(doc, layer_name):
-    try:
-        if layer_name in doc.layers:
-            lyr = doc.layers.get(layer_name)
-            tc = getattr(lyr.dxf, 'true_color', None)
-            if tc:
-                import ezdxf
-                rgb = ezdxf.colors.int2rgb(int(tc))
-                return (int(rgb[0]), int(rgb[1]), int(rgb[2]))
-            return _aci_to_rgb(getattr(lyr.dxf, 'color', 7))
-    except Exception:
-        pass
-    return (220, 230, 240)
+def _build_doc_layers(doc):
+    import ezdxf
+    out = {}
+    for lyr in doc.layers:
+        try:
+            name = str(lyr.dxf.name or '0')
+        except Exception:
+            continue
+        rgb = (220, 230, 240)
+        try:
+            if lyr.dxf.hasattr('true_color'):
+                c = ezdxf.colors.int2rgb(int(lyr.dxf.true_color))
+                rgb = (int(c[0]), int(c[1]), int(c[2]))
+            else:
+                raw_c = int(getattr(lyr.dxf, 'color', 7) or 7)
+                rgb = _aci_to_rgb(abs(raw_c))
+        except Exception:
+            pass
+        on = True
+        try:
+            on = bool(lyr.is_on()) and not bool(lyr.is_frozen())
+        except Exception:
+            pass
+        if name.casefold() == 'defpoints':
+            on = False
+        out[name] = {'name': name, 'color': rgb, 'on': on, 'count': 0}
+    if '0' not in out:
+        out['0'] = {'name': '0', 'color': (255, 255, 255), 'on': True, 'count': 0}
+    return out
 
 
-def _entity_rgb(entity, doc, layer_rgb, parent_rgb=None):
+def _entity_color_spec(entity):
+    """يعيد (mode, rgb) حيث mode: 0=ByLayer, 1=ByBlock, 2=ExplicitRGB."""
     try:
-        tc = getattr(entity.dxf, 'true_color', None)
-        if tc:
+        if entity.dxf.hasattr('true_color'):
             import ezdxf
-            rgb = ezdxf.colors.int2rgb(int(tc))
-            return (int(rgb[0]), int(rgb[1]), int(rgb[2]))
-        aci = int(getattr(entity.dxf, 'color', 256))
-        if aci == 0 and parent_rgb is not None:  # ByBlock
-            return parent_rgb
-        if aci == 256 or aci < 0:  # ByLayer
-            return layer_rgb
-        return _aci_to_rgb(aci, layer_rgb)
+            c = ezdxf.colors.int2rgb(int(entity.dxf.true_color))
+            return 2, (int(c[0]), int(c[1]), int(c[2]))
+        aci = int(getattr(entity.dxf, 'color', 256) or 256)
+        if aci == 0:
+            return 1, (220, 230, 240)
+        if aci == 256 or aci < 0:
+            return 0, (220, 230, 240)
+        return 2, _aci_to_rgb(aci)
     except Exception:
-        return layer_rgb
+        return 0, (220, 230, 240)
+
+
+def _resolve_color(cmode, crgb, eff_layer, layers_map, parent_rgb=None):
+    if cmode == 2:
+        return crgb
+    if cmode == 1 and parent_rgb is not None:
+        return parent_rgb
+    info = layers_map.get(eff_layer) or layers_map.get('0')
+    return info['color'] if info else (220, 230, 240)
+
+
+def _matrix44_to_affine6(m):
+    """يستخرج معاملات التحويل الثنائي الأبعاد (m00, m01, m10, m11, tx, ty) من Matrix44."""
+    p0 = m.transform((0.0, 0.0, 0.0))
+    px = m.transform((1.0, 0.0, 0.0))
+    py = m.transform((0.0, 1.0, 0.0))
+    tx, ty = float(p0.x), float(p0.y)
+    return (
+        float(px.x) - tx,
+        float(px.y) - ty,
+        float(py.x) - tx,
+        float(py.y) - ty,
+        tx,
+        ty,
+    )
+
+
+def _compose_affine6(parent_a, child_a):
+    """يركّب تحويلين ثنائيي الأبعاد: parent(child(pt))."""
+    a00, a01, a10, a11, atx, aty = parent_a
+    b00, b01, b10, b11, btx, bty = child_a
+    return (
+        b00 * a00 + b01 * a10,
+        b00 * a01 + b01 * a11,
+        b10 * a00 + b11 * a10,
+        b10 * a01 + b11 * a11,
+        btx * a00 + bty * a10 + atx,
+        btx * a01 + bty * a11 + aty,
+    )
+
+
+def _apply_affine6(pts_nx2, aff):
+    m00, m01, m10, m11, tx, ty = aff
+    x = pts_nx2[:, 0]
+    y = pts_nx2[:, 1]
+    out = np.empty_like(pts_nx2, dtype=np.float32)
+    out[:, 0] = x * m00 + y * m10 + tx
+    out[:, 1] = x * m01 + y * m11 + ty
+    return out
+
+
+def _affine_scale_and_rot(aff):
+    m00, m01, m10, m11, _, _ = aff
+    sx = math.hypot(m00, m01)
+    sy = math.hypot(m10, m11)
+    scale = max(sx, sy, 1e-6)
+    rot_deg = math.degrees(math.atan2(m01, m00))
+    return scale, rot_deg
 
 
 def _clean_mtext(raw):
@@ -312,253 +442,633 @@ def _clean_mtext(raw):
     txt = re.sub(r'\\[fFcChHwWaAqQpPtT][^;]*;', '', txt)
     txt = txt.replace('{', '').replace('}', '')
     txt = re.sub(r'\\L|\\l|\\O|\\o|\\K|\\k', '', txt)
+    txt = txt.replace('%%c', 'Ø').replace('%%C', 'Ø').replace('%%d', '°').replace('%%D', '°').replace('%%p', '±').replace('%%P', '±')
     return txt.strip()
 
 
-def _bbox_of_points(pts):
-    xs = [p[0] for p in pts]
-    ys = [p[1] for p in pts]
-    return (min(xs), min(ys), max(xs), max(ys))
-
-
-def _bulge_segment_points(p1, p2, bulge, steps=12):
-    """يحوّل ضلع LWPOLYLINE ذي تقوّس (bulge) إلى نقاط قوس سلسة."""
+def _bulge_segment_points(p1, p2, bulge, steps=16):
+    """يحوّل ضلع LWPOLYLINE ذي تقوّس (bulge) إلى نقاط قوس صحيحة بالاتجاه الصحيح (CW أو CCW)."""
     if abs(bulge) < 1e-6:
         return [p2]
     try:
         from ezdxf.math import bulge_to_arc
+        # ملاحظة مهمة: bulge_to_arc يبدّل زاويتي البداية والنهاية تلقائيًا عندما يكون bulge سالبًا
+        # بحيث يكون القوس دائمًا بعكس عقارب الساعة من start_ang إلى end_ang!
         center, start_ang, end_ang, radius = bulge_to_arc(p1, p2, bulge)
         if radius <= 1e-9 or not math.isfinite(radius):
             return [p2]
-        sweep = end_ang - start_ang
-        if bulge > 0 and sweep < 0:
-            sweep += 2 * math.pi
-        elif bulge < 0 and sweep > 0:
-            sweep -= 2 * math.pi
-        n = max(4, min(28, int(abs(sweep) / (2 * math.pi) * 28) + 2))
-        out = []
+        ccw_span = (end_ang - start_ang) % (2.0 * math.pi)
+        if ccw_span < 1e-9:
+            ccw_span = 2.0 * math.pi
+        n = max(4, min(steps, int(ccw_span / (2.0 * math.pi) * 32) + 2))
         cx, cy = float(center[0]), float(center[1])
-        for i in range(1, n):
-            ang = start_ang + sweep * (i / n)
-            out.append((cx + radius * math.cos(ang), cy + radius * math.sin(ang)))
-        out.append(p2)
+        out = []
+        if bulge > 0:
+            for i in range(1, n):
+                ang = start_ang + ccw_span * (i / n)
+                out.append((cx + radius * math.cos(ang), cy + radius * math.sin(ang)))
+        else:
+            for i in range(1, n):
+                ang = end_ang - ccw_span * (i / n)
+                out.append((cx + radius * math.cos(ang), cy + radius * math.sin(ang)))
+        out.append((float(p2[0]), float(p2[1])))
         return out
     except Exception:
         return [p2]
 
 
-def _arc_points(cx, cy, r, start_deg, end_deg, steps=28):
-    if r <= 1e-9 or not (math.isfinite(cx) and math.isfinite(cy) and math.isfinite(r)):
-        return []
-    a1 = math.radians(start_deg)
-    a2 = math.radians(end_deg)
-    while a2 <= a1:
-        a2 += 2 * math.pi
-    span = a2 - a1
-    n = max(6, min(steps, int(span / (2 * math.pi) * steps) + 3))
-    return [(cx + r * math.cos(a1 + span * i / n), cy + r * math.sin(a1 + span * i / n)) for i in range(n + 1)]
+def _extract_entity_paths_2d(entity, ezpath_mod):
+    """يحوّل كيان DXF إلى قائمة مصفوفات Nx2 (float32) بإحداثيات العالم WCS بدقة كاملة."""
+    dxftype = entity.dxftype()
+    polys = []
+
+    if dxftype == 'LINE':
+        s, en = entity.dxf.start, entity.dxf.end
+        arr = np.array([[float(s.x), float(s.y)], [float(en.x), float(en.y)]], dtype=np.float32)
+        if np.all(np.isfinite(arr)):
+            polys.append(arr)
+        return polys
+
+    if dxftype == 'POINT':
+        loc = entity.dxf.location
+        px, py = float(loc.x), float(loc.y)
+        if math.isfinite(px) and math.isfinite(py):
+            polys.append(np.array([[px, py], [px, py]], dtype=np.float32))
+        return polys
+
+    if dxftype == 'HATCH':
+        try:
+            for p in ezpath_mod.from_hatch(entity):
+                cpts = p.control_vertices()
+                if not cpts:
+                    continue
+                xs = [v.x for v in cpts]
+                ys = [v.y for v in cpts]
+                span = max(max(xs) - min(xs), max(ys) - min(ys))
+                dist = max(0.004, span * 0.004)
+                pts = [(v.x, v.y) for v in p.flattening(distance=dist)]
+                if len(pts) >= 2:
+                    arr = np.asarray(pts, dtype=np.float32)
+                    if np.all(np.isfinite(arr)):
+                        polys.append(arr)
+        except Exception:
+            pass
+        return polys
+
+    if dxftype in ('LWPOLYLINE', 'POLYLINE', 'CIRCLE', 'ARC', 'ELLIPSE', 'SPLINE', 'HELIX', 'SOLID', 'TRACE', '3DFACE'):
+        try:
+            p = ezpath_mod.make_path(entity)
+            if len(p) == 0:
+                return polys
+            cpts = p.control_vertices()
+            if cpts:
+                xs = [v.x for v in cpts]
+                ys = [v.y for v in cpts]
+                span = max(max(xs) - min(xs), max(ys) - min(ys))
+            else:
+                span = 1.0
+            dist = max(1e-4, span * 0.003)
+            for sub in p.sub_paths():
+                pts = [(v.x, v.y) for v in sub.flattening(distance=dist)]
+                if len(pts) >= 2:
+                    arr = np.asarray(pts, dtype=np.float32)
+                    if np.all(np.isfinite(arr)):
+                        polys.append(arr)
+        except Exception:
+            pass
+    return polys
 
 
-def _circle_points(cx, cy, r, steps=36):
-    if r <= 1e-9 or not (math.isfinite(cx) and math.isfinite(cy) and math.isfinite(r)):
-        return []
-    return [(cx + r * math.cos(2 * math.pi * i / steps), cy + r * math.sin(2 * math.pi * i / steps)) for i in range(steps + 1)]
+def _extract_text_spec(entity):
+    """يستخرج (wx, wy, height, rot_deg, clean_text) من TEXT أو MTEXT أو ATTRIB مع تحويل OCS."""
+    dxftype = entity.dxftype()
+    try:
+        if dxftype in ('TEXT', 'ATTRIB'):
+            raw_ins = entity.dxf.insert
+            try:
+                wcs_pt = entity.ocs().to_wcs(raw_ins)
+                tx, ty = float(wcs_pt.x), float(wcs_pt.y)
+            except Exception:
+                tx, ty = float(raw_ins.x), float(raw_ins.y)
+            h = float(getattr(entity.dxf, 'height', 0.0) or 1.0)
+            rot = float(getattr(entity.dxf, 'rotation', 0.0) or 0.0)
+            raw_txt = getattr(entity.dxf, 'text', '')
+        else:  # MTEXT
+            ins = entity.dxf.insert
+            tx, ty = float(ins.x), float(ins.y)
+            h = float(getattr(entity.dxf, 'char_height', 0.0) or getattr(entity.dxf, 'height', 0.0) or 1.0)
+            rot = 0.0
+            try:
+                rot = float(entity.get_rotation())
+            except Exception:
+                rot = float(getattr(entity.dxf, 'rotation', 0.0) or 0.0)
+            raw_txt = getattr(entity, 'text', '')
+        if not (math.isfinite(tx) and math.isfinite(ty) and math.isfinite(h)):
+            return None
+        clean = _clean_mtext(raw_txt)
+        if not clean:
+            return None
+        return (tx, ty, max(0.01, abs(h)), rot, clean)
+    except Exception:
+        return None
 
 
-def compute_extents(primitives, texts=None):
-    """يحسب حدود اللوحة مع حماية من النقاط الشاذة البعيدة جدًا عن بقية الرسم."""
-    xs = []
-    ys = []
-    for _, _, pts, bbox in primitives:
-        if bbox[0] == bbox[2] and bbox[1] == bbox[3]:
-            xs.append(bbox[0])
-            ys.append(bbox[1])
-        else:
-            xs.extend((bbox[0], bbox[2]))
-            ys.extend((bbox[1], bbox[3]))
-    if not xs and texts:
-        for tx, ty, *_ in texts:
-            xs.append(tx)
-            ys.append(ty)
-    if not xs:
+# ---------------------------------------------------------------------------
+# حساب الحدود الذكية (Dominant Cluster Extents) لتفادي النقاط الشاذة عند (0,0)
+# ---------------------------------------------------------------------------
+def compute_extents(primitives, texts=None, instances=None):
+    """يحسب حدود اللوحة الفعلية مع استبعاد النقاط الشاذة المعزولة بعيدًا بمئات الكيلومترات (مثل 0,0 في لوحات UTM)."""
+    boxes = []
+    weights = []
+
+    for item in primitives or ():
+        bb = item[3]
+        if all(math.isfinite(v) for v in bb):
+            boxes.append(bb)
+            weights.append(1.0)
+
+    for inst in instances or ():
+        bb = inst[4]
+        if all(math.isfinite(v) for v in bb):
+            boxes.append(bb)
+            weights.append(3.0)
+
+    if not boxes and texts:
+        for t in texts:
+            tx, ty, th = float(t[0]), float(t[1]), float(t[2])
+            if math.isfinite(tx) and math.isfinite(ty):
+                boxes.append((tx, ty, tx + th * 2.0, ty + th))
+                weights.append(1.0)
+
+    if not boxes:
         return (-100.0, -100.0, 100.0, 100.0)
 
-    raw_minx, raw_maxx = min(xs), max(xs)
-    raw_miny, raw_maxy = min(ys), max(ys)
+    arr = np.asarray(boxes, dtype=np.float64)
+    if len(arr) >= 20:
+        w = np.asarray(weights, dtype=np.float64)
+        cx = (arr[:, 0] + arr[:, 2]) * 0.5
+        cy = (arr[:, 1] + arr[:, 3]) * 0.5
 
-    if len(primitives) > 200:
-        sxs = sorted(xs)
-        sys_ = sorted(ys)
-        n = len(sxs)
-        lo = max(0, int(n * 0.01))
-        hi = min(n - 1, int(n * 0.99))
-        t_minx, t_maxx = sxs[lo], sxs[hi]
-        t_miny, t_maxy = sys_[lo], sys_[hi]
-        t_span = max(1e-6, max(t_maxx - t_minx, t_maxy - t_miny))
-        raw_span = max(raw_maxx - raw_minx, raw_maxy - raw_miny)
-        if raw_span > 50.0 * t_span:
-            raw_minx, raw_maxx, raw_miny, raw_maxy = t_minx, t_maxx, t_miny, t_maxy
+        # الوسيط الموزون لمركز ثقل المشروع الحقيقي
+        order_x = np.argsort(cx)
+        cum_x = np.cumsum(w[order_x])
+        total_w = cum_x[-1]
+        med_x = cx[order_x[np.searchsorted(cum_x, total_w * 0.5)]]
+        q02_x = arr[order_x[np.searchsorted(cum_x, total_w * 0.02)], 0]
+        q98_x = arr[order_x[np.searchsorted(cum_x, total_w * 0.98)], 2]
 
-    if raw_maxx - raw_minx < 1e-6:
-        raw_minx -= 5.0
-        raw_maxx += 5.0
-    if raw_maxy - raw_miny < 1e-6:
-        raw_miny -= 5.0
-        raw_maxy += 5.0
-    return (float(raw_minx), float(raw_miny), float(raw_maxx), float(raw_maxy))
+        order_y = np.argsort(cy)
+        cum_y = np.cumsum(w[order_y])
+        med_y = cy[order_y[np.searchsorted(cum_y, total_w * 0.5)]]
+        q02_y = arr[order_y[np.searchsorted(cum_y, total_w * 0.02)], 1]
+        q98_y = arr[order_y[np.searchsorted(cum_y, total_w * 0.98)], 3]
+
+        core_span = max(10.0, max(q98_x - q02_x, q98_y - q02_y))
+        raw_span = max(float(arr[:, 2].max() - arr[:, 0].min()), float(arr[:, 3].max() - arr[:, 1].min()))
+
+        # إذا كان هناك عنصر شاذ يبعد أكثر من 6 أضعاف حجم المشروع (مثل نقطة عند 0,0 لمشروع في إحداثيات UTM)
+        if raw_span > core_span * 6.0:
+            margin = core_span * 2.5
+            keep = (
+                (arr[:, 2] >= min(q02_x, med_x) - margin)
+                & (arr[:, 0] <= max(q98_x, med_x) + margin)
+                & (arr[:, 3] >= min(q02_y, med_y) - margin)
+                & (arr[:, 1] <= max(q98_y, med_y) + margin)
+            )
+            if np.any(keep):
+                arr = arr[keep]
+
+    minx = float(arr[:, 0].min())
+    miny = float(arr[:, 1].min())
+    maxx = float(arr[:, 2].max())
+    maxy = float(arr[:, 3].max())
+    if maxx - minx < 1e-6:
+        minx -= 5.0
+        maxx += 5.0
+    if maxy - miny < 1e-6:
+        miny -= 5.0
+        maxy += 5.0
+    return (minx, miny, maxx, maxy)
 
 
-def _collect_layout_entities(doc, entities, layers_dict, primitives, texts, depth=0, parent_layer=None, parent_rgb=None):
-    for e in entities:
-        if len(primitives) >= MAX_DXF_PRIMITIVES:
-            return
-        try:
-            dxftype = e.dxftype()
-        except Exception:
-            continue
+# ---------------------------------------------------------------------------
+# بناء الفهارس السريعة وتحميل مستند CAD مع الكاش الثنائي
+# ---------------------------------------------------------------------------
+def _finalize_layout(ldata, block_defs, model_layout=None):
+    ldata._block_defs_ref = block_defs
+    ldata._model_layout_ref = model_layout
 
-        try:
-            raw_lyr = str(getattr(e.dxf, 'layer', '') or '')
-            # في AutoCAD، الكيانات المرسومة على الطبقة '0' داخل البلوك ترث طبقة الـ INSERT
-            if parent_layer and (not raw_lyr or raw_lyr == '0'):
-                lyr = parent_layer
+    lnames = list(ldata.layers.keys())
+    if '0' not in ldata.layers:
+        ldata.layers['0'] = {'name': '0', 'color': (255, 255, 255), 'on': True, 'count': 0}
+        lnames.append('0')
+    lidx = {name: idx for idx, name in enumerate(lnames)}
+    ldata._layer_names = lnames
+    ldata._layer_index = lidx
+    ldata._layer_rgbs = np.array([ldata.layers[n]['color'] for n in lnames], dtype=np.uint8)
+
+    if ldata.primitives:
+        ldata._prim_bboxes = np.array([p[3] for p in ldata.primitives], dtype=np.float32)
+        ldata._prim_lids = np.array([lidx.get(p[0], 0) for p in ldata.primitives], dtype=np.int32)
+        ldata._prim_rgbs = np.array([p[1] for p in ldata.primitives], dtype=np.uint8)
+        ldata._prim_solid = np.array([bool(p[4]) if len(p) > 4 else False for p in ldata.primitives], dtype=bool)
+    else:
+        ldata._prim_bboxes = np.zeros((0, 4), dtype=np.float32)
+        ldata._prim_lids = np.zeros((0,), dtype=np.int32)
+        ldata._prim_rgbs = np.zeros((0, 3), dtype=np.uint8)
+        ldata._prim_solid = np.zeros((0,), dtype=bool)
+
+    if ldata.instances:
+        ldata._inst_bboxes = np.array([ins[4] for ins in ldata.instances], dtype=np.float32)
+        ldata._inst_lids = np.array([lidx.get(ins[0], 0) for ins in ldata.instances], dtype=np.int32)
+        eff_lids = []
+        eff_rgbs = []
+        bnames = []
+        for ins_lyr, ins_rgb, bname, _aff, _wbb in ldata.instances:
+            bnames.append(bname)
+            bdef = block_defs.get(bname)
+            if bdef is not None:
+                el = ins_lyr if bdef.primary_layer == '0' else bdef.primary_layer
+                eff_lids.append(lidx.get(el, lidx.get(ins_lyr, 0)))
+                eff_rgbs.append(_resolve_color(bdef.primary_cmode, bdef.primary_rgb, el, ldata.layers, ins_rgb))
             else:
-                lyr = raw_lyr or '0'
-        except Exception:
-            lyr = parent_layer or '0'
-
-        if lyr not in layers_dict:
-            lrgb = _layer_rgb(doc, lyr)
-            lon = True
-            try:
-                if lyr in doc.layers:
-                    lyr_obj = doc.layers.get(lyr)
-                    lon = bool(lyr_obj.is_on()) and not bool(lyr_obj.is_frozen())
-            except Exception:
-                pass
-            layers_dict[lyr] = {'name': lyr, 'color': lrgb, 'on': lon, 'count': 0}
-
-        lrgb = layers_dict[lyr]['color']
-        rgb = _entity_rgb(e, doc, lrgb, parent_rgb=parent_rgb)
-
-        if dxftype in ('INSERT', 'DIMENSION', 'LEADER', 'ACAD_TABLE') and depth < MAX_INSERT_DEPTH:
-            try:
-                sub_entities = list(e.virtual_entities())
-            except Exception:
-                sub_entities = []
-            if sub_entities:
-                _collect_layout_entities(doc, sub_entities, layers_dict, primitives, texts,
-                                         depth=depth + 1, parent_layer=lyr, parent_rgb=rgb)
-            continue
-
-        pts = None
-        try:
-            if dxftype == 'LINE':
-                s, en = e.dxf.start, e.dxf.end
-                pts = [(float(s.x), float(s.y)), (float(en.x), float(en.y))]
-            elif dxftype == 'LWPOLYLINE':
-                raw = list(e.get_points('xyb'))
-                if len(raw) >= 2:
-                    pts = [(float(raw[0][0]), float(raw[0][1]))]
-                    for i in range(len(raw) - 1):
-                        p1 = (float(raw[i][0]), float(raw[i][1]))
-                        p2 = (float(raw[i + 1][0]), float(raw[i + 1][1]))
-                        pts.extend(_bulge_segment_points(p1, p2, float(raw[i][2])))
-                    if e.closed:
-                        p1 = (float(raw[-1][0]), float(raw[-1][1]))
-                        p2 = (float(raw[0][0]), float(raw[0][1]))
-                        pts.extend(_bulge_segment_points(p1, p2, float(raw[-1][2])))
-            elif dxftype == 'POLYLINE':
-                verts = [(float(v.dxf.location.x), float(v.dxf.location.y)) for v in e.vertices]
-                if len(verts) >= 2:
-                    if getattr(e, 'is_closed', False):
-                        verts.append(verts[0])
-                    pts = verts
-            elif dxftype == 'CIRCLE':
-                c = e.dxf.center
-                r = float(e.dxf.radius)
-                pts = _circle_points(float(c.x), float(c.y), r)
-            elif dxftype == 'ARC':
-                c = e.dxf.center
-                r = float(e.dxf.radius)
-                pts = _arc_points(float(c.x), float(c.y), r, float(e.dxf.start_angle), float(e.dxf.end_angle))
-            elif dxftype in ('ELLIPSE', 'SPLINE'):
-                try:
-                    from ezdxf import path as ezpath
-                    ep = ezpath.make_path(e)
-                    pts = [(float(v.x), float(v.y)) for v in ep.flattening(distance=0.25)]
-                except Exception:
-                    try:
-                        pts = [(float(v.x), float(v.y)) for v in e.flattening(0.5)]
-                    except Exception:
-                        try:
-                            pts = [(float(v[0]), float(v[1])) for v in e.control_points]
-                        except Exception:
-                            pts = None
-            elif dxftype in ('SOLID', 'TRACE', '3DFACE'):
-                corners = []
-                for attr in ('vtx0', 'vtx1', 'vtx2', 'vtx3'):
-                    if hasattr(e.dxf, attr):
-                        v = getattr(e.dxf, attr)
-                        corners.append((float(v.x), float(v.y)))
-                if len(corners) >= 3:
-                    corners.append(corners[0])
-                    pts = corners
-            elif dxftype == 'HATCH':
-                for path in getattr(e, 'paths', []) or []:
-                    if len(primitives) >= MAX_DXF_PRIMITIVES:
-                        break
-                    hpts = []
-                    if hasattr(path, 'vertices') and path.vertices:
-                        hpts = [(float(v[0]), float(v[1])) for v in path.vertices]
-                        if len(hpts) >= 2:
-                            hpts.append(hpts[0])
-                    elif hasattr(path, 'edges'):
-                        for ed in path.edges:
-                            if hasattr(ed, 'start') and hasattr(ed, 'end'):
-                                hpts.append((float(ed.start[0]), float(ed.start[1])))
-                                hpts.append((float(ed.end[0]), float(ed.end[1])))
-                    if len(hpts) >= 2 and all(math.isfinite(x) and math.isfinite(y) for x, y in hpts):
-                        tpts = tuple(hpts)
-                        primitives.append((lyr, rgb, tpts, _bbox_of_points(tpts)))
-                        layers_dict[lyr]['count'] += 1
-                continue
-            elif dxftype in ('TEXT', 'MTEXT'):
-                ins = e.dxf.insert
-                tx, ty = float(ins.x), float(ins.y)
-                if math.isfinite(tx) and math.isfinite(ty):
-                    h = float(getattr(e.dxf, 'height', 0.0) or getattr(e.dxf, 'char_height', 0.0) or 1.0)
-                    raw_txt = getattr(e.dxf, 'text', '') if dxftype == 'TEXT' else getattr(e, 'text', '')
-                    clean = _clean_mtext(raw_txt)
-                    if clean:
-                        texts.append((tx, ty, max(0.01, h), clean, lyr, rgb))
-                        layers_dict[lyr]['count'] += 1
-                continue
-        except Exception:
-            pts = None
-
-        if pts and len(pts) >= 2:
-            clean_pts = tuple((x, y) for x, y in pts if math.isfinite(x) and math.isfinite(y))
-            if len(clean_pts) >= 2:
-                primitives.append((lyr, rgb, clean_pts, _bbox_of_points(clean_pts)))
-                layers_dict[lyr]['count'] += 1
+                eff_lids.append(lidx.get(ins_lyr, 0))
+                eff_rgbs.append(ins_rgb)
+        ldata._inst_eff_lids = np.asarray(eff_lids, dtype=np.int32)
+        ldata._inst_rgbs = np.asarray(eff_rgbs, dtype=np.uint8)
+        ldata._inst_affines = np.array([ins[3] for ins in ldata.instances], dtype=np.float32)
+        ldata._inst_bnames = bnames
+    else:
+        ldata._inst_bboxes = np.zeros((0, 4), dtype=np.float32)
+        ldata._inst_lids = np.zeros((0,), dtype=np.int32)
+        ldata._inst_eff_lids = np.zeros((0,), dtype=np.int32)
+        ldata._inst_rgbs = np.zeros((0, 3), dtype=np.uint8)
+        ldata._inst_affines = np.zeros((0, 6), dtype=np.float32)
+        ldata._inst_bnames = []
 
 
-def load_cad_document(path, source_kind='dxf', converter_kind=''):
-    """يقرأ ملف DXF (أو DXF محوّل من DWG) ويعيد CadDocument جاهزًا للعرض التفاعلي."""
+def _geom_cache_path(p):
+    try:
+        st = p.stat()
+        raw = f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|{CAD_GEOM_CACHE_VERSION}'
+        key = hashlib.sha1(raw.encode('utf-8')).hexdigest()
+        cdir = LOG / '.preview_cache' / 'cad_geom'
+        cdir.mkdir(parents=True, exist_ok=True)
+        return cdir / f'{key}.pkl'
+    except Exception:
+        return None
+
+
+def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True):
+    """يقرأ ملف DXF (أو DXF محوّل من DWG) ويعيد CadDocument فائق السرعة والدقة."""
     import ezdxf
+    from ezdxf import path as ezpath
+
     p = Path(path)
+    cache_file = _geom_cache_path(p) if use_cache else None
+    if cache_file and cache_file.is_file():
+        try:
+            with cache_file.open('rb') as fh:
+                doc_obj = pickle.load(fh)
+            if isinstance(doc_obj, CadDocument) and doc_obj.layout_order:
+                model_ly = doc_obj.layouts.get('Model')
+                for lname, ldata in doc_obj.layouts.items():
+                    _finalize_layout(ldata, doc_obj.block_defs, model_layout=(model_ly if lname != 'Model' else None))
+                doc_obj.path = str(p)
+                doc_obj.source_kind = source_kind
+                if converter_kind:
+                    doc_obj.converter_kind = converter_kind
+                return doc_obj
+        except Exception:
+            pass
+
     try:
         doc = ezdxf.readfile(str(p))
     except Exception:
         from ezdxf import recover
         doc, _auditor = recover.readfile(str(p))
 
+    base_layers = _build_doc_layers(doc)
+
+    # حساب عدد مرات استدعاء كل بلوك وحجمه الفعلي (مع الكاش الخام لكل بلوك حتى لا يُحلّل أي كيان DXF أكثر من مرة واحدة أبدًا)
+    insert_counts = Counter()
+    for blk in doc.blocks:
+        for e in blk:
+            if e.dxftype() == 'INSERT':
+                insert_counts[str(getattr(e.dxf, 'name', '') or '')] += 1
+
+    raw_block_cache = {}  # bname -> (polys_list, texts_list, sub_inserts_list)
+
+    def get_raw_block(bname, depth=0):
+        if bname in raw_block_cache:
+            return raw_block_cache[bname]
+        if depth > MAX_INSERT_DEPTH or not bname or bname not in doc.blocks:
+            return ([], [], [])
+        blk = doc.blocks.get(bname)
+        b_polys = []     # (raw_lyr, cmode, crgb, arr_f32, is_solid)
+        b_texts = []     # (tx, ty, th, rot, clean, raw_lyr, cmode, crgb)
+        b_inserts = []   # (raw_lyr, cmode, crgb, sub_bname, aff6)
+        for be in blk:
+            if getattr(be.dxf, 'invisible', 0):
+                continue
+            try:
+                bt = be.dxftype()
+            except Exception:
+                continue
+            raw_lyr = str(getattr(be.dxf, 'layer', '0') or '0')
+            cmode, crgb = _entity_color_spec(be)
+            if bt == 'INSERT':
+                sub_name = str(getattr(be.dxf, 'name', '') or '')
+                if sub_name:
+                    try:
+                        aff = _matrix44_to_affine6(be.matrix44())
+                        b_inserts.append((raw_lyr, cmode, crgb, sub_name, aff))
+                    except Exception:
+                        pass
+                continue
+            if bt in ('DIMENSION', 'LEADER', 'MLEADER', 'ACAD_TABLE') and depth < MAX_INSERT_DEPTH:
+                try:
+                    subs = list(be.virtual_entities())
+                except Exception:
+                    subs = []
+                for se in subs:
+                    if se.dxftype() in ('TEXT', 'MTEXT'):
+                        ts = _extract_text_spec(se)
+                        if ts:
+                            b_texts.append((*ts, raw_lyr, cmode, crgb))
+                    else:
+                        for arr in _extract_entity_paths_2d(se, ezpath):
+                            b_polys.append((raw_lyr, cmode, crgb, arr, False))
+                continue
+            if bt in ('TEXT', 'MTEXT'):
+                ts = _extract_text_spec(be)
+                if ts:
+                    b_texts.append((*ts, raw_lyr, cmode, crgb))
+                continue
+            is_solid = (bt == 'HATCH' and bool(getattr(be.dxf, 'solid_fill', 0))) or bt in ('SOLID', 'TRACE')
+            for arr in _extract_entity_paths_2d(be, ezpath):
+                b_polys.append((raw_lyr, cmode, crgb, arr, is_solid))
+
+        res = (b_polys, b_texts, b_inserts)
+        raw_block_cache[bname] = res
+        return res
+
+    total_cost_memo = {}
+
+    def estimate_block_cost(bname, depth=0):
+        if bname in total_cost_memo:
+            return total_cost_memo[bname]
+        if depth > MAX_INSERT_DEPTH or not bname or bname not in doc.blocks:
+            return 0
+        blk = doc.blocks.get(bname)
+        cost = 0
+        for be in blk:
+            if be.dxftype() == 'INSERT':
+                cost += estimate_block_cost(str(getattr(be.dxf, 'name', '') or ''), depth + 1)
+            else:
+                cost += 1
+            if cost > 2000:
+                break
+        total_cost_memo[bname] = cost
+        return cost
+
+    def is_leaf_symbol_block(bname):
+        if not bname or bname not in doc.blocks:
+            return False
+        if insert_counts.get(bname, 0) < 2:
+            return False
+        cost = estimate_block_cost(bname)
+        return 0 < cost <= 1600
+
+    block_defs = {}
+
+    def get_leaf_block_def(bname, depth=0):
+        if bname in block_defs:
+            return block_defs[bname]
+        if depth > MAX_INSERT_DEPTH or bname not in doc.blocks:
+            return None
+        b_polys, b_texts, b_inserts = get_raw_block(bname, depth)
+        items = list(b_polys)
+        btexts = list(b_texts)
+        for raw_lyr, cmode, crgb, sub_name, aff in b_inserts:
+            if depth >= MAX_INSERT_DEPTH:
+                continue
+            sub_def = get_leaf_block_def(sub_name, depth + 1)
+            if sub_def:
+                for s_lyr, s_cm, s_rgb, s_arr, s_solid in sub_def.items:
+                    eff_l = raw_lyr if s_lyr == '0' else s_lyr
+                    eff_cm, eff_rgb = (cmode, crgb) if s_cm == 1 else (s_cm, s_rgb)
+                    items.append((eff_l, eff_cm, eff_rgb, _apply_affine6(s_arr, aff), s_solid))
+                sc, arot = _affine_scale_and_rot(aff)
+                for tx, ty, th, rot, clean, t_lyr, t_cm, t_rgb in sub_def.texts:
+                    pt = _apply_affine6(np.array([[tx, ty]], dtype=np.float32), aff)
+                    eff_l = raw_lyr if t_lyr == '0' else t_lyr
+                    eff_cm, eff_rgb = (cmode, crgb) if t_cm == 1 else (t_cm, t_rgb)
+                    btexts.append((float(pt[0, 0]), float(pt[0, 1]), th * sc, rot + arot, clean, eff_l, eff_cm, eff_rgb))
+
+        if not items and not btexts:
+            block_defs[bname] = None
+            return None
+
+        if items:
+            all_xy = np.vstack([it[3] for it in items])
+            bb = (float(all_xy[:, 0].min()), float(all_xy[:, 1].min()), float(all_xy[:, 0].max()), float(all_xy[:, 1].max()))
+            p_lyr, p_cm, p_rgb = items[0][0], items[0][1], items[0][2]
+        else:
+            xs = [t[0] for t in btexts]
+            ys = [t[1] for t in btexts]
+            bb = (min(xs), min(ys), max(xs) + 1.0, max(ys) + 1.0)
+            p_lyr, p_cm, p_rgb = btexts[0][5], btexts[0][6], btexts[0][7]
+
+        bdef = CadBlockDef(
+            name=bname,
+            items=items,
+            texts=btexts,
+            bbox=bb,
+            primary_layer=p_lyr,
+            primary_cmode=p_cm,
+            primary_rgb=p_rgb,
+        )
+        block_defs[bname] = bdef
+        return bdef
+
+    def ensure_layer(layers_dict, lname):
+        if lname not in layers_dict:
+            if lname in base_layers:
+                layers_dict[lname] = dict(base_layers[lname])
+            else:
+                layers_dict[lname] = {'name': lname, 'color': (220, 230, 240), 'on': True, 'count': 0}
+
+    def emit_cached_container_block(bname, layers_dict, primitives, instances, texts,
+                                    depth, parent_layer, parent_rgb, world_aff):
+        if depth > MAX_INSERT_DEPTH or not bname or bname not in doc.blocks:
+            return
+        b_polys, b_texts, b_inserts = get_raw_block(bname, depth)
+        for raw_lyr, cmode, crgb, arr, is_solid in b_polys:
+            lyr = parent_layer if (parent_layer and raw_lyr == '0') else raw_lyr
+            ensure_layer(layers_dict, lyr)
+            rgb = _resolve_color(cmode, crgb, lyr, layers_dict, parent_rgb=parent_rgb)
+            w_arr = _apply_affine6(arr, world_aff) if world_aff is not None else arr
+            if len(w_arr) >= 2 and np.all(np.isfinite(w_arr)):
+                bb = (float(w_arr[:, 0].min()), float(w_arr[:, 1].min()), float(w_arr[:, 0].max()), float(w_arr[:, 1].max()))
+                primitives.append((lyr, rgb, w_arr, bb, is_solid))
+                layers_dict[lyr]['count'] += 1
+
+        if b_texts:
+            sc, arot = _affine_scale_and_rot(world_aff) if world_aff is not None else (1.0, 0.0)
+            for tx, ty, th, rot, clean, raw_lyr, cmode, crgb in b_texts:
+                lyr = parent_layer if (parent_layer and raw_lyr == '0') else raw_lyr
+                ensure_layer(layers_dict, lyr)
+                rgb = _resolve_color(cmode, crgb, lyr, layers_dict, parent_rgb=parent_rgb)
+                if world_aff is not None:
+                    pt = _apply_affine6(np.array([[tx, ty]], dtype=np.float32), world_aff)
+                    wx, wy = float(pt[0, 0]), float(pt[0, 1])
+                else:
+                    wx, wy = tx, ty
+                if math.isfinite(wx) and math.isfinite(wy):
+                    texts.append((wx, wy, max(0.01, th * sc), clean, lyr, rgb, rot + arot))
+                    layers_dict[lyr]['count'] += 1
+
+        for raw_lyr, cmode, crgb, sub_bname, child_aff in b_inserts:
+            lyr = parent_layer if (parent_layer and raw_lyr == '0') else raw_lyr
+            ensure_layer(layers_dict, lyr)
+            rgb = _resolve_color(cmode, crgb, lyr, layers_dict, parent_rgb=parent_rgb)
+            sub_world_aff = _compose_affine6(world_aff, child_aff) if world_aff is not None else child_aff
+            if is_leaf_symbol_block(sub_bname):
+                bdef = get_leaf_block_def(sub_bname)
+                if bdef is not None and bdef.bbox is not None:
+                    bx0, by0, bx1, by1 = bdef.bbox
+                    corners = np.array([[bx0, by0], [bx1, by0], [bx1, by1], [bx0, by1]], dtype=np.float32)
+                    wc = _apply_affine6(corners, sub_world_aff)
+                    if np.all(np.isfinite(wc)):
+                        wbb = (float(wc[:, 0].min()), float(wc[:, 1].min()), float(wc[:, 0].max()), float(wc[:, 1].max()))
+                        instances.append((lyr, rgb, sub_bname, sub_world_aff, wbb))
+                        for s_lyr, *_ in bdef.items:
+                            eff_l = lyr if s_lyr == '0' else s_lyr
+                            ensure_layer(layers_dict, eff_l)
+                            layers_dict[eff_l]['count'] += 1
+            else:
+                emit_cached_container_block(sub_bname, layers_dict, primitives, instances, texts,
+                                            depth + 1, lyr, rgb, sub_world_aff)
+
+    def collect_entities(entities, layers_dict, primitives, instances, texts, viewports, is_paperspace=False,
+                         depth=0, parent_layer=None, parent_rgb=None, parent_aff=None):
+        vp_seen = 0
+        for e in entities:
+            if getattr(e.dxf, 'invisible', 0):
+                continue
+            try:
+                dt = e.dxftype()
+            except Exception:
+                continue
+
+            raw_lyr = str(getattr(e.dxf, 'layer', '0') or '0')
+            lyr = parent_layer if (parent_layer and raw_lyr == '0') else raw_lyr
+            ensure_layer(layers_dict, lyr)
+            cmode, crgb = _entity_color_spec(e)
+            rgb = _resolve_color(cmode, crgb, lyr, layers_dict, parent_rgb=parent_rgb)
+
+            if is_paperspace and depth == 0 and dt == 'VIEWPORT':
+                vp_seen += 1
+                # أول VIEWPORT في Paper Space هو إطار الورقة العام نفسه، وما بعده نوافذ Model Space الفعلية
+                if vp_seen >= 2:
+                    try:
+                        c = e.dxf.center
+                        pw = float(getattr(e.dxf, 'width', 0.0) or 0.0)
+                        ph = float(getattr(e.dxf, 'height', 0.0) or 0.0)
+                        mlim = e.get_modelspace_limits()
+                        if pw > 1e-6 and ph > 1e-6 and mlim and (mlim[2] > mlim[0]) and (mlim[3] > mlim[1]):
+                            pb = (float(c.x) - pw * 0.5, float(c.y) - ph * 0.5, float(c.x) + pw * 0.5, float(c.y) + ph * 0.5)
+                            fl = frozenset(getattr(e, 'frozen_layers', ()) or ())
+                            viewports.append({'paper_bbox': pb, 'model_bbox': tuple(float(v) for v in mlim), 'frozen_layers': fl})
+                            # إضافة مستطيل إطار الـ Viewport كخط في Paper Space
+                            border = np.array([[pb[0], pb[1]], [pb[2], pb[1]], [pb[2], pb[3]], [pb[0], pb[3]], [pb[0], pb[1]]], dtype=np.float32)
+                            primitives.append((lyr, rgb, border, pb, False))
+                            layers_dict[lyr]['count'] += 1
+                    except Exception:
+                        pass
+                continue
+
+            if dt == 'INSERT' and depth < MAX_INSERT_DEPTH:
+                bname = str(getattr(e.dxf, 'name', '') or '')
+                # نصوص الـ ATTRIB المرفقة بالبلوك
+                try:
+                    attribs = list(getattr(e, 'attribs', ()) or ())
+                except Exception:
+                    attribs = []
+                if attribs:
+                    collect_entities(attribs, layers_dict, primitives, instances, texts, viewports,
+                                     is_paperspace=False, depth=depth + 1, parent_layer=lyr, parent_rgb=rgb, parent_aff=parent_aff)
+
+                try:
+                    this_aff = _matrix44_to_affine6(e.matrix44())
+                except Exception:
+                    continue
+                world_aff = _compose_affine6(parent_aff, this_aff) if parent_aff is not None else this_aff
+
+                if is_leaf_symbol_block(bname):
+                    bdef = get_leaf_block_def(bname)
+                    if bdef is not None and bdef.bbox is not None:
+                        bx0, by0, bx1, by1 = bdef.bbox
+                        corners = np.array([[bx0, by0], [bx1, by0], [bx1, by1], [bx0, by1]], dtype=np.float32)
+                        wc = _apply_affine6(corners, world_aff)
+                        if np.all(np.isfinite(wc)):
+                            wbb = (float(wc[:, 0].min()), float(wc[:, 1].min()), float(wc[:, 0].max()), float(wc[:, 1].max()))
+                            instances.append((lyr, rgb, bname, world_aff, wbb))
+                            for s_lyr, *_ in bdef.items:
+                                eff_l = lyr if s_lyr == '0' else s_lyr
+                                ensure_layer(layers_dict, eff_l)
+                                layers_dict[eff_l]['count'] += 1
+                            for bt_item in bdef.texts:
+                                eff_l = lyr if bt_item[5] == '0' else bt_item[5]
+                                ensure_layer(layers_dict, eff_l)
+                                layers_dict[eff_l]['count'] += 1
+                    continue
+
+                # بلوك حاوٍ (مثل Bound XREF أو بلوك مفرّد): يُفكّ عبر الكاش الخام دون إعادة تحليل كيانات DXF
+                if bname in doc.blocks:
+                    emit_cached_container_block(bname, layers_dict, primitives, instances, texts,
+                                                depth + 1, lyr, rgb, world_aff)
+                continue
+
+            if dt in ('DIMENSION', 'LEADER', 'MLEADER', 'ACAD_TABLE') and depth < MAX_INSERT_DEPTH:
+                try:
+                    subs = list(e.virtual_entities())
+                except Exception:
+                    subs = []
+                if subs:
+                    collect_entities(subs, layers_dict, primitives, instances, texts, viewports,
+                                     is_paperspace=False, depth=depth + 1, parent_layer=lyr, parent_rgb=rgb, parent_aff=parent_aff)
+                continue
+
+            if dt in ('TEXT', 'MTEXT', 'ATTRIB'):
+                ts = _extract_text_spec(e)
+                if ts:
+                    tx, ty, th, rot, clean = ts
+                    if parent_aff is not None:
+                        pt = _apply_affine6(np.array([[tx, ty]], dtype=np.float32), parent_aff)
+                        tx, ty = float(pt[0, 0]), float(pt[0, 1])
+                        sc, arot = _affine_scale_and_rot(parent_aff)
+                        th *= sc
+                        rot += arot
+                    if math.isfinite(tx) and math.isfinite(ty):
+                        texts.append((tx, ty, max(0.01, th), clean, lyr, rgb, rot))
+                        layers_dict[lyr]['count'] += 1
+                continue
+
+            is_solid = (dt == 'HATCH' and bool(getattr(e.dxf, 'solid_fill', 0))) or dt in ('SOLID', 'TRACE')
+            for arr in _extract_entity_paths_2d(e, ezpath):
+                if parent_aff is not None:
+                    arr = _apply_affine6(arr, parent_aff)
+                if len(arr) >= 2 and np.all(np.isfinite(arr)):
+                    bb = (float(arr[:, 0].min()), float(arr[:, 1].min()), float(arr[:, 0].max()), float(arr[:, 1].max()))
+                    primitives.append((lyr, rgb, arr, bb, is_solid))
+                    layers_dict[lyr]['count'] += 1
+
     layouts = {}
     layout_order = []
     all_layers = {}
 
-    # جمع أسماء الـ Layouts بالترتيب: Model أولًا ثم Paper Space
     raw_names = [ly.name for ly in doc.layouts]
     ordered_names = (['Model'] if 'Model' in raw_names else []) + sorted(n for n in raw_names if n != 'Model')
 
@@ -567,23 +1077,50 @@ def load_cad_document(path, source_kind='dxf', converter_kind=''):
             ly = doc.layouts.get(lname)
         except Exception:
             continue
-        layers_dict = {}
+        is_ps = (lname != 'Model')
+        # في Model نبدأ بكل طبقات المستند المعرّفة حتى تظهر قائمة الطبقات كاملة كما في AutoCAD
+        layers_dict = {k: dict(v) for k, v in base_layers.items()} if not is_ps else {}
         primitives = []
+        instances = []
         texts = []
-        _collect_layout_entities(doc, ly, layers_dict, primitives, texts)
-        if lname != 'Model' and not primitives and not texts:
+        viewports = []
+        collect_entities(ly, layers_dict, primitives, instances, texts, viewports, is_paperspace=is_ps)
+
+        if is_ps and not primitives and not instances and not texts and not viewports:
             continue
-        extents = compute_extents(primitives, texts)
+
+        # حساب الحدود من الطبقات المرئية افتراضيًا أولًا (لتجاهل الطبقات المجمّدة أو المخفية أو Defpoints)
+        vis_names = {k for k, v in layers_dict.items() if v.get('on', True)}
+        vis_prims = [pr for pr in primitives if pr[0] in vis_names]
+        vis_insts = [ins for ins in instances if ins[0] in vis_names]
+        vis_texts = [tx for tx in texts if tx[4] in vis_names]
+        if vis_prims or vis_insts or vis_texts:
+            extents = compute_extents(vis_prims, vis_texts, vis_insts)
+        else:
+            extents = compute_extents(primitives, texts, instances)
+
+        # في المستندات البسيطة نحذف الطبقات الفارغة تمامًا من العرض لتبقى القائمة نظيفة ومفيدة،
+        # مع الإبقاء على أي طبقة تحتوي عناصر
+        active_layers_dict = {k: v for k, v in layers_dict.items() if v['count'] > 0}
+        if not active_layers_dict and layers_dict:
+            active_layers_dict = {'0': layers_dict.get('0', {'name': '0', 'color': (255, 255, 255), 'on': True, 'count': 0})}
+
+        inst_ent_sum = sum(len(block_defs[ins[2]].items) if block_defs.get(ins[2]) else 1 for ins in instances)
+        total_ents = len(primitives) + inst_ent_sum + len(texts)
+
         ldata = CadLayoutData(
             name=lname,
-            layers=layers_dict,
+            layers=active_layers_dict,
             primitives=primitives,
+            instances=instances,
             texts=texts,
+            viewports=viewports,
             extents=extents,
+            total_entities=total_ents,
         )
         layouts[lname] = ldata
         layout_order.append(lname)
-        for k, v in layers_dict.items():
+        for k, v in active_layers_dict.items():
             if k not in all_layers:
                 all_layers[k] = dict(v)
             else:
@@ -593,18 +1130,35 @@ def load_cad_document(path, source_kind='dxf', converter_kind=''):
         layouts['Model'] = CadLayoutData(name='Model')
         layout_order = ['Model']
 
-    return CadDocument(
+    clean_block_defs = {k: v for k, v in block_defs.items() if v is not None}
+    cad_doc = CadDocument(
         path=str(p),
         source_kind=source_kind,
         converter_kind=converter_kind,
         layouts=layouts,
         layout_order=layout_order,
         layers=all_layers,
+        block_defs=clean_block_defs,
     )
+
+    # حفظ كاش ثنائي سريع للملفات المتوسطة/الكبيرة لتسريع الفتح التالي إلى جزء من الثانية
+    if cache_file:
+        try:
+            if p.stat().st_size > 250_000:
+                with cache_file.open('wb') as fh:
+                    pickle.dump(cad_doc, fh, protocol=pickle.HIGHEST_PROTOCOL)
+        except Exception:
+            pass
+
+    model_ly = cad_doc.layouts.get('Model')
+    for lname, ldata in cad_doc.layouts.items():
+        _finalize_layout(ldata, clean_block_defs, model_layout=(model_ly if lname != 'Model' else None))
+
+    return cad_doc
 
 
 # ---------------------------------------------------------------------------
-# الرسم السريع للمشهد (Viewport Rendering) وأدوات القياس والتصدير
+# الرسم السريع للمشهد (Vectorized Viewport Rendering) وأدوات القياس والتصدير
 # ---------------------------------------------------------------------------
 def _shape_ar(text):
     val = str(text or '')
@@ -631,15 +1185,46 @@ def _pil_font(size):
 def _adapt_color(rgb, bg_mode='dark', monochrome=False):
     if monochrome:
         return (20, 24, 30) if bg_mode == 'light' else (240, 246, 250)
-    r, g, b = rgb
-    lum = r + g + b
+    r, g, b = int(rgb[0]), int(rgb[1]), int(rgb[2])
+    luma = 0.299 * r + 0.587 * g + 0.114 * b
     if bg_mode == 'light':
-        if lum > 640:
+        if luma > 215:
+            # الأصفر الفاتح على خلفية بيضاء يتحول لذهبي داكن مقروء، والأبيض يتحول لأسود فحمي
+            if r > 200 and g > 200 and b < 90:
+                return (168, 122, 0)
             return (24, 28, 34)
     else:
-        if lum < 90:
+        if luma < 38:
+            if b > 170 and r < 60 and g < 60:
+                return (68, 136, 255)
             return (235, 240, 245)
-    return rgb
+    return (r, g, b)
+
+
+def _adapt_colors_array(rgbs_u8, bg_mode='dark', monochrome=False):
+    if len(rgbs_u8) == 0:
+        return rgbs_u8
+    out = rgbs_u8.copy()
+    if monochrome:
+        out[:] = (20, 24, 30) if bg_mode == 'light' else (240, 246, 250)
+        return out
+    r = out[:, 0].astype(np.float32)
+    g = out[:, 1].astype(np.float32)
+    b = out[:, 2].astype(np.float32)
+    luma = 0.299 * r + 0.587 * g + 0.114 * b
+    if bg_mode == 'light':
+        hi = luma > 215.0
+        yel = hi & (r > 200) & (g > 200) & (b < 90)
+        white_ish = hi & ~yel
+        out[yel] = (168, 122, 0)
+        out[white_ish] = (24, 28, 34)
+    else:
+        lo = luma < 38.0
+        deep_blue = lo & (b > 170) & (r < 60) & (g < 60)
+        dark_ish = lo & ~deep_blue
+        out[deep_blue] = (68, 136, 255)
+        out[dark_ish] = (235, 240, 245)
+    return out
 
 
 def fit_zoom_and_center(extents, width, height, padding=0.90):
@@ -652,6 +1237,31 @@ def fit_zoom_and_center(extents, width, height, padding=0.90):
     return (cx, cy), max(1e-9, float(zoom))
 
 
+def compute_visible_extents(layout_data, visible_layers=None):
+    """يحسب حدود العناصر الظاهرة حاليًا حسب الطبقات المفعّلة لدعم ملاءمة الطبقة المعزولة."""
+    if layout_data is None:
+        return (-100.0, -100.0, 100.0, 100.0)
+    if visible_layers is None:
+        return layout_data.extents
+    default_on = {k for k, v in layout_data.layers.items() if v.get('on', True)} or set(layout_data.layers.keys())
+    if visible_layers == default_on:
+        return layout_data.extents
+    if not visible_layers:
+        return layout_data.extents
+    vis_prims = [pr for pr in layout_data.primitives if pr[0] in visible_layers]
+    vis_insts = [
+        ins for ins in layout_data.instances
+        if ins[0] in visible_layers and (
+            ins[2] not in layout_data._block_defs_ref
+            or (ins[0] if layout_data._block_defs_ref[ins[2]].primary_layer == '0' else layout_data._block_defs_ref[ins[2]].primary_layer) in visible_layers
+        )
+    ]
+    vis_texts = [tx for tx in layout_data.texts if tx[4] in visible_layers]
+    if not vis_prims and not vis_insts and not vis_texts:
+        return layout_data.extents
+    return compute_extents(vis_prims, vis_texts, vis_insts)
+
+
 def render_cad_viewport(
     layout_data,
     width,
@@ -662,39 +1272,215 @@ def render_cad_viewport(
     bg_mode='dark',
     monochrome=False,
     show_text=True,
+    _allow_viewports=True,
 ):
-    """يرسم الجزء الظاهر من اللوحة حسب المركز والتكبير والطبقات المفعّلة إلى صورة PIL RGB."""
+    """يرسم الجزء الظاهر من اللوحة بدقة وسرعة عالية عبر فرز NumPy ودعم البلوكات والـ Viewports."""
     w = max(64, int(width))
     h = max(64, int(height))
     bg_rgb = BG_MODES.get(bg_mode, BG_MODES['dark'])
-    im = Image.new('RGB', (w, h), bg_rgb)
     if layout_data is None:
-        return im
+        return Image.new('RGB', (w, h), bg_rgb)
 
-    d = ImageDraw.Draw(im)
+    if layout_data._prim_bboxes is None:
+        _finalize_layout(layout_data, layout_data._block_defs_ref or {})
+
     cx, cy = float(view_center[0]), float(view_center[1])
     z = max(1e-9, float(zoom))
     hw = w / 2.0
     hh = h / 2.0
 
-    # حدود العالم الظاهرة لفرز الكيانات بسرعة (Frustum Culling)
     v_minx = cx - hw / z
     v_maxx = cx + hw / z
     v_miny = cy - hh / z
     v_maxy = cy + hh / z
 
-    for lyr, rgb, pts, bbox in layout_data.primitives:
-        if visible_layers is not None and lyr not in visible_layers:
-            continue
-        if bbox[2] < v_minx or bbox[0] > v_maxx or bbox[3] < v_miny or bbox[1] > v_maxy:
-            continue
-        col = _adapt_color(rgb, bg_mode=bg_mode, monochrome=monochrome)
-        screen_pts = [((x - cx) * z + hw, hh - (y - cy) * z) for x, y in pts]
-        d.line(screen_pts, fill=col, width=1)
+    # مصفوفة قناع الطبقات المفعّلة
+    n_layers = len(layout_data._layer_names)
+    if visible_layers is None:
+        vis_mask = np.ones((max(1, n_layers),), dtype=bool)
+    else:
+        vis_mask = np.array([name in visible_layers for name in layout_data._layer_names], dtype=bool)
+        if len(vis_mask) == 0:
+            vis_mask = np.zeros((1,), dtype=bool)
 
-    if show_text and layout_data.texts:
+    canvas_np = np.empty((h, w, 3), dtype=np.uint8)
+    canvas_np[:] = bg_rgb
+
+    # 1) رسم نوافذ Paper Space Viewports (Model Space المضمنة داخل الخرطوشة) أولًا إن وجدت
+    if _allow_viewports and layout_data.viewports and layout_data._model_layout_ref is not None:
+        model_ly = layout_data._model_layout_ref
+        base_im_vp = Image.fromarray(canvas_np, 'RGB')
+        pasted_any = False
+        for vp in layout_data.viewports:
+            px0, py0, px1, py1 = vp['paper_bbox']
+            if px1 < v_minx or px0 > v_maxx or py1 < v_miny or py0 > v_maxy:
+                continue
+            sx0 = int(round((px0 - cx) * z + hw))
+            sx1 = int(round((px1 - cx) * z + hw))
+            sy0 = int(round(hh - (py1 - cy) * z))
+            sy1 = int(round(hh - (py0 - cy) * z))
+            cx0, cy0 = max(0, sx0), max(0, sy0)
+            cx1, cy1 = min(w, sx1), min(h, sy1)
+            vw, vh = cx1 - cx0, cy1 - cy0
+            if vw < 8 or vh < 8 or (sx1 - sx0) < 8 or (sy1 - sy0) < 8:
+                continue
+            mx0, my0, mx1, my1 = vp['model_bbox']
+            m_scale = min((sx1 - sx0) / max(1e-6, mx1 - mx0), (sy1 - sy0) / max(1e-6, my1 - my0))
+            # مركز الجزء الظاهر من نافذة الـ Viewport بعد القصّ على حدود الشاشة
+            sub_center_sx = (cx0 + cx1) * 0.5
+            sub_center_sy = (cy0 + cy1) * 0.5
+            vp_center_sx = (sx0 + sx1) * 0.5
+            vp_center_sy = (sy0 + sy1) * 0.5
+            mcx = (mx0 + mx1) * 0.5 + (sub_center_sx - vp_center_sx) / m_scale
+            mcy = (my0 + my1) * 0.5 - (sub_center_sy - vp_center_sy) / m_scale
+            frozen = vp.get('frozen_layers') or frozenset()
+            m_vis = {k for k, v in model_ly.layers.items() if v.get('on', True) and k not in frozen}
+            sub_im = render_cad_viewport(
+                model_ly, vw, vh, (mcx, mcy), m_scale,
+                visible_layers=m_vis, bg_mode=bg_mode, monochrome=monochrome,
+                show_text=show_text, _allow_viewports=False,
+            )
+            base_im_vp.paste(sub_im, (cx0, cy0))
+            pasted_any = True
+        if pasted_any:
+            canvas_np = np.array(base_im_vp, dtype=np.uint8)
+
+    # 2) فرز الكيانات المباشرة (Primitives) عبر NumPy في جزء من المللي ثانية
+    p_bb = layout_data._prim_bboxes
+    draw_line_indices = ()
+    draw_solid_indices = ()
+    if len(p_bb) > 0:
+        pmask = (
+            vis_mask[layout_data._prim_lids]
+            & (p_bb[:, 2] >= v_minx) & (p_bb[:, 0] <= v_maxx)
+            & (p_bb[:, 3] >= v_miny) & (p_bb[:, 1] <= v_maxy)
+        )
+        vis_idx = np.nonzero(pmask)[0]
+        if len(vis_idx) > 0:
+            vbb = p_bb[vis_idx]
+            span_px = np.maximum(vbb[:, 2] - vbb[:, 0], vbb[:, 3] - vbb[:, 1]) * z
+            sub_sel = span_px < 0.85
+            if np.any(sub_sel):
+                sub_idx = vis_idx[sub_sel]
+                sbb = p_bb[sub_idx]
+                mx = (((sbb[:, 0] + sbb[:, 2]) * 0.5 - cx) * z + hw).astype(np.int32)
+                my = (hh - ((sbb[:, 1] + sbb[:, 3]) * 0.5 - cy) * z).astype(np.int32)
+                inb = (mx >= 0) & (mx < w) & (my >= 0) & (my < h)
+                if np.any(inb):
+                    cols = _adapt_colors_array(layout_data._prim_rgbs[sub_idx[inb]], bg_mode, monochrome)
+                    canvas_np[my[inb], mx[inb]] = cols
+            big_idx = vis_idx[~sub_sel]
+            if len(big_idx) > 0:
+                sol_flags = layout_data._prim_solid[big_idx]
+                if np.any(sol_flags):
+                    draw_solid_indices = big_idx[sol_flags]
+                draw_line_indices = big_idx
+
+    # 3) فرز البلوكات الرمزية المتكررة (Instances) مع مستوى تفاصيل ذكي (LOD)
+    i_bb = layout_data._inst_bboxes
+    full_inst_indices = ()
+    if len(i_bb) > 0:
+        imask = (
+            vis_mask[layout_data._inst_lids]
+            & vis_mask[layout_data._inst_eff_lids]
+            & (i_bb[:, 2] >= v_minx) & (i_bb[:, 0] <= v_maxx)
+            & (i_bb[:, 3] >= v_miny) & (i_bb[:, 1] <= v_maxy)
+        )
+        ivis_idx = np.nonzero(imask)[0]
+        if len(ivis_idx) > 0:
+            ivbb = i_bb[ivis_idx]
+            ispan_px = np.maximum(ivbb[:, 2] - ivbb[:, 0], ivbb[:, 3] - ivbb[:, 1]) * z
+            small_sel = ispan_px < 3.0
+            if np.any(small_sel):
+                s_idx = ivis_idx[small_sel]
+                sbb = i_bb[s_idx]
+                mx = (((sbb[:, 0] + sbb[:, 2]) * 0.5 - cx) * z + hw).astype(np.int32)
+                my = (hh - ((sbb[:, 1] + sbb[:, 3]) * 0.5 - cy) * z).astype(np.int32)
+                inb = (mx >= 0) & (mx < w - 1) & (my >= 0) & (my < h - 1)
+                if np.any(inb):
+                    cols = _adapt_colors_array(layout_data._inst_rgbs[s_idx[inb]], bg_mode, monochrome)
+                    mx_ok, my_ok = mx[inb], my[inb]
+                    canvas_np[my_ok, mx_ok] = cols
+                    # نقطة بحجم 2×2 عندما يكون الرمز بين 1.3 و3 بكسل لتوضيح شجيرات اللاندسكيب
+                    med = ispan_px[small_sel][inb] >= 1.25
+                    if np.any(med):
+                        m2x, m2y, c2 = mx_ok[med], my_ok[med], cols[med]
+                        canvas_np[m2y, m2x + 1] = c2
+                        canvas_np[m2y + 1, m2x] = c2
+                        canvas_np[m2y + 1, m2x + 1] = c2
+            full_inst_indices = ivis_idx[~small_sel]
+
+    im = Image.fromarray(canvas_np, 'RGB')
+
+    # 4) رسم المساحات المسمطة (Solid Fills) بشفافية خفيفة تحت الخطوط
+    prims = layout_data.primitives
+    if len(draw_solid_indices) > 0:
+        im_rgba = im.convert('RGBA')
+        fill_ov = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+        df = ImageDraw.Draw(fill_ov)
+        for idx in draw_solid_indices:
+            _lyr, rgb, arr, _bb, _sol = prims[int(idx)]
+            if len(arr) < 3:
+                continue
+            col = _adapt_color(rgb, bg_mode=bg_mode, monochrome=monochrome)
+            sx = (arr[:, 0] - cx) * z + hw
+            sy = hh - (arr[:, 1] - cy) * z
+            pts = list(zip(sx.tolist(), sy.tolist()))
+            df.polygon(pts, fill=(col[0], col[1], col[2], 95))
+        im = Image.alpha_composite(im_rgba, fill_ov).convert('RGB')
+
+    d = ImageDraw.Draw(im)
+
+    # 5) رسم الخطوط والأقواس والمنحنيات الظاهرة
+    for idx in draw_line_indices:
+        _lyr, rgb, arr, _bb, _sol = prims[int(idx)]
+        col = _adapt_color(rgb, bg_mode=bg_mode, monochrome=monochrome)
+        sx = (arr[:, 0] - cx) * z + hw
+        sy = hh - (arr[:, 1] - cy) * z
+        pts = list(zip(sx.tolist(), sy.tolist()))
+        d.line(pts, fill=col, width=1)
+
+    # 6) رسم البلوكات المكبّرة بكامل تفاصيلها الهندسية ونصوصها الداخلية
+    inst_texts_to_draw = []
+    if len(full_inst_indices) > 0:
+        bdefs = layout_data._block_defs_ref
+        insts = layout_data.instances
+        for idx in full_inst_indices:
+            ins_lyr, ins_rgb, bname, aff, _wbb = insts[int(idx)]
+            bdef = bdefs.get(bname)
+            if bdef is None:
+                continue
+            for s_lyr, s_cm, s_rgb, s_arr, _s_sol in bdef.items:
+                eff_l = ins_lyr if s_lyr == '0' else s_lyr
+                if visible_layers is not None and eff_l not in visible_layers:
+                    continue
+                col_raw = _resolve_color(s_cm, s_rgb, eff_l, layout_data.layers, parent_rgb=ins_rgb)
+                col = _adapt_color(col_raw, bg_mode=bg_mode, monochrome=monochrome)
+                w_arr = _apply_affine6(s_arr, aff)
+                sx = (w_arr[:, 0] - cx) * z + hw
+                sy = hh - (w_arr[:, 1] - cy) * z
+                pts = list(zip(sx.tolist(), sy.tolist()))
+                d.line(pts, fill=col, width=1)
+            if show_text and bdef.texts:
+                sc, arot = _affine_scale_and_rot(aff)
+                for tx, ty, th, rot, clean, t_lyr, t_cm, t_rgb in bdef.texts:
+                    eff_l = ins_lyr if t_lyr == '0' else t_lyr
+                    if visible_layers is not None and eff_l not in visible_layers:
+                        continue
+                    w_th = th * sc
+                    if w_th * z < 6.0:
+                        continue
+                    pt = _apply_affine6(np.array([[tx, ty]], dtype=np.float32), aff)
+                    col_raw = _resolve_color(t_cm, t_rgb, eff_l, layout_data.layers, parent_rgb=ins_rgb)
+                    inst_texts_to_draw.append((float(pt[0, 0]), float(pt[0, 1]), w_th, clean, eff_l, col_raw, rot + arot))
+
+    # 7) رسم النصوص العربية والإنجليزية (مع دعم زاوية الدوران)
+    if show_text and (layout_data.texts or inst_texts_to_draw):
         font_cache = {}
-        for tx, ty, th, text_val, lyr, rgb in layout_data.texts:
+        all_texts_iter = list(layout_data.texts) + inst_texts_to_draw if inst_texts_to_draw else layout_data.texts
+        for item in all_texts_iter:
+            tx, ty, th, text_val, lyr, rgb = item[:6]
+            rot_deg = item[6] if len(item) > 6 else 0.0
             if visible_layers is not None and lyr not in visible_layers:
                 continue
             if tx < v_minx or tx > v_maxx or ty < v_miny or ty > v_maxy:
@@ -702,16 +1488,28 @@ def render_cad_viewport(
             px_h = int(round(th * z))
             if px_h < 6:
                 continue
-            fsize = max(8, min(36, px_h))
+            fsize = max(8, min(38, px_h))
             font = font_cache.get(fsize)
             if font is None:
                 font = _pil_font(fsize)
                 font_cache[fsize] = font
-            sx = (tx - cx) * z + hw
-            sy = hh - (ty - cy) * z - fsize
+            sx = int(round((tx - cx) * z + hw))
+            sy = int(round(hh - (ty - cy) * z - fsize))
             col = _adapt_color(rgb, bg_mode=bg_mode, monochrome=monochrome)
-            first_line = text_val.splitlines()[0][:60]
-            d.text((sx, sy), _shape_ar(first_line), fill=col, font=font)
+            shown = _shape_ar(text_val.splitlines()[0][:80])
+            if abs(rot_deg % 360.0) > 3.0:
+                try:
+                    tbb = font.getbbox(shown)
+                    tw = max(4, tbb[2] - tbb[0] + 6)
+                    th_px = max(4, tbb[3] - tbb[1] + 6)
+                    txt_im = Image.new('RGBA', (tw, th_px), (0, 0, 0, 0))
+                    ImageDraw.Draw(txt_im).text((2, 2 - tbb[1]), shown, fill=(col[0], col[1], col[2], 255), font=font)
+                    rot_im = txt_im.rotate(rot_deg, expand=True, resample=Image.Resampling.BILINEAR)
+                    im.paste(rot_im, (sx, sy), rot_im)
+                    continue
+                except Exception:
+                    pass
+            d.text((sx, sy), shown, fill=col, font=font)
 
     return im
 

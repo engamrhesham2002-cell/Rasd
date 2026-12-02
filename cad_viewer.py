@@ -13,12 +13,39 @@ class CadViewerMixin:
             messagebox.showwarning('غير موجود', f'ملف اللوحة غير موجود على الجهاز:\n{p}', parent=self)
             return
 
+        try:
+            key = os.path.normcase(str(p.resolve()))
+        except OSError:
+            key = os.path.normcase(str(p))
+        open_map = getattr(self, '_open_cad_viewers', None)
+        if open_map is None:
+            open_map = {}
+            self._open_cad_viewers = open_map
+        existing = open_map.get(key)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    existing.deiconify()
+                    existing.lift()
+                    existing.focus_force()
+                    return existing
+            except tk.TclError:
+                pass
+
         win = tk.Toplevel(self)
         win.title(f'Rasd // عارض CAD التفاعلي — {p.name}')
         win.configure(bg=BG_VOID)
         win.geometry('1180x760')
         win.minsize(820, 560)
-        win.transient(self)
+        # نترك النافذة مستقلة في شريط المهام (بدون transient) مع أزرار التصغير والتكبير ليعمل المستخدم على البرنامج بحرية
+        try:
+            from tray_icon import _resolve_tray_icon_path
+            ico = _resolve_tray_icon_path()
+            if ico is not None and ico.is_file():
+                win.iconbitmap(str(ico))
+        except Exception:
+            pass
+        open_map[key] = win
 
         st = {
             'path': p,
@@ -61,6 +88,7 @@ class CadViewerMixin:
             'closed': False,
             'has_fit_once': False,
             'load_token': 1,
+            'prep_proc': None,
         }
 
         render_q = queue.Queue()
@@ -71,6 +99,16 @@ class CadViewerMixin:
         def _on_close():
             st['closed'] = True
             self._active_cad_viewers = max(0, getattr(self, '_active_cad_viewers', 1) - 1)
+            try:
+                if st.get('prep_proc') is not None:
+                    ce._kill_process_tree(st['prep_proc'])
+                    st['prep_proc'] = None
+            except Exception:
+                pass
+            try:
+                open_map.pop(key, None)
+            except Exception:
+                pass
             try:
                 render_executor.shutdown(wait=False, cancel_futures=True)
             except Exception:
@@ -1076,27 +1114,64 @@ class CadViewerMixin:
             mode_var.set(tr('جارٍ تحميل اللوحة الهندسية...'))
             win.after(20, _show_viewer_loading)
 
+            def _run_zero_gil_prep():
+                if getattr(sys, 'frozen', False):
+                    cmd = [sys.executable, '--prepare-cad-geom', str(p)]
+                else:
+                    main_py = Path(__file__).resolve().parent / 'main.py'
+                    cmd = [sys.executable, str(main_py), '--prepare-cad-geom', str(p)]
+                flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+                proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+                st['prep_proc'] = proc
+                try:
+                    while proc.poll() is None:
+                        if st['closed']:
+                            ce._kill_process_tree(proc)
+                            return False
+                        time.sleep(0.08)
+                    return proc.returncode == 0
+                finally:
+                    if st.get('prep_proc') is proc:
+                        st['prep_proc'] = None
+
             def _worker():
                 ext = p.suffix.lower()
                 doc = None
                 fb_img = None
                 note = ''
                 need_banner = False
+                err_reason = ''
+                cancel_fn = lambda: st['closed']
                 if ext == '.dxf':
                     try:
-                        doc = ce.load_cad_document(p, source_kind='dxf')
+                        gpath = ce._geom_cache_path(p)
+                        if not (gpath and gpath.is_file()) and p.stat().st_size > 250_000:
+                            _run_zero_gil_prep()
+                        if st['closed']:
+                            return
+                        inc_ps = p.stat().st_size <= 45 * 1024 * 1024
+                        doc = ce.load_cad_document(p, source_kind='dxf', include_paperspace=inc_ps, cancel_check=cancel_fn)
                         note = tr('وضع الرسم الهندسي الكامل (DXF)')
                     except Exception as err:
                         note = f'DXF Error: {str(err)[:60]}'
                 else:  # .dwg
+                    # نتحقق أولًا إن كان الكاش الثنائي جاهزًا، وإلا نشغّل التحضير في عملية مستقلة (Zero-GIL)
                     dxf_path, conv_kind, err_reason = ce.convert_dwg_to_dxf_cached(p)
+                    if st['closed']:
+                        return
                     if dxf_path:
+                        gpath = ce._geom_cache_path(dxf_path)
+                        if not (gpath and gpath.is_file()) and dxf_path.stat().st_size > 250_000:
+                            _run_zero_gil_prep()
+                        if st['closed']:
+                            return
                         try:
-                            doc = ce.load_cad_document(dxf_path, source_kind='dwg_dxf', converter_kind=conv_kind)
+                            inc_ps = dxf_path.stat().st_size <= 45 * 1024 * 1024
+                            doc = ce.load_cad_document(dxf_path, source_kind='dwg_dxf', converter_kind=conv_kind, include_paperspace=inc_ps, cancel_check=cancel_fn)
                             note = f"{tr('وضع الرسم الهندسي الكامل')} ({conv_kind.upper()})"
                         except Exception as err:
                             note = str(err)[:60]
-                    if doc is None:
+                    if doc is None and not st['closed']:
                         need_banner = True
                         if hasattr(self, '_extract_dwg_thumbnail'):
                             try:
@@ -1111,7 +1186,8 @@ class CadViewerMixin:
                         if fb_img is None and hasattr(self, 'make_card'):
                             fb_img = self.make_card(p.name, 'لوحة AutoCAD DWG', err_reason or note or 'تعذر استخراج معاينة مضمنة.')
                         note = err_reason or note or tr('معاينة الصورة المضمنة')
-                load_q.put((tok, doc, fb_img, note, need_banner))
+                if not st['closed']:
+                    load_q.put((tok, doc, fb_img, note, need_banner))
 
             threading.Thread(target=_worker, daemon=True).start()
 

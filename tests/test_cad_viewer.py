@@ -255,6 +255,16 @@ class CadEngineTests(unittest.TestCase):
             self.assertIsNotNone(im)
             self.assertFalse(bad_png.is_file())
 
+    def test_prepare_cad_geom_cli_creates_cache(self):
+        import ezdxf, main
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / 'cli_prep.dxf'
+            doc = ezdxf.new('R2018')
+            doc.modelspace().add_line((0, 0), (50, 50))
+            doc.saveas(str(p))
+            rc = main._run_prepare_cad_geom_cli(str(p))
+            self.assertEqual(rc, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -61,10 +61,37 @@ def _run_cad_prewarm_cli(file_path, bg_mode='dark'):
         return 1
 
 
+def _run_prepare_cad_geom_cli(file_path):
+    """يُجهّز كاش العارض التفاعلي (.dxf + .pkl) في عملية منفصلة (Zero-GIL) حتى لا تتأثر واجهة رصد."""
+    p = Path(file_path)
+    if not p.is_file():
+        return 1
+    try:
+        import cad_engine as ce
+        ext = p.suffix.lower()
+        ps_limit = 45 * 1024 * 1024
+        if ext == '.dxf':
+            inc_ps = p.stat().st_size <= ps_limit
+            ce.load_cad_document(p, source_kind='dxf', use_cache=True, include_paperspace=inc_ps)
+            return 0
+        if ext == '.dwg':
+            dxf_path, conv_kind, _err = ce.convert_dwg_to_dxf_cached(p)
+            if not dxf_path:
+                return 2
+            inc_ps = dxf_path.stat().st_size <= ps_limit
+            ce.load_cad_document(dxf_path, source_kind='dwg_dxf', converter_kind=conv_kind, use_cache=True, include_paperspace=inc_ps)
+            return 0
+        return 0
+    except Exception:
+        return 1
+
+
 if __name__ == '__main__':
     if len(sys.argv) >= 3 and sys.argv[1] == '--prewarm-cad':
         bg = sys.argv[3] if len(sys.argv) >= 4 else 'dark'
         sys.exit(_run_cad_prewarm_cli(sys.argv[2], bg_mode=bg))
+    if len(sys.argv) >= 3 and sys.argv[1] == '--prepare-cad-geom':
+        sys.exit(_run_prepare_cad_geom_cli(sys.argv[2]))
 
     from rasd_app import App
     from update_utils import launch_pending_update_at_start

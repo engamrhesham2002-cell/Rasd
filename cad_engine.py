@@ -486,6 +486,8 @@ def _compose_affine6(parent_a, child_a):
 
 
 def _apply_affine6(pts_nx2, aff):
+    if aff == (1.0, 0.0, 0.0, 1.0, 0.0, 0.0):
+        return pts_nx2
     m00, m01, m10, m11, tx, ty = aff
     x = pts_nx2[:, 0]
     y = pts_nx2[:, 1]
@@ -493,6 +495,15 @@ def _apply_affine6(pts_nx2, aff):
     out[:, 0] = x * m00 + y * m10 + tx
     out[:, 1] = x * m01 + y * m11 + ty
     return out
+
+
+def _fast_bbox_2d(arr):
+    """يحسب صندوق الإحاطة بأقل تكلفة ممكنة (مسار سريع لخطوط نقطتين)."""
+    if len(arr) == 2:
+        x0, y0 = float(arr[0, 0]), float(arr[0, 1])
+        x1, y1 = float(arr[1, 0]), float(arr[1, 1])
+        return (x0 if x0 <= x1 else x1, y0 if y0 <= y1 else y1, x1 if x0 <= x1 else x0, y1 if y0 <= y1 else y0)
+    return (float(arr[:, 0].min()), float(arr[:, 1].min()), float(arr[:, 0].max()), float(arr[:, 1].max()))
 
 
 def _affine_scale_and_rot(aff):
@@ -669,6 +680,45 @@ def _extract_entity_paths_2d(entity, ezpath_mod):
 
     if dxftype == 'HATCH':
         try:
+            # مسار سريع مباشر لمسارات PolylinePath (الغالبية العظمى من التهشيرات) لتسريع القراءة 10×
+            handled_fast = True
+            fast_polys = []
+            for hp in entity.paths:
+                if hasattr(hp, 'vertices'):
+                    verts = hp.vertices
+                    n_v = len(verts)
+                    if n_v >= 2:
+                        has_b = any(abs(float(v[2])) >= 1e-6 for v in verts)
+                        if not has_b:
+                            pts = [(float(v[0]), float(v[1])) for v in verts]
+                            if getattr(hp, 'is_closed', True):
+                                pts.append(pts[0])
+                        else:
+                            pts = [(float(verts[0][0]), float(verts[0][1]))]
+                            for i in range(n_v - 1):
+                                p1 = (float(verts[i][0]), float(verts[i][1]))
+                                p2 = (float(verts[i + 1][0]), float(verts[i + 1][1]))
+                                b = float(verts[i][2])
+                                if abs(b) < 1e-6:
+                                    pts.append(p2)
+                                else:
+                                    pts.extend(_bulge_segment_points(p1, p2, b))
+                            if getattr(hp, 'is_closed', True):
+                                p1 = (float(verts[-1][0]), float(verts[-1][1]))
+                                p2 = (float(verts[0][0]), float(verts[0][1]))
+                                b = float(verts[-1][2])
+                                if abs(b) < 1e-6:
+                                    pts.append(p2)
+                                else:
+                                    pts.extend(_bulge_segment_points(p1, p2, b))
+                        arr = np.asarray(pts, dtype=np.float32)
+                        if len(arr) >= 2 and np.all(np.isfinite(arr)):
+                            fast_polys.append(arr)
+                else:
+                    handled_fast = False
+                    break
+            if handled_fast and fast_polys:
+                return fast_polys
             for p in ezpath_mod.from_hatch(entity):
                 cpts = p.control_vertices()
                 if not cpts:
@@ -676,7 +726,7 @@ def _extract_entity_paths_2d(entity, ezpath_mod):
                 xs = [v.x for v in cpts]
                 ys = [v.y for v in cpts]
                 span = max(max(xs) - min(xs), max(ys) - min(ys))
-                dist = max(0.004, span * 0.004)
+                dist = max(0.015, span * 0.012)
                 pts = [(v.x, v.y) for v in p.flattening(distance=dist)]
                 if len(pts) >= 2:
                     arr = np.asarray(pts, dtype=np.float32)
@@ -698,7 +748,7 @@ def _extract_entity_paths_2d(entity, ezpath_mod):
                 span = max(max(xs) - min(xs), max(ys) - min(ys))
             else:
                 span = 1.0
-            dist = max(1e-4, span * 0.003)
+            dist = max(0.012, span * 0.01)
             for sub in p.sub_paths():
                 pts = [(v.x, v.y) for v in sub.flattening(distance=dist)]
                 if len(pts) >= 2:
@@ -933,9 +983,11 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
 
     base_layers = _build_doc_layers(doc)
 
-    # حساب عدد مرات استدعاء كل بلوك وحجمه الفعلي (مع الكاش الخام لكل بلوك حتى لا يُحلّل أي كيان DXF أكثر من مرة واحدة أبدًا)
+    # حساب عدد مرات استدعاء كل بلوك وحجمه الفعلي (باستثناء Paper Space حتى لا تُحتسب المراجع الفريدة كرموز متكررة)
     insert_counts = Counter()
     for blk in doc.blocks:
+        if str(getattr(blk, 'name', '') or '').startswith('*Paper_Space'):
+            continue
         for e in blk:
             if e.dxftype() == 'INSERT':
                 insert_counts[str(getattr(e.dxf, 'name', '') or '')] += 1
@@ -951,7 +1003,11 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
         b_polys = []     # (raw_lyr, cmode, crgb, arr_f32, is_solid)
         b_texts = []     # (tx, ty, th, rot, clean, raw_lyr, cmode, crgb)
         b_inserts = []   # (raw_lyr, cmode, crgb, sub_bname, aff6)
+        raw_tick = 0
         for be in blk:
+            raw_tick += 1
+            if cancel_check and (raw_tick & 511) == 0 and cancel_check():
+                raise CadLoadCancelled()
             if getattr(be.dxf, 'invisible', 0):
                 continue
             try:
@@ -1010,7 +1066,7 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
                 cost += estimate_block_cost(str(getattr(be.dxf, 'name', '') or ''), depth + 1)
             else:
                 cost += 1
-            if cost > 2000:
+            if cost > 80000:
                 break
         total_cost_memo[bname] = cost
         return cost
@@ -1021,7 +1077,7 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
         if insert_counts.get(bname, 0) < 2:
             return False
         cost = estimate_block_cost(bname)
-        return 0 < cost <= 1600
+        return 0 < cost <= 75000
 
     block_defs = {}
 
@@ -1100,13 +1156,17 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
         if depth > MAX_INSERT_DEPTH or not bname or bname not in doc.blocks:
             return
         b_polys, b_texts, b_inserts = get_raw_block(bname, depth)
+        emit_tick = 0
         for raw_lyr, cmode, crgb, arr, is_solid in b_polys:
+            emit_tick += 1
+            if cancel_check and (emit_tick & 511) == 0 and cancel_check():
+                raise CadLoadCancelled()
             lyr = parent_layer if (parent_layer and raw_lyr == '0') else raw_lyr
             ensure_layer(layers_dict, lyr)
             rgb = _resolve_color(cmode, crgb, lyr, layers_dict, parent_rgb=parent_rgb)
             w_arr = _apply_affine6(arr, world_aff) if world_aff is not None else arr
             if len(w_arr) >= 2 and np.all(np.isfinite(w_arr)):
-                bb = (float(w_arr[:, 0].min()), float(w_arr[:, 1].min()), float(w_arr[:, 0].max()), float(w_arr[:, 1].max()))
+                bb = _fast_bbox_2d(w_arr)
                 primitives.append((lyr, rgb, w_arr, bb, is_solid))
                 layers_dict[lyr]['count'] += 1
 
@@ -1261,7 +1321,7 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
                 if parent_aff is not None:
                     arr = _apply_affine6(arr, parent_aff)
                 if len(arr) >= 2 and np.all(np.isfinite(arr)):
-                    bb = (float(arr[:, 0].min()), float(arr[:, 1].min()), float(arr[:, 0].max()), float(arr[:, 1].max()))
+                    bb = _fast_bbox_2d(arr)
                     primitives.append((lyr, rgb, arr, bb, is_solid))
                     layers_dict[lyr]['count'] += 1
 

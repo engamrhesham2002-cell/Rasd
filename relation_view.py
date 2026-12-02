@@ -1182,7 +1182,10 @@ class RelationsMixin:
                 self._rel_relink_node(node)
             return
         try:
-            os.startfile(str(resolved))
+            if resolved.is_file() and resolved.suffix.lower() in ('.zip', '.rar', '.7z', '.tar', '.tgz', '.gz', '.bz2', '.xz') and hasattr(self, 'open_archive_viewer'):
+                self.open_archive_viewer(resolved)
+            else:
+                os.startfile(str(resolved))
             if hasattr(self, 'log_activity'):
                 self.log_activity('فتح ملف', f'من شجرة العلاقات: {resolved.name}', path=resolved)
         except OSError as err:
@@ -1210,7 +1213,10 @@ class RelationsMixin:
                         self.file_tree.see(iid)
                         if hasattr(self, 'on_tree_selection'):
                             self.on_tree_selection(self.file_tree)
-                self.after(120, _sel)
+                if hasattr(self, 'run_when_populate_rendered'):
+                    self.run_when_populate_rendered(_sel)
+                else:
+                    self.after(120, _sel)
         else:
             # ملف خارج مجلد المشروع -> فتح مجلده في Windows Explorer
             try:

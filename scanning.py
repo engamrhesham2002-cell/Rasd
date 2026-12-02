@@ -156,35 +156,46 @@ class ScanningMixin:
         except OSError:
          sz = 0
         cad_candidates.append((sz, fp))
-      # نُجهّز الملفات المتوسطة (<= 35 ميجا) أولًا بترتيب الأضخم ثم الملفات الضخمة لمعايناتها الفورية السريعة
-      from preview_render import MAX_DWG_VECTOR_PREVIEW_BYTES
-      cad_candidates.sort(key=lambda item: (0 if item[0] <= MAX_DWG_VECTOR_PREVIEW_BYTES else 1, -item[0]))
+      # نُجهّز الملفات المتوسطة (<= الحد التكيفي للجهاز والبطارية) أولًا ثم الملفات الضخمة لمعايناتها الفورية السريعة
+      import system_profile as sp
+      policy = sp.compute_resource_policy()
+      max_bg_bytes = int(policy.get('prewarm_max_bytes', 25 * 1024 * 1024))
+      cad_candidates.sort(key=lambda item: (0 if item[0] <= max_bg_bytes else 1, -item[0]))
 
       for _sz, fp in cad_candidates:
        if self._prewarm_stop.is_set() or self.watch_stop.is_set():
         return
+       policy = sp.compute_resource_policy()
+       while not policy.get('prewarm_enabled', True):
+        if self._prewarm_stop.wait(12.0) or self.watch_stop.is_set():
+         return
+        policy = sp.compute_resource_policy()
+       idle_wait_s = float(policy.get('prewarm_user_idle_s', 8.0))
+       between_sleep_s = float(policy.get('prewarm_between_sleep_s', 2.5))
        # إيقاف مؤقت تلقائي أثناء تصفح المستخدم أو فتح العارض التفاعلي حتى لا ننافسه أبدًا
-       while ((time.monotonic() - getattr(self, '_last_user_preview_ts', 0.0)) < 8.0
+       while ((time.monotonic() - getattr(self, '_last_user_preview_ts', 0.0)) < idle_wait_s
               or getattr(self, '_active_cad_viewers', 0) > 0
               or getattr(self, 'cad_preview_process', None) is not None):
         if self._prewarm_stop.wait(1.0) or self.watch_stop.is_set():
          return
        if self.prewarm_cad_preview_file(
         fp,
-        stop_check=lambda: (
+        stop_check=lambda iw=max(4.0, idle_wait_s - 2.0): (
          self._prewarm_stop.is_set()
          or self.watch_stop.is_set()
-         or ((time.monotonic() - getattr(self, '_last_user_preview_ts', 0.0)) < 6.0)
+         or ((time.monotonic() - getattr(self, '_last_user_preview_ts', 0.0)) < iw)
          or getattr(self, '_active_cad_viewers', 0) > 0
          or getattr(self, 'cad_preview_process', None) is not None
+         or not sp.compute_resource_policy().get('prewarm_enabled', True)
         ),
        ):
         did_work = True
-        # استراحة 1.5 ثانية بين كل ملف وآخر لإبقاء استهلاك المعالج والقرص منخفضًا جدًا
-        if self._prewarm_stop.wait(1.5):
+        # استراحة متكيفة مع البطارية والرامات لإبقاء استهلاك المعالج والقرص منخفضًا جدًا
+        if self._prewarm_stop.wait(between_sleep_s):
          return
-     # بعد اكتمال المسح ننام 45 ثانية قبل فحص أي ملفات جديدة أُضيفت
-     if self._prewarm_stop.wait(45.0 if not did_work else 15.0):
+     # بعد اكتمال المسح ننام مدة متكيفة قبل فحص أي ملفات جديدة أُضيفت
+     cycle_sleep = float(sp.compute_resource_policy().get('prewarm_cycle_sleep_s', 45.0))
+     if self._prewarm_stop.wait(cycle_sleep if not did_work else max(15.0, cycle_sleep * 0.45)):
       return
     except Exception:
      if self._prewarm_stop.wait(20.0):

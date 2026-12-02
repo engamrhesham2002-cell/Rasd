@@ -314,7 +314,11 @@ class PreviewRenderMixin:
    cmd=[sys.executable,str(main_py),'--prewarm-cad',str(p),str(bg_mode)]
   flags=getattr(subprocess,'CREATE_NO_WINDOW',0)
   if low_priority:
-   flags|=getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0x00004000)
+   try:
+    import system_profile as sp
+    flags|=int(sp.compute_resource_policy().get('bg_priority_class',0x00004000))
+   except Exception:
+    flags|=getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0x00004000)
   proc=subprocess.Popen(cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=flags)
   setattr(self,proc_attr,proc)
   try:
@@ -346,10 +350,18 @@ class PreviewRenderMixin:
   """يُجهّز معاينة ملف CAD + كاش العارض التفاعلي في عملية خلفية منفصلة بأولوية منخفضة بدون تجميد الواجهة."""
   p=Path(p)
   if not p.is_file():return False
+  try:
+   import system_profile as sp
+   policy=sp.compute_resource_policy()
+   if not policy.get('prewarm_enabled',True):
+    return False
+   max_bg_bytes=min(MAX_DWG_VECTOR_PREVIEW_BYTES,int(policy.get('prewarm_max_bytes',MAX_DWG_VECTOR_PREVIEW_BYTES)))
+  except Exception:
+   max_bg_bytes=MAX_DWG_VECTOR_PREVIEW_BYTES
   bg_mode=getattr(self,'cad_preview_bg','dark')
   cached=self._cad_cache_path(p,bg_mode)
   try:
-   is_huge=p.suffix.lower()=='.dwg' and p.stat().st_size>MAX_DWG_VECTOR_PREVIEW_BYTES
+   is_huge=p.suffix.lower()=='.dwg' and p.stat().st_size>max_bg_bytes
   except OSError:
    return False
   if cached and cached.is_file():

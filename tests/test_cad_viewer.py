@@ -265,6 +265,40 @@ class CadEngineTests(unittest.TestCase):
             rc = main._run_prepare_cad_geom_cli(str(p))
             self.assertEqual(rc, 0)
 
+    def test_system_profile_resource_policy_battery_and_ram(self):
+        import system_profile as sp
+        high_ac = sp.compute_resource_policy({
+            'total_ram_gb': 32.0, 'avail_ram_gb': 18.0, 'mem_load_pct': 44,
+            'cpu_count': 12, 'on_battery': False, 'battery_pct': 100, 'battery_saver': False,
+        })
+        self.assertEqual(high_ac['mode'], 'performance')
+        self.assertTrue(high_ac['prewarm_enabled'])
+        self.assertEqual(high_ac['prewarm_max_bytes'], 35 * 1024 * 1024)
+        self.assertEqual(high_ac['cad_overscan_px'], 200)
+
+        battery_eco = sp.compute_resource_policy({
+            'total_ram_gb': 16.0, 'avail_ram_gb': 9.0, 'mem_load_pct': 45,
+            'cpu_count': 8, 'on_battery': True, 'battery_pct': 75, 'battery_saver': False,
+        })
+        self.assertEqual(battery_eco['mode'], 'eco')
+        self.assertTrue(battery_eco['prewarm_enabled'])
+        self.assertEqual(battery_eco['prewarm_max_bytes'], 15 * 1024 * 1024)
+        self.assertEqual(battery_eco['cad_overscan_px'], 96)
+        self.assertEqual(battery_eco['bg_priority_class'], 0x00000040)
+
+        critical_bat = sp.compute_resource_policy({
+            'total_ram_gb': 8.0, 'avail_ram_gb': 3.5, 'mem_load_pct': 60,
+            'cpu_count': 4, 'on_battery': True, 'battery_pct': 15, 'battery_saver': True,
+        })
+        self.assertFalse(critical_bat['prewarm_enabled'])
+
+        low_ram = sp.compute_resource_policy({
+            'total_ram_gb': 8.0, 'avail_ram_gb': 1.2, 'mem_load_pct': 90,
+            'cpu_count': 4, 'on_battery': False, 'battery_pct': 100, 'battery_saver': False,
+        })
+        self.assertFalse(low_ram['prewarm_enabled'])
+        sp.reclaim_memory_now()
+
 
 if __name__ == '__main__':
     unittest.main()

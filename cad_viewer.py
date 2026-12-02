@@ -99,6 +99,14 @@ class CadViewerMixin:
         def _on_close():
             st['closed'] = True
             self._active_cad_viewers = max(0, getattr(self, '_active_cad_viewers', 1) - 1)
+            for job_k in ('wheel_job', 'resize_job'):
+                job = st.get(job_k)
+                if job:
+                    try:
+                        win.after_cancel(job)
+                    except tk.TclError:
+                        pass
+                    st[job_k] = None
             try:
                 if st.get('prep_proc') is not None:
                     ce._kill_process_tree(st['prep_proc'])
@@ -113,7 +121,33 @@ class CadViewerMixin:
                 render_executor.shutdown(wait=False, cancel_futures=True)
             except Exception:
                 pass
-            win.destroy()
+            # تفريغ مراجع اللوحة والصور فورًا لتحرير الذاكرة دون إبطاء باقي البرنامج
+            st['doc'] = None
+            st['rendered_img'] = None
+            st['fallback_img'] = None
+            st['photo'] = None
+            st['render_pending'] = None
+            st['rendered_key'] = None
+            st['img_item'] = None
+            try:
+                st['visible_layers'].clear()
+            except Exception:
+                pass
+            for qobj in (render_q, load_q):
+                try:
+                    while True:
+                        qobj.get_nowait()
+                except Exception:
+                    pass
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+            try:
+                import system_profile as sp
+                self.after(80, sp.reclaim_memory_now)
+            except Exception:
+                pass
 
         win.protocol('WM_DELETE_WINDOW', _on_close)
 
@@ -323,7 +357,11 @@ class CadViewerMixin:
             else:
                 status_var.set(coord_txt)
 
-        OVERSCAN = 200  # هامش رسم إضافي حول الشاشة لسلاسة التحريك (Pan) بدون أي فراغات سوداء
+        try:
+            import system_profile as sp
+            OVERSCAN = int(sp.compute_resource_policy().get('cad_overscan_px', 160))
+        except Exception:
+            OVERSCAN = 160  # هامش رسم إضافي حول الشاشة لسلاسة التحريك (Pan) بدون أي فراغات سوداء
 
         def _scene_style_key():
             return (
@@ -1156,7 +1194,16 @@ class CadViewerMixin:
                         note = f'DXF Error: {str(err)[:60]}'
                 else:  # .dwg
                     # نتحقق أولًا إن كان الكاش الثنائي جاهزًا، وإلا نشغّل التحضير في عملية مستقلة (Zero-GIL)
-                    dxf_path, conv_kind, err_reason = ce.convert_dwg_to_dxf_cached(p)
+                    try:
+                        import system_profile as sp
+                        _on_bat = bool(sp.compute_resource_policy().get('on_battery', False))
+                    except Exception:
+                        _on_bat = False
+                    dxf_path, conv_kind, err_reason = ce.convert_dwg_to_dxf_cached(
+                        p,
+                        proc_callback=lambda pr: st.__setitem__('prep_proc', pr),
+                        low_priority=_on_bat,
+                    )
                     if st['closed']:
                         return
                     if dxf_path:

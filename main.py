@@ -19,9 +19,13 @@ def _run_cad_prewarm_cli(file_path, bg_mode='dark'):
         cached_png = helper._cad_cache_path(p, bg_mode)
         fsize = p.stat().st_size
 
-        # 1) الملفات الضخمة جدًا (> 35 ميجا): تجهيز المعاينة الفورية الخفيفة فقط في الخلفية
-        # دون تشغيل accoreconsole أو ezdxf على ملفات بمئات الميجابايت حتى لا يستهلك الذاكرة أو يجمّد الجهاز.
-        if ext == '.dwg' and fsize > MAX_DWG_VECTOR_PREVIEW_BYTES:
+        # 1) الملفات الضخمة (> الحد التكيفي للرامات والبطارية): معاينة فورية خفيفة فقط في الخلفية
+        try:
+            import system_profile as sp
+            bg_cap = min(MAX_DWG_VECTOR_PREVIEW_BYTES, int(sp.compute_resource_policy().get('prewarm_max_bytes', MAX_DWG_VECTOR_PREVIEW_BYTES)))
+        except Exception:
+            bg_cap = MAX_DWG_VECTOR_PREVIEW_BYTES
+        if ext == '.dwg' and fsize > bg_cap:
             if not (cached_png and cached_png.is_file()):
                 thumb = helper._fast_dwg_thumbnail(p)
                 if thumb is not None and cached_png:

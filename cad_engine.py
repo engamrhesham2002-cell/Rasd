@@ -309,7 +309,11 @@ def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=None, proc_callb
     workdir = Path(tempfile.mkdtemp(prefix='rasd_dwg2dxf_'))
     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
     if low_priority:
-        flags |= getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0x00004000)
+        try:
+            import system_profile as sp
+            flags |= int(sp.compute_resource_policy().get('bg_priority_class', 0x00004000))
+        except Exception:
+            flags |= getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0x00004000)
     env = os.environ.copy()
     # إضافة مجلد اللوحة الأصلي لمسار البحث عن المراجع الخارجية (XREFs) للقراءة فقط دون لمس الملف الأصلي
     orig_dir = str(p.parent)

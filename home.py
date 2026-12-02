@@ -573,7 +573,12 @@ class HomeMixin:
       while not stop.is_set():
        result=kernel.WaitForSingleObject(handle,500)
        if result==0:
-        time.sleep(1.2)
+        try:
+         import system_profile as sp
+         deb=float(sp.compute_resource_policy().get('watch_debounce_s',1.2))
+        except Exception:
+         deb=1.2
+        time.sleep(deb)
         if stop.is_set():break
         if self.root==root:
          try:self.scan_worker(root)

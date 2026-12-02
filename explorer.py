@@ -139,6 +139,7 @@ class ExplorerMixin(ExplorerActivityMixin):
   
   actions=tk.Frame(self.center,bg=BG_VOID);actions.grid(row=4,column=0,sticky='ew',pady=(0,5))
   self.preview_toggle_button=ttk.Button(actions,text=RLM+'◧ إظهار المعاينة',command=self.toggle_preview_panel)
+  self.rail_toggle_button=ttk.Button(actions,text=RLM+'☰ القائمة',command=self.toggle_workspace_rail)
   
   self.workspace_btn=ttk.Button(actions,text=RLM+'⚡ وصول سريع',command=lambda:self.show_workspace_menu(self.workspace_btn));self.workspace_btn.pack(side='left',padx=2)
   
@@ -189,7 +190,12 @@ class ExplorerMixin(ExplorerActivityMixin):
   
   # === القائمة الجانبية اليمنى (Navigation Rail) ===
   rail=tk.Frame(self.explorer_page,bg=BG_VOID,highlightbackground=BORDER_DIM,highlightthickness=1,width=188);rail.grid(row=0,column=2,sticky='nsew',padx=(6,0));rail.grid_propagate(False)
-  tk.Label(rail,text='// WORKSPACE',bg=BG_VOID,fg=FG_MUTED,font=(MONO_FONT,8,'bold')).pack(anchor='e',padx=12,pady=(14,2))
+  self.workspace_rail = rail
+  rail_hdr = tk.Frame(rail, bg=BG_VOID)
+  rail_hdr.pack(fill='x', padx=8, pady=(10, 2))
+  self.rail_close_btn = ttk.Button(rail_hdr, text='×', width=3, command=self.toggle_workspace_rail)
+  self.rail_close_btn.pack(side='left', padx=(0, 2))
+  tk.Label(rail_hdr, text='// WORKSPACE', bg=BG_VOID, fg=FG_MUTED, font=(MONO_FONT, 8, 'bold')).pack(side='right', padx=4)
   tk.Label(rail,text=RLM+self.project,bg=BG_VOID,fg=ACCENT_CYAN,font=(TERM_FONT,11,'bold'),anchor='e',wraplength=170).pack(anchor='e',fill='x',padx=12,pady=(0,12))
   self.rail_nav_buttons={}
   def rail_button(label,command,active=False,key=None):
@@ -220,6 +226,8 @@ class ExplorerMixin(ExplorerActivityMixin):
   self.export_project_btn=rail_button('تصدير المشروع',self._export_current_project,key='export_project')
   
   self._bind_explorer_shortcuts()
+  if str(get_app_setting('workspace_rail_collapsed', '0')) == '1':
+   self.toggle_workspace_rail(save=False)
   self.rebuild_project_tabs();self.rebuild_folder_tabs();self.refresh_directory()
   self.after(100, lambda: self.file_tree.focus_set() if hasattr(self, 'file_tree') and self.file_tree.winfo_exists() else None)
 
@@ -343,8 +351,48 @@ class ExplorerMixin(ExplorerActivityMixin):
   if visible:
    area.grid_remove();page.grid_columnconfigure(0,minsize=0,weight=0);button.configure(text=RLM+'◧ إظهار المعاينة');button.pack(side='right',padx=(3,0)) if not searching else None
   else:
-   area.grid();page.grid_columnconfigure(0,minsize=350,weight=0);button.configure(text=RLM+'◧ إخفاء المعاينة');button.pack_forget() if not searching else None
+   rail_hidden = (not searching) and hasattr(self, 'workspace_rail') and (self.workspace_rail.winfo_manager() == '')
+   pw = 430 if rail_hidden else 350
+   if not searching:
+    try: area.configure(width=pw)
+    except tk.TclError: pass
+   area.grid();page.grid_columnconfigure(0,minsize=pw,weight=0);button.configure(text=RLM+'◧ إخفاء المعاينة');button.pack_forget() if not searching else None
   self.after_idle(lambda:self.paint_preview() if getattr(self,'preview_base',None) and not searching else None)
+
+ def toggle_workspace_rail(self, save=True):
+  """يُخفي أو يُظهر القائمة الجانبية اليمنى (WORKSPACE) لتوسيع مساحة المعاينة والملفات."""
+  if not hasattr(self, 'workspace_rail') or not self.workspace_rail.winfo_exists():
+   return
+  rail = self.workspace_rail
+  page = self.explorer_page
+  btn = getattr(self, 'rail_toggle_button', None)
+  visible = rail.winfo_manager() != ''
+  preview_visible = hasattr(self, 'preview_area') and self.preview_area.winfo_exists() and self.preview_area.winfo_manager() != ''
+  if visible:
+   rail.grid_remove()
+   page.grid_columnconfigure(2, minsize=0, weight=0)
+   if preview_visible:
+    try: self.preview_area.configure(width=430)
+    except tk.TclError: pass
+    page.grid_columnconfigure(0, minsize=430, weight=0)
+   if btn is not None:
+    btn.pack(side='right', padx=(3, 0))
+   if save:
+    try: set_app_setting('workspace_rail_collapsed', '1')
+    except Exception: pass
+  else:
+   rail.grid()
+   page.grid_columnconfigure(2, minsize=188, weight=0)
+   if preview_visible:
+    try: self.preview_area.configure(width=350)
+    except tk.TclError: pass
+    page.grid_columnconfigure(0, minsize=350, weight=0)
+   if btn is not None:
+    btn.pack_forget()
+   if save:
+    try: set_app_setting('workspace_rail_collapsed', '0')
+    except Exception: pass
+  self.after_idle(lambda: self.paint_preview() if getattr(self, 'preview_base', None) else None)
 
  def make_selection_bar(self,parent):
   bar=tk.Frame(parent,bg=BG_HEADER,highlightbackground=ACCENT_MATRIX,highlightthickness=1)

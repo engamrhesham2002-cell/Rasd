@@ -299,6 +299,28 @@ class CadEngineTests(unittest.TestCase):
         self.assertFalse(low_ram['prewarm_enabled'])
         sp.reclaim_memory_now()
 
+    def test_quick_palette_items_include_projects_tools_and_settings(self):
+        from quick_palette import QuickPaletteMixin
+        class DummyApp(QuickPaletteMixin):
+            project = 'DemoProj'
+            root = Path('.')
+            show_home = lambda self: None
+            open_project = lambda self, d: None
+            show_task_calendar = lambda self, p=None: None
+            show_tasks = lambda self, p=None: None
+            show_relations_view = lambda self, p, show_all=False: None
+            show_collection = lambda self, k: None
+            toggle_preview_panel = lambda self: None
+            toggle_workspace_rail = lambda self: None
+            open_settings = lambda self: None
+            check_for_updates = lambda self, manual=False: None
+        items = DummyApp().build_quick_palette_items()
+        labels = ' '.join(lbl for _c, lbl, _kw, _fn in items)
+        self.assertIn('التقويم', labels)
+        self.assertIn('قائمة المهام', labels)
+        self.assertIn('الإعدادات', labels)
+        self.assertIn('قائمة المساحة اليمنى', labels)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -25,6 +25,7 @@ from relation_view import RelationsMixin
 from cad_viewer import CadViewerMixin
 from video_player import VideoPlayerMixin
 from archive_browser import ArchiveBrowserMixin
+from quick_palette import QuickPaletteMixin
 from settings_ui import SettingsMixin, load_ui_settings
 import ui_dialogs
 
@@ -50,6 +51,7 @@ class App(SecurityMixin,
     CadViewerMixin,
     VideoPlayerMixin,
     ArchiveBrowserMixin,
+    QuickPaletteMixin,
     SettingsMixin,
     tk.Tk):
  def __init__(self):
@@ -70,6 +72,11 @@ class App(SecurityMixin,
   self.project='';self.root=None;self.scanq=queue.Queue();self.previewq=queue.Queue();self.searchq=queue.Queue();self.updateq=queue.Queue();self.preview_token=0;self.preview_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='office-preview');self.cad_preview_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='office-cad-preview');self.search_executor=ThreadPoolExecutor(max_workers=2,thread_name_prefix='office-search');self.update_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='rasd-update');self._update_check_running=False;self._update_install_on_close=False;self._update_download_dialog=None;self.cad_preview_process=None;self.preview_future=None;self.search_future=None;self.search_serial=0;self.search_engine_lock=threading.Lock();self.preview_cache=OrderedDict();self.backstack=[];self.forwardstack=[];self.search_job=None;self.everything_hwnd=None;self.everything_windows={};self.everything_proc=None;self.everything_key=None;self.everything_instance=None;self.everything_data=None;self.everything_exe=None;self.everything_cli=None;self.everything_root=None;self.everything_attempts=0;self.watch_root=None;self.watch_stop=threading.Event();self.scan_lock=threading.Lock();self.sort_col='name';self.sort_desc=False;self.opened_sort_col='opened';self.opened_sort_desc=True;self.discipline='الكل';self.index_total=0;self.index_errors=0;self.preview_page=0;self.preview_zoom=1.0;self.view_mode='files';self._home_refresh_job=None
   self.bind('<Configure>',self.schedule_home_refresh,add='+')
   self.bind_all('<MouseWheel>',self._task_route_mousewheel,add='+')
+  self.bind_all('<Control-space>', self.open_quick_palette, add='+')
+  self.bind_all('<Control-k>', self.open_quick_palette, add='+')
+  self.bind_all('<Control-K>', self.open_quick_palette, add='+')
+  self.bind_all('<Control-b>', lambda _e: (self.toggle_workspace_rail(), 'break')[1] if hasattr(self, 'toggle_workspace_rail') and hasattr(self, 'workspace_rail') and self.workspace_rail.winfo_exists() else None, add='+')
+  self.bind_all('<Control-B>', lambda _e: (self.toggle_workspace_rail(), 'break')[1] if hasattr(self, 'toggle_workspace_rail') and hasattr(self, 'workspace_rail') and self.workspace_rail.winfo_exists() else None, add='+')
   self.bind('<FocusIn>',self._task_external_focus_sync,add='+')
   self._set_window_icon()
   self.protocol('WM_DELETE_WINDOW',lambda:self.close_app())
@@ -189,6 +196,14 @@ class App(SecurityMixin,
   )
   btn_min.pack(side='right', padx=3, pady=4)
   self._titlebar_min_btn = btn_min
+
+  btn_cmd = tk.Button(
+   bar, text='[⌘ Ctrl+Space]', command=self.open_quick_palette,
+   bg='#091D15', fg=ACCENT_CYAN, activebackground=ACCENT_CYAN, activeforeground=BG_VOID,
+   relief='solid', borderwidth=1, font=(MONO_FONT, 8, 'bold'), padx=7, pady=1, cursor='hand2'
+  )
+  btn_cmd.pack(side='right', padx=(3, 8), pady=4)
+  self._titlebar_cmd_btn = btn_cmd
 
   for w in (bar, title_lbl):
    w.bind('<ButtonPress-1>', self._start_window_drag)

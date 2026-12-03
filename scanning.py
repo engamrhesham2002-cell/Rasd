@@ -226,6 +226,14 @@ class ScanningMixin:
     self._stop_vlc_playback()
   except Exception: pass
   try:
+   if hasattr(self, '_uninstall_win_space_hook'):
+    self._uninstall_win_space_hook()
+  except Exception: pass
+  try:
+   if hasattr(self, '_close_google_hub_windows'):
+    self._close_google_hub_windows()
+  except Exception: pass
+  try:
    if hasattr(self, '_prewarm_stop'):
     self._prewarm_stop.set()
   except Exception: pass

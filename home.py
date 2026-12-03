@@ -106,8 +106,14 @@ class HomeMixin:
 
   self.footer = tk.Frame(self, bg=BG_HEADER, height=45, highlightbackground=BORDER_DIM, highlightthickness=1)
   self.footer.pack(fill='x', side='bottom', padx=2, pady=(0,2));self.footer.pack_propagate(False)
-  tk.Button(self.footer, text=RLM+'☑ مهامي', command=self.show_tasks, bg=BG_PANEL, fg=ACCENT_MATRIX, activebackground=BG_SELECTED, relief='solid', borderwidth=1, font=(TERM_FONT, 10, 'bold'), padx=15, pady=4, cursor='hand2').pack(side='right', padx=10, pady=6)
-  tk.Button(self.footer, text=RLM+'▦ التقويم', command=lambda:self.show_task_calendar(), bg=BG_PANEL, fg=ACCENT_CYAN, activebackground=BG_SELECTED, relief='solid', borderwidth=1, font=(TERM_FONT, 10, 'bold'), padx=15, pady=4, cursor='hand2').pack(side='right', padx=6, pady=6)
+  self.footer_cal_btn = tk.Button(self.footer, text=RLM+'▦ تقويم Google', command=lambda:self.show_google_hub('calendar'), bg=BG_PANEL, fg=ACCENT_CYAN, activebackground=BG_SELECTED, relief='solid', borderwidth=1, font=(TERM_FONT, 10, 'bold'), padx=14, pady=4, cursor='hand2')
+  self.footer_cal_btn.pack(side='right', padx=(10, 4), pady=6)
+  self.footer_cal_btn.bind('<Button-2>', lambda _e: (self.open_google_in_new_tab('calendar'), 'break')[1] if hasattr(self, 'open_google_in_new_tab') else None)
+  self.footer_cal_btn.bind('<Control-Button-1>', lambda _e: (self.open_google_in_new_tab('calendar'), 'break')[1] if hasattr(self, 'open_google_in_new_tab') else None)
+  self.footer_keep_btn = tk.Button(self.footer, text=RLM+'📝 ملاحظات Google Keep', command=lambda:self.show_google_hub('keep'), bg=BG_PANEL, fg=ACCENT_AMBER, activebackground=BG_SELECTED, relief='solid', borderwidth=1, font=(TERM_FONT, 10, 'bold'), padx=14, pady=4, cursor='hand2')
+  self.footer_keep_btn.pack(side='right', padx=4, pady=6)
+  self.footer_keep_btn.bind('<Button-2>', lambda _e: (self.open_google_in_new_tab('keep'), 'break')[1] if hasattr(self, 'open_google_in_new_tab') else None)
+  self.footer_keep_btn.bind('<Control-Button-1>', lambda _e: (self.open_google_in_new_tab('keep'), 'break')[1] if hasattr(self, 'open_google_in_new_tab') else None)
 
   self.project_card_photos=[]
   self.project_search.trace_add('write',lambda *_:self.render_projects());self.render_projects()
@@ -209,6 +215,8 @@ class HomeMixin:
   fav_label = RLM + ('★ إزالة من المفضلة' if is_fav else '★ إضافة للمفضلة')
   
   menu.add_command(label=RLM+'📂 فتح المشروع', command=lambda: self.open_project(p_path))
+  if hasattr(self, 'open_project_in_new_tab'):
+   menu.add_command(label=RLM+'📑 فتح في تبويب جديد', command=lambda: self.open_project_in_new_tab(p_path))
   menu.add_command(label=fav_label, command=lambda: self.toggle_project_favorite(p_name, p_path))
   menu.add_separator()
   menu.add_command(label=RLM+'🖼 تعيين صورة للمشروع...', command=lambda: self.choose_project_cover(p_name))
@@ -434,6 +442,8 @@ class HomeMixin:
    def bind_open(widget,project=p):
     if widget.winfo_class() not in ('Checkbutton', 'Button'):
      widget.bind('<Button-1>',lambda e,x=project:self.open_project(x))
+     widget.bind('<Control-Button-1>',lambda e,x=project:(self.open_project_in_new_tab(x),'break')[1] if hasattr(self,'open_project_in_new_tab') else None)
+     widget.bind('<Button-2>',lambda e,x=project:(self.open_project_in_new_tab(x),'break')[1] if hasattr(self,'open_project_in_new_tab') else None)
      widget.bind('<MouseWheel>', lambda e: self.cards_canvas.event_generate('<MouseWheel>', delta=e.delta))
     for child in widget.winfo_children():bind_open(child,project)
    bind_open(box)

@@ -210,8 +210,12 @@ class ExplorerMixin(ExplorerActivityMixin):
   rail_button('◷  آخر ما فتحته',lambda:self.show_collection('opened'),key='opened')
   rail_button('＋  أضيف حديثًا',lambda:self.show_collection('added'),key='added')
   rail_button('↻  سجل التغييرات',lambda:self.show_collection('changes'),key='changes')
-  rail_button('☑  قائمة المهام',lambda:self.show_tasks(self.project),key='tasks')
-  rail_button('▦  تقويم المشروع',lambda:self.show_task_calendar(self.project),key='calendar')
+  b_cal = rail_button('▦  تقويم Google',lambda:self.show_google_hub('calendar'),key='calendar')
+  b_cal.bind('<Button-2>', lambda _e: (self.open_google_in_new_tab('calendar'), 'break')[1] if hasattr(self, 'open_google_in_new_tab') else None)
+  b_cal.bind('<Control-Button-1>', lambda _e: (self.open_google_in_new_tab('calendar'), 'break')[1] if hasattr(self, 'open_google_in_new_tab') else None)
+  b_keep = rail_button('📝  ملاحظات Keep',lambda:self.show_google_hub('keep'),key='keep')
+  b_keep.bind('<Button-2>', lambda _e: (self.open_google_in_new_tab('keep'), 'break')[1] if hasattr(self, 'open_google_in_new_tab') else None)
+  b_keep.bind('<Control-Button-1>', lambda _e: (self.open_google_in_new_tab('keep'), 'break')[1] if hasattr(self, 'open_google_in_new_tab') else None)
   rail_button('🕸  شجرة الملفات المرتبطة',lambda:self.show_relations_view(self.project),key='relations')
   rail_button('🌐  شجرة الملفات كلها',lambda:self.show_relations_view(self.project, show_all=True),key='all_relations')
   rail_button('🗑  سلة المهملات',lambda:self.show_collection('recycle_bin'),key='recycle_bin')
@@ -1128,6 +1132,8 @@ class ExplorerMixin(ExplorerActivityMixin):
    for tab in self.project_nb.tabs():
     if self.project_nb.tab(tab,'text')==('تصفح المجلدات' if self.mode=='folder' else 'المشروع بالكامل'):self.project_nb.select(tab);break
   self.save_view_state();self.populate();self.update_rail_selection()
+  if hasattr(self,'_tabs_sync_current') and not getattr(self,'_tabs_restoring',False):
+   self._tabs_sync_current()
 
  def show_folder_mode(self,from_tab=False):
   self.mode='folder';self.view_mode='files';self.folder_group='الكل';self.collection_button.pack_forget();self._update_top_action_bars();self.rebuild_folder_tabs(preferred='الكل')

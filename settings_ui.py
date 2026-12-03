@@ -61,12 +61,17 @@ class SettingsMixin:
     # ------------------------------------------------------------------
     # النافذة
     # ------------------------------------------------------------------
-    def open_settings(self):
+    def open_settings(self, initial_tab='general'):
         win = getattr(self, '_settings_dialog', None)
         try:
             if win is not None and win.winfo_exists():
                 win.lift()
                 win.focus_force()
+                if initial_tab == 'launcher' and getattr(self, '_settings_nb', None):
+                    try:
+                        self._settings_nb.select(1)
+                    except Exception:
+                        pass
                 return
         except tk.TclError:
             pass
@@ -79,6 +84,7 @@ class SettingsMixin:
         win.protocol('WM_DELETE_WINDOW', self.close_settings)
         self._settings_dialog = win
         self._settings_body = None
+        self._settings_active_tab = 1 if initial_tab == 'launcher' else 0
         self._render_settings_body()
         try:
             self._center_settings_window(win)
@@ -146,10 +152,28 @@ class SettingsMixin:
                   activeforeground=BG_VOID, relief='solid', borderwidth=1,
                   font=(MONO_FONT, 9, 'bold'), padx=6, pady=0, cursor='hand2').pack(side='left' if side == 'right' else 'right', padx=8)
 
-        self._build_language_section(body, side, anchor)
-        self._build_theme_section(body, side, anchor)
-        self._build_accent_section(body, side, anchor)
-        self._build_relations_section(body, side, anchor)
+        nb = ttk.Notebook(body)
+        nb.pack(fill='both', expand=True, pady=(10, 0))
+        self._settings_nb = nb
+
+        tab_general = tk.Frame(nb, bg=BG_VOID)
+        tab_launcher = tk.Frame(nb, bg=BG_VOID)
+        nb.add(tab_general, text=self._t(' 🎨 المظهر واللغة '))
+        nb.add(tab_launcher, text=self._t(' ⌘ قائمة Win+Space '))
+
+        self._build_language_section(tab_general, side, anchor)
+        self._build_theme_section(tab_general, side, anchor)
+        self._build_accent_section(tab_general, side, anchor)
+        self._build_relations_section(tab_general, side, anchor)
+        self._build_launcher_section(tab_launcher, side, anchor)
+
+        try:
+            idx = int(getattr(self, '_settings_active_tab', 0) or 0)
+            if idx in (0, 1):
+                nb.select(idx)
+        except Exception:
+            pass
+        nb.bind('<<NotebookTabChanged>>', lambda _e: setattr(self, '_settings_active_tab', nb.index(nb.select())))
 
         foot = tk.Frame(body, bg=BG_VOID)
         foot.pack(fill='x', pady=(10, 0))
@@ -164,6 +188,89 @@ class SettingsMixin:
             self._center_settings_window(win)
         except Exception:
             pass
+
+    def _build_launcher_section(self, parent, side, anchor):
+        from quick_palette import QUICK_PALETTE_DEFAULTS, load_quick_palette_config, save_quick_palette_config
+
+        cfg = load_quick_palette_config()
+        inner = self._section(parent, 'تخصيص قائمة الوصول السريع (Omarchy Launcher)', side, anchor)
+        tk.Label(
+            inner,
+            text=self._t('اختر الأقسام التي تظهر عند الضغط على Win+Space أو Ctrl+K للتنقل السريع:'),
+            bg=BG_PANEL, fg=FG_MUTED, font=(TERM_FONT, 8), anchor=anchor, justify='right' if is_rtl() else 'left',
+        ).pack(fill='x', pady=(0, 6))
+
+        vars_map = {}
+        options = (
+            ('win_space_enabled', '⌘ تفعيل اختصار Win+Space داخل رصد (يمنع فتح قائمة ويندوز)'),
+            ('show_projects', '📁 إظهار كل المشاريع (مجلد Log — يحدث تلقائيًا عند إضافة مشروع)'),
+            ('open_project_in_new_tab', '📑 فتح المشروع المختار من القائمة في تبويب جديد تلقائيًا'),
+            ('show_tabs', '🗂 إظهار أوامر التبويبات (تبويب جديد · تكرار · استرجاع المغلق)'),
+            ('show_navigation', '🏠 إظهار التنقل والعودة للشاشة الرئيسية'),
+            ('show_google', '▦ إظهار Google Calendar و Google Keep'),
+            ('show_current_project', '⚡ إظهار أدوات المشروع الحالي (بحث، طباعة، شجرات، مفضلة، سجلات)'),
+            ('show_view', '◧ إظهار اختصارات العرض (المعاينة والقائمة الجانبية)'),
+            ('show_system', '⚙ إظهار أوامر النظام (الإعدادات، الحماية، التحديثات، النسخ الاحتياطي)'),
+        )
+
+        count_var = tk.StringVar()
+
+        def _update_count():
+            if hasattr(self, 'build_quick_palette_items'):
+                try:
+                    n = len(self.build_quick_palette_items())
+                    count_var.set(self._t(f'العناصر الظاهرة حاليًا: {n} عنصر'))
+                except Exception:
+                    pass
+
+        def _on_toggle():
+            new_cfg = {k: bool(v.get()) for k, v in vars_map.items()}
+            save_quick_palette_config(new_cfg)
+            _update_count()
+
+        for key, lbl in options:
+            var = tk.BooleanVar(value=bool(cfg.get(key, QUICK_PALETTE_DEFAULTS[key])))
+            vars_map[key] = var
+            cb = tk.Checkbutton(
+                inner,
+                text=self._t(lbl),
+                variable=var,
+                command=_on_toggle,
+                bg=BG_PANEL,
+                fg=FG_PRIMARY,
+                selectcolor=BG_VOID,
+                activebackground=BG_PANEL,
+                activeforeground=ACCENT_MATRIX,
+                font=(TERM_FONT, 9),
+                anchor=anchor,
+                cursor='hand2',
+            )
+            cb.pack(fill='x', pady=2)
+
+        _update_count()
+        act_row = tk.Frame(inner, bg=BG_PANEL)
+        act_row.pack(fill='x', pady=(8, 0))
+        tk.Label(act_row, textvariable=count_var, bg=BG_PANEL, fg=ACCENT_CYAN, font=(TERM_FONT, 8, 'bold')).pack(side=side)
+
+        def _reset_defaults():
+            save_quick_palette_config(QUICK_PALETTE_DEFAULTS)
+            for k, v in vars_map.items():
+                v.set(bool(QUICK_PALETTE_DEFAULTS[k]))
+            _update_count()
+
+        tk.Button(
+            act_row, text=self._t('↺ استعادة الافتراضي'), command=_reset_defaults,
+            bg=BG_HEADER, fg=FG_PRIMARY, activebackground=BG_HOVER, relief='solid', borderwidth=1,
+            font=(TERM_FONT, 8, 'bold'), padx=10, pady=3, cursor='hand2',
+        ).pack(side='left' if side == 'right' else 'right', padx=4)
+
+        if hasattr(self, 'open_quick_palette'):
+            tk.Button(
+                act_row, text=self._t('⌘ معاينة القائمة الآن'),
+                command=lambda: (self.close_settings(), self.after(40, self.open_quick_palette)),
+                bg=BG_SELECTED, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX, activeforeground=BG_VOID,
+                relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=10, pady=3, cursor='hand2',
+            ).pack(side='left' if side == 'right' else 'right', padx=4)
 
     def _section(self, parent, title, side, anchor):
         card = tk.Frame(parent, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)

@@ -306,6 +306,7 @@ class CadEngineTests(unittest.TestCase):
             root = Path('.')
             show_home = lambda self: None
             open_project = lambda self, d: None
+            show_google_hub = lambda self, tab='calendar': None
             show_task_calendar = lambda self, p=None: None
             show_tasks = lambda self, p=None: None
             show_relations_view = lambda self, p, show_all=False: None
@@ -316,10 +317,20 @@ class CadEngineTests(unittest.TestCase):
             check_for_updates = lambda self, manual=False: None
         items = DummyApp().build_quick_palette_items()
         labels = ' '.join(lbl for _c, lbl, _kw, _fn in items)
-        self.assertIn('التقويم', labels)
-        self.assertIn('قائمة المهام', labels)
+        self.assertIn('Google Calendar', labels)
+        self.assertNotIn('Google Tasks', labels)
+        self.assertIn('Google Keep', labels)
         self.assertIn('الإعدادات', labels)
         self.assertIn('قائمة المساحة اليمنى', labels)
+
+    def test_google_hub_tabs_and_profile(self):
+        import google_hub as gh
+        keys = [k for k, _lbl, _u in gh.GOOGLE_HUB_TABS]
+        self.assertEqual(keys, ['calendar', 'keep'])
+        prof = gh._google_web_profile_dir()
+        self.assertTrue(str(prof).endswith('google_web_profile'))
+        browser = gh._find_chromium_browser()
+        self.assertTrue(browser is None or browser.is_file())
 
 
 if __name__ == '__main__':

@@ -1555,3 +1555,43 @@ PHRASES.extend([
     ('🕸 الأشجار (', '🕸 Trees ('),
     ('🕸 شجرة الملفات المرتبطة (', '🕸 Related Files Tree ('),
 ])
+
+EN.update({
+    '🔍 البحث في البرنامج': '🔍 Search App',
+    '↗ فتح في المتصفح': '↗ Open in Browser',
+    '🔄 إعادة تحميل': '🔄 Reload',
+    '← المشاريع': '← Projects',
+    '← العودة للمشروع': '← Back to Project',
+    '📑 فتح في تبويب جديد': '📑 Open in New Tab',
+    '📌 تثبيت التبويب': '📌 Pin Tab',
+    '📌 إلغاء التثبيت': '📌 Unpin Tab',
+    '📋 تكرار التبويب': '📋 Duplicate Tab',
+    '✕ إغلاق التبويب': '✕ Close Tab',
+    '✕ إغلاق التبويبات الأخرى': '✕ Close Other Tabs',
+    '↩ إعادة فتح آخر تبويب مغلق': '↩ Reopen Closed Tab',
+    'تبويب جديد': 'New Tab',
+    ' 🎨 المظهر واللغة ': ' 🎨 Appearance & Language ',
+    ' ⌘ قائمة Win+Space ': ' ⌘ Win+Space Launcher ',
+    'تخصيص قائمة الوصول السريع (Omarchy Launcher)': 'Quick Launcher Customization (Omarchy Style)',
+    'اختر الأقسام التي تظهر عند الضغط على Win+Space أو Ctrl+K للتنقل السريع:':
+        'Choose which sections appear when pressing Win+Space or Ctrl+K:',
+    '⌘ تفعيل اختصار Win+Space داخل رصد (يمنع فتح قائمة ويندوز)':
+        '⌘ Enable Win+Space inside Rasd (prevents Windows Start menu)',
+    '📁 إظهار كل المشاريع (مجلد Log — يحدث تلقائيًا عند إضافة مشروع)':
+        '📁 Show all projects (auto-updates when a project is added)',
+    '📑 فتح المشروع المختار من القائمة في تبويب جديد تلقائيًا':
+        '📑 Open selected project in a new tab automatically',
+    '🗂 إظهار أوامر التبويبات (تبويب جديد · تكرار · استرجاع المغلق)':
+        '🗂 Show tab commands (New · Duplicate · Reopen Closed)',
+    '🏠 إظهار التنقل والعودة للشاشة الرئيسية': '🏠 Show home & navigation',
+    '▦ إظهار Google Calendar و Google Keep': '▦ Show Google Calendar & Google Keep',
+    '⚡ إظهار أدوات المشروع الحالي (بحث، طباعة، شجرات، مفضلة، سجلات)':
+        '⚡ Show current project tools (Search, Print, Trees, Favorites, Logs)',
+    '◧ إظهار اختصارات العرض (المعاينة والقائمة الجانبية)':
+        '◧ Show view toggles (Preview & Sidebar)',
+    '⚙ إظهار أوامر النظام (الإعدادات، الحماية، التحديثات، النسخ الاحتياطي)':
+        '⚙ Show system commands (Settings, Lock, Updates, Backup)',
+    '↺ استعادة الافتراضي': '↺ Reset Defaults',
+    '⌘ معاينة القائمة الآن': '⌘ Preview Launcher Now',
+    '⚙ تخصيص': '⚙ Customize',
+})

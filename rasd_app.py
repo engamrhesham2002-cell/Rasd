@@ -26,6 +26,8 @@ from cad_viewer import CadViewerMixin
 from video_player import VideoPlayerMixin
 from archive_browser import ArchiveBrowserMixin
 from quick_palette import QuickPaletteMixin
+from google_hub import GoogleHubMixin
+from workspace_tabs import WorkspaceTabsMixin
 from settings_ui import SettingsMixin, load_ui_settings
 import ui_dialogs
 
@@ -41,6 +43,8 @@ class App(SecurityMixin,
     PreviewMixin,
     ExcelPreviewMixin,
     PreviewRenderMixin,
+    GoogleHubMixin,
+    WorkspaceTabsMixin,
     TasksUtilsMixin,
     TasksListMixin,
     TasksCalendarMixin,
@@ -66,6 +70,7 @@ class App(SecurityMixin,
   self._titlebar_label = None
   self.configure(bg=BG_VOID)
   self._build_custom_titlebar()
+  self._build_tabbar()
   self.title('Rasd | مدير ملفات المشاريع')
   self.geometry('720x600')
   self.minsize(720,600)
@@ -77,6 +82,25 @@ class App(SecurityMixin,
   self.bind_all('<Control-K>', self.open_quick_palette, add='+')
   self.bind_all('<Control-b>', lambda _e: (self.toggle_workspace_rail(), 'break')[1] if hasattr(self, 'toggle_workspace_rail') and hasattr(self, 'workspace_rail') and self.workspace_rail.winfo_exists() else None, add='+')
   self.bind_all('<Control-B>', lambda _e: (self.toggle_workspace_rail(), 'break')[1] if hasattr(self, 'toggle_workspace_rail') and hasattr(self, 'workspace_rail') and self.workspace_rail.winfo_exists() else None, add='+')
+  def _tab_shortcut_guard():
+   v = getattr(self, '_current_view', None)
+   return bool(v and v[0] not in ('show_lock_screen', 'show_welcome'))
+  self.bind_all('<Control-t>', lambda _e: (self.new_tab('home'), 'break')[1] if _tab_shortcut_guard() else None, add='+')
+  self.bind_all('<Control-T>', lambda _e: (self.new_tab('home'), 'break')[1] if _tab_shortcut_guard() else None, add='+')
+  self.bind_all('<Control-w>', lambda _e: (self.close_tab(), 'break')[1] if _tab_shortcut_guard() else None, add='+')
+  self.bind_all('<Control-W>', lambda _e: (self.close_tab(), 'break')[1] if _tab_shortcut_guard() else None, add='+')
+  self.bind_all('<Control-Shift-T>', lambda _e: (self.reopen_closed_tab(), 'break')[1] if _tab_shortcut_guard() else None, add='+')
+  self.bind_all('<Control-Shift-t>', lambda _e: (self.reopen_closed_tab(), 'break')[1] if _tab_shortcut_guard() else None, add='+')
+  self.bind_all('<Control-Shift-D>', lambda _e: (self.duplicate_tab(), 'break')[1] if _tab_shortcut_guard() else None, add='+')
+  self.bind_all('<Control-Shift-d>', lambda _e: (self.duplicate_tab(), 'break')[1] if _tab_shortcut_guard() else None, add='+')
+  self.bind_all('<Control-Tab>', lambda _e: (self.cycle_tab(1), 'break')[1] if _tab_shortcut_guard() else None, add='+')
+  for _seq in ('<Control-Shift-Tab>', '<Control-ISO_Left_Tab>'):
+   try:
+    self.bind_all(_seq, lambda _e: (self.cycle_tab(-1), 'break')[1] if _tab_shortcut_guard() else None, add='+')
+   except tk.TclError:
+    pass
+  for _ti in range(1, 10):
+   self.bind_all(f'<Control-Key-{_ti}>', lambda _e, n=_ti: (self.switch_tab_by_index(n), 'break')[1] if _tab_shortcut_guard() else None, add='+')
   self.bind('<FocusIn>',self._task_external_focus_sync,add='+')
   self._set_window_icon()
   self.protocol('WM_DELETE_WINDOW',lambda:self.close_app())
@@ -87,7 +111,8 @@ class App(SecurityMixin,
   self.bind_all('<Map>', self._on_widget_map, add='+')
   self.after(10, self._apply_frameless_terminal_window)
   self.show_lock_screen() if self.password_enabled() else self.show_welcome()
-  self.after(15000, self._calendar_global_tick)
+  try: self.after(400, self._install_win_space_hook)
+  except Exception: pass
   self.after(4000, self._start_preview_prewarmer)
   self._poll_after_id=self.after(150,self.poll_queue)
   if UPDATE_FAILURE.is_file():
@@ -198,7 +223,7 @@ class App(SecurityMixin,
   self._titlebar_min_btn = btn_min
 
   btn_cmd = tk.Button(
-   bar, text='[⌘ Ctrl+Space]', command=self.open_quick_palette,
+   bar, text='[⌘ Win+Space]', command=self.open_quick_palette,
    bg='#091D15', fg=ACCENT_CYAN, activebackground=ACCENT_CYAN, activeforeground=BG_VOID,
    relief='solid', borderwidth=1, font=(MONO_FONT, 8, 'bold'), padx=7, pady=1, cursor='hand2'
   )
@@ -319,7 +344,10 @@ class App(SecurityMixin,
    s.map(bar,background=[('active',BG_HOVER),('pressed',ACCENT_MATRIX)],arrowcolor=[('active',ACCENT_MATRIX),('pressed',BG_VOID)])
 
  def clear(self):
-  keep = {id(getattr(self, '_titlebar', None)), id(getattr(self, '_settings_dialog', None))}
+  if hasattr(self, '_hide_google_hub_windows'):
+   try: self._hide_google_hub_windows()
+   except Exception: pass
+  keep = {id(getattr(self, '_titlebar', None)), id(getattr(self, '_tabbar', None)), id(getattr(self, '_settings_dialog', None))}
   for w in self.winfo_children():
    if id(w) not in keep:
     w.destroy()
@@ -329,7 +357,7 @@ class App(SecurityMixin,
  # ---------------------------------------------------------------------------
  _TRACKED_SCREENS = (
   'show_welcome', 'show_home', 'build_explorer', 'show_tasks',
-  'show_task_calendar', 'show_search_page', 'show_lock_screen',
+  'show_task_calendar', 'show_google_hub', 'show_search_page', 'show_lock_screen',
   'show_collection', 'show_files_collection', 'show_specialty',
   'show_folder_mode', 'show_relations_view',
  )
@@ -345,7 +373,13 @@ class App(SecurityMixin,
     @functools.wraps(original)
     def wrapper(*args, **kwargs):
      self._current_view = (name, args, kwargs)
-     return original(*args, **kwargs)
+     res = original(*args, **kwargs)
+     if hasattr(self, '_tabs_on_screen_change'):
+      try:
+       self._tabs_on_screen_change(name)
+      except Exception:
+       pass
+     return res
     return wrapper
    setattr(self, name, make(original, name))
 
@@ -380,6 +414,9 @@ class App(SecurityMixin,
                                  activebackground=ACCENT_MATRIX, activeforeground=BG_VOID)
   except tk.TclError:
    pass
+  if hasattr(self, '_tabs_restyle'):
+   try: self._tabs_restyle()
+   except Exception: pass
 
  def _rebuild_titlebar(self):
   """يعيد بناء شريط العنوان عند تغيير اللغة لتنعكس الجهة بشكل صحيح."""

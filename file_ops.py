@@ -109,12 +109,13 @@ class FileOpsMixin:
   if getattr(self, 'preview_future', None) and not self.preview_future.done():
    self.preview_future.cancel()
 
-  bin_dir = LOG / '.recycle_bin' / self.project
+  bin_root = app_cache_dir('.recycle_bin')
+  bin_dir = bin_root / self.project
   bin_dir.mkdir(parents=True, exist_ok=True)
   if os.name == 'nt':
    try:
     import ctypes
-    ctypes.windll.kernel32.SetFileAttributesW(str(LOG / '.recycle_bin'), 2)
+    ctypes.windll.kernel32.SetFileAttributesW(str(bin_root), 2)
    except: pass
 
   def _delete_worker():
@@ -238,7 +239,7 @@ class FileOpsMixin:
       logs.append((self.project, "تفريغ السلة", f"تم الحذف النهائي لـ {p.name}", str(p), now_str))
      except: pass
    else:
-    bin_dir = LOG / '.recycle_bin' / self.project
+    bin_dir = app_cache_dir('.recycle_bin') / self.project
     if bin_dir.exists(): shutil.rmtree(str(bin_dir), ignore_errors=True)
     logs.append((self.project, "تفريغ السلة", "تم تفريغ سلة المهملات بالكامل من المجلد المؤقت", "", now_str))
       

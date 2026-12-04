@@ -3,11 +3,13 @@
 import json
 import os
 import sqlite3
+import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
 
-from storage import LOG, classify, connect
+import storage
+from storage import classify, connect
 
 # أنواع العلاقات القياسية وألوانها المميزة
 RELATION_SPECS = (
@@ -88,13 +90,46 @@ def ensure_relation_schema():
     return True
 
 
+def _norm_project(project):
+    return str(project or '').strip()
+
+
+def _project_key(project):
+    return _norm_project(project).casefold()
+
+
+def _tree_rows_for_project(c, project):
+    target_key = _project_key(project)
+    if not target_key:
+        return []
+    rows = c.execute(
+        'SELECT * FROM relation_trees ORDER BY updated_at DESC, created_at DESC'
+    ).fetchall()
+    return [r for r in rows if _project_key(r['project']) == target_key]
+
+
+def _resolve_input_path(project, file_path):
+    raw = str(file_path or '').strip()
+    if not raw:
+        return Path('')
+    p = Path(raw)
+    if not p.is_absolute() and project:
+        cand = (storage.LOG / _norm_project(project) / raw.replace('\\', '/')).resolve()
+        if cand.exists():
+            return cand
+    try:
+        return p.resolve()
+    except OSError:
+        return p
+
+
 def _compute_rel_path(project, file_path):
     """يحسب المسار النسبي داخل مجلد المشروع إن كان الملف داخله."""
     if not project or not file_path:
         return ''
     try:
-        project_root = (LOG / str(project)).resolve()
-        resolved = Path(file_path).resolve()
+        project_root = (storage.LOG / _norm_project(project)).resolve()
+        resolved = _resolve_input_path(project, file_path)
         return resolved.relative_to(project_root).as_posix()
     except (OSError, ValueError):
         return ''
@@ -102,8 +137,9 @@ def _compute_rel_path(project, file_path):
 
 def resolve_node_path(project, file_path, rel_path=''):
     """يُرجع أفضل مسار حالي للملف (يعطي الأولوية للمسار النسبي داخل المشروع ليعمل حتى بعد نقل Log)."""
-    if project and rel_path:
-        candidate = (LOG / str(project) / str(rel_path)).resolve()
+    clean_rel = str(rel_path or '').strip().replace('\\', '/')
+    if project and clean_rel:
+        candidate = (storage.LOG / _norm_project(project) / clean_rel).resolve()
         if candidate.exists():
             return candidate
     if file_path:
@@ -113,8 +149,8 @@ def resolve_node_path(project, file_path, rel_path=''):
                 return p.resolve()
         except OSError:
             pass
-    if project and rel_path:
-        return (LOG / str(project) / str(rel_path)).resolve()
+    if project and clean_rel:
+        return (storage.LOG / _norm_project(project) / clean_rel).resolve()
     return Path(file_path or '')
 
 
@@ -139,6 +175,127 @@ def _enrich_node(row, project):
     return raw
 
 
+_SNAPSHOT_LOCK = threading.Lock()
+_RECOVERING_PROJECTS = set()
+
+
+def _snapshot_path(project):
+    safe = ''.join('_' if ch in '<>:"/\\|?*' else ch for ch in _norm_project(project)).strip() or 'project'
+    return storage.app_cache_dir('relations_backup') / f'{safe}.json'
+
+
+def _export_project_trees_raw(project):
+    out = []
+    with connect() as c:
+        tree_rows = _tree_rows_for_project(c, project)
+        for tr in tree_rows:
+            tid = tr['tree_id']
+            n_rows = c.execute(
+                'SELECT * FROM relation_nodes WHERE tree_id=? ORDER BY created_at, node_id',
+                (tid,)
+            ).fetchall()
+            e_rows = c.execute(
+                'SELECT * FROM relation_edges WHERE tree_id=? ORDER BY created_at, edge_id',
+                (tid,)
+            ).fetchall()
+            out.append({
+                'schema_version': 1,
+                'tree_id': tid,
+                'project': tr['project'],
+                'name': tr['name'],
+                'description': tr['description'] or '',
+                'root_node_id': tr['root_node_id'],
+                'layout_mode': tr['layout_mode'] or 'horizontal',
+                'created_at': tr['created_at'] or '',
+                'updated_at': tr['updated_at'] or '',
+                'nodes': [
+                    {
+                        'node_id': n['node_id'],
+                        'file_path': n['file_path'],
+                        'rel_path': n['rel_path'] or '',
+                        'label': n['label'] or '',
+                        'note': n['note'] or '',
+                        'x': n['x'],
+                        'y': n['y'],
+                    }
+                    for n in n_rows
+                ],
+                'edges': [
+                    {
+                        'edge_id': e['edge_id'],
+                        'source_id': e['source_id'],
+                        'target_id': e['target_id'],
+                        'relation_type': e['relation_type'] or DEFAULT_RELATION,
+                        'note': e['note'] or '',
+                        'color': e['color'],
+                    }
+                    for e in e_rows
+                ],
+            })
+    return out
+
+
+def _save_project_snapshot(project):
+    if not _norm_project(project):
+        return
+    try:
+        payload = _export_project_trees_raw(project)
+        target = _snapshot_path(project)
+        tmp = target.with_name(f'{target.name}.tmp.{os.getpid()}')
+        with _SNAPSHOT_LOCK:
+            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
+            os.replace(tmp, target)
+    except Exception:
+        pass
+
+
+def _project_for_tree(c, tree_id):
+    row = c.execute('SELECT project FROM relation_trees WHERE tree_id=?', (str(tree_id),)).fetchone()
+    return row['project'] if row else ''
+
+
+def _recover_project_if_empty(project):
+    pkey = _project_key(project)
+    if not pkey or pkey in _RECOVERING_PROJECTS:
+        return False
+    _RECOVERING_PROJECTS.add(pkey)
+    try:
+        with connect() as c:
+            if _tree_rows_for_project(c, project):
+                return False
+        snap = _snapshot_path(project)
+        if snap.is_file():
+            try:
+                data = json.loads(snap.read_text(encoding='utf-8'))
+                if isinstance(data, list) and data:
+                    restored = 0
+                    for item in data:
+                        if isinstance(item, dict):
+                            try:
+                                import_tree_json(project, item, preserve_ids=True)
+                                restored += 1
+                            except Exception:
+                                continue
+                    if restored:
+                        return True
+            except Exception:
+                pass
+        with connect() as c:
+            try:
+                has_legacy = any(
+                    _project_key(r['project']) == pkey
+                    for r in c.execute('SELECT DISTINCT project FROM file_links').fetchall()
+                )
+            except sqlite3.OperationalError:
+                has_legacy = False
+        if has_legacy:
+            created = import_from_legacy_links(project)
+            return bool(created)
+        return False
+    finally:
+        _RECOVERING_PROJECTS.discard(pkey)
+
+
 def _touch_tree(c, tree_id):
     c.execute('UPDATE relation_trees SET updated_at=? WHERE tree_id=?', (_now_text(), str(tree_id)))
 
@@ -149,12 +306,10 @@ def _touch_tree(c, tree_id):
 def list_trees(project, query=''):
     """يعيد ملخص أشجار المشروع، مع إمكانية البحث باسم الشجرة أو أي ملف/علاقة داخلها."""
     ensure_relation_schema()
+    _recover_project_if_empty(project)
     q = str(query or '').strip().casefold()
     with connect() as c:
-        tree_rows = c.execute(
-            'SELECT * FROM relation_trees WHERE project=? ORDER BY updated_at DESC, created_at DESC',
-            (str(project),)
-        ).fetchall()
+        tree_rows = _tree_rows_for_project(c, project)
         results = []
         for tr_row in tree_rows:
             item = dict(tr_row)
@@ -221,7 +376,7 @@ def get_tree(tree_id):
 def trees_for_file(project, file_path):
     """يعيد قائمة الأشجار التي يظهر فيها ملف معين داخل المشروع."""
     ensure_relation_schema()
-    norm_abs = os.path.normcase(str(Path(file_path).resolve()))
+    norm_abs = os.path.normcase(str(_resolve_input_path(project, file_path)))
     rel = _compute_rel_path(project, file_path).casefold()
     found = []
     for summary in list_trees(project):
@@ -242,17 +397,15 @@ def linked_files_for_path(project, file_path):
     ensure_relation_schema()
     if not project or not file_path:
         return []
+    _recover_project_if_empty(project)
     try:
-        norm_abs = os.path.normcase(str(Path(file_path).resolve()))
+        norm_abs = os.path.normcase(str(_resolve_input_path(project, file_path)))
     except OSError:
         return []
     rel = _compute_rel_path(project, file_path).casefold()
 
     with connect() as c:
-        tree_rows = c.execute(
-            'SELECT tree_id, name FROM relation_trees WHERE project=? ORDER BY updated_at DESC',
-            (str(project),)
-        ).fetchall()
+        tree_rows = _tree_rows_for_project(c, project)
         if not tree_rows:
             return []
         tree_names = {r['tree_id']: r['name'] for r in tree_rows}
@@ -302,19 +455,16 @@ def linked_files_for_path(project, file_path):
 def all_linked_paths(project=None):
     """يعيد مجموعة المسارات الموحّدة لكل الملفات المشاركة في أشجار العلاقات (لشارة <-> في المستكشف والبحث)."""
     ensure_relation_schema()
+    if project:
+        _recover_project_if_empty(project)
     with connect() as c:
-        if project:
-            rows = c.execute(
-                'SELECT n.file_path, n.rel_path, t.project '
-                'FROM relation_nodes n JOIN relation_trees t ON t.tree_id = n.tree_id '
-                'WHERE t.project = ?',
-                (str(project),)
-            ).fetchall()
-        else:
-            rows = c.execute(
-                'SELECT n.file_path, n.rel_path, t.project '
-                'FROM relation_nodes n JOIN relation_trees t ON t.tree_id = n.tree_id'
-            ).fetchall()
+        rows = c.execute(
+            'SELECT n.file_path, n.rel_path, t.project '
+            'FROM relation_nodes n JOIN relation_trees t ON t.tree_id = n.tree_id'
+        ).fetchall()
+    if project:
+        pkey = _project_key(project)
+        rows = [r for r in rows if _project_key(r['project']) == pkey]
     out = set()
     for r in rows:
         try:
@@ -458,6 +608,7 @@ def create_tree(project, name, root_file_path=None, description='', layout_mode=
                     continue
                 src, dst = (root_id, child_id) if direction != 'in' else (child_id, root_id)
                 _insert_edge_conn(c, tid, src, dst, rtype, note)
+    _save_project_snapshot(project)
     return tid
 
 
@@ -467,12 +618,14 @@ def rename_tree(tree_id, new_name, description=None):
     if not clean_name:
         raise ValueError('اسم الشجرة مطلوب.')
     with connect() as c:
+        proj = _project_for_tree(c, tree_id)
         if description is None:
             c.execute('UPDATE relation_trees SET name=?, updated_at=? WHERE tree_id=?',
                       (clean_name, _now_text(), str(tree_id)))
         else:
             c.execute('UPDATE relation_trees SET name=?, description=?, updated_at=? WHERE tree_id=?',
                       (clean_name, str(description).strip(), _now_text(), str(tree_id)))
+    _save_project_snapshot(proj)
     return True
 
 
@@ -480,14 +633,17 @@ def set_tree_layout_mode(tree_id, layout_mode):
     ensure_relation_schema()
     mode = layout_mode if layout_mode in ('horizontal', 'vertical') else 'horizontal'
     with connect() as c:
+        proj = _project_for_tree(c, tree_id)
         c.execute('UPDATE relation_trees SET layout_mode=?, updated_at=? WHERE tree_id=?',
                   (mode, _now_text(), str(tree_id)))
+    _save_project_snapshot(proj)
     return mode
 
 
 def set_root_node(tree_id, node_id):
     ensure_relation_schema()
     with connect() as c:
+        proj = _project_for_tree(c, tree_id)
         exists = c.execute(
             'SELECT 1 FROM relation_nodes WHERE tree_id=? AND node_id=?',
             (str(tree_id), str(node_id))
@@ -496,20 +652,23 @@ def set_root_node(tree_id, node_id):
             raise ValueError('العقدة غير موجودة في هذه الشجرة.')
         c.execute('UPDATE relation_trees SET root_node_id=?, updated_at=? WHERE tree_id=?',
                   (str(node_id), _now_text(), str(tree_id)))
+    _save_project_snapshot(proj)
     return True
 
 
 def delete_tree(tree_id):
     ensure_relation_schema()
     with connect() as c:
+        proj = _project_for_tree(c, tree_id)
         c.execute('DELETE FROM relation_edges WHERE tree_id=?', (str(tree_id),))
         c.execute('DELETE FROM relation_nodes WHERE tree_id=?', (str(tree_id),))
         c.execute('DELETE FROM relation_trees WHERE tree_id=?', (str(tree_id),))
+    _save_project_snapshot(proj)
     return True
 
 
 def _insert_node_conn(c, tree_id, project, file_path, x=None, y=None, label='', note=''):
-    resolved = str(Path(file_path).resolve())
+    resolved = str(_resolve_input_path(project, file_path))
     rel = _compute_rel_path(project, resolved)
     norm_abs = os.path.normcase(resolved)
     norm_rel = rel.casefold()
@@ -536,10 +695,12 @@ def add_node(tree_id, file_path, x=None, y=None, label='', note=''):
         row = c.execute('SELECT project, root_node_id FROM relation_trees WHERE tree_id=?', (str(tree_id),)).fetchone()
         if not row:
             raise ValueError('الشجرة غير موجودة.')
-        nid = _insert_node_conn(c, tree_id, row['project'], file_path, x=x, y=y, label=label, note=note)
+        proj = row['project']
+        nid = _insert_node_conn(c, tree_id, proj, file_path, x=x, y=y, label=label, note=note)
         if not row['root_node_id']:
             c.execute('UPDATE relation_trees SET root_node_id=? WHERE tree_id=?', (nid, str(tree_id)))
         _touch_tree(c, tree_id)
+    _save_project_snapshot(proj)
     return nid
 
 
@@ -551,6 +712,8 @@ def update_node_position(node_id, x, y):
             return False
         c.execute('UPDATE relation_nodes SET x=?, y=? WHERE node_id=?', (float(x), float(y), str(node_id)))
         _touch_tree(c, row['tree_id'])
+        proj = _project_for_tree(c, row['tree_id'])
+    _save_project_snapshot(proj)
     return True
 
 
@@ -565,6 +728,8 @@ def bulk_update_positions(tree_id, positions):
             [(float(xy[0]), float(xy[1]), str(tree_id), str(nid)) for nid, xy in positions.items()]
         )
         _touch_tree(c, tree_id)
+        proj = _project_for_tree(c, tree_id)
+    _save_project_snapshot(proj)
     return True
 
 
@@ -574,6 +739,8 @@ def clear_positions(tree_id):
     with connect() as c:
         c.execute('UPDATE relation_nodes SET x=NULL, y=NULL WHERE tree_id=?', (str(tree_id),))
         _touch_tree(c, tree_id)
+        proj = _project_for_tree(c, tree_id)
+    _save_project_snapshot(proj)
     return True
 
 
@@ -595,13 +762,14 @@ def update_node_meta(node_id, label=None, note=None):
             return False
         c.execute(f'UPDATE relation_nodes SET {", ".join(fields)} WHERE node_id=?', params)
         _touch_tree(c, row['tree_id'])
+        proj = _project_for_tree(c, row['tree_id'])
+    _save_project_snapshot(proj)
     return True
 
 
 def relink_node_file(node_id, new_file_path):
     """يحدّث مسار ملف لعقدة مفقودة أو تم نقلها."""
     ensure_relation_schema()
-    resolved = str(Path(new_file_path).resolve())
     with connect() as c:
         row = c.execute(
             'SELECT n.tree_id, t.project FROM relation_nodes n JOIN relation_trees t ON t.tree_id=n.tree_id WHERE n.node_id=?',
@@ -609,9 +777,12 @@ def relink_node_file(node_id, new_file_path):
         ).fetchone()
         if not row:
             return False
-        rel = _compute_rel_path(row['project'], resolved)
+        proj = row['project']
+        resolved = str(_resolve_input_path(proj, new_file_path))
+        rel = _compute_rel_path(proj, resolved)
         c.execute('UPDATE relation_nodes SET file_path=?, rel_path=? WHERE node_id=?', (resolved, rel, str(node_id)))
         _touch_tree(c, row['tree_id'])
+    _save_project_snapshot(proj)
     return True
 
 
@@ -619,6 +790,7 @@ def delete_node(tree_id, node_id):
     """يحذف عقدة وكل الروابط المتصلة بها داخل الشجرة، ويختار جذرًا بديلًا لو حُذف الجذر."""
     ensure_relation_schema()
     with connect() as c:
+        proj = _project_for_tree(c, tree_id)
         c.execute(
             'DELETE FROM relation_edges WHERE tree_id=? AND (source_id=? OR target_id=?)',
             (str(tree_id), str(node_id), str(node_id))
@@ -633,6 +805,7 @@ def delete_node(tree_id, node_id):
             c.execute('UPDATE relation_trees SET root_node_id=? WHERE tree_id=?',
                       (nxt['node_id'] if nxt else None, str(tree_id)))
         _touch_tree(c, tree_id)
+    _save_project_snapshot(proj)
     return True
 
 
@@ -667,6 +840,8 @@ def add_edge(tree_id, source_id, target_id, relation_type=DEFAULT_RELATION, note
             raise ValueError('كلتا العقدتين يجب أن تنتميا إلى نفس الشجرة.')
         eid = _insert_edge_conn(c, tree_id, source_id, target_id, relation_type=relation_type, note=note, color=color)
         _touch_tree(c, tree_id)
+        proj = _project_for_tree(c, tree_id)
+    _save_project_snapshot(proj)
     return eid
 
 
@@ -687,6 +862,8 @@ def update_edge(edge_id, relation_type=None, note=None, color=None, reverse=Fals
             (src, dst, new_type, new_note, new_color, str(edge_id))
         )
         _touch_tree(c, row['tree_id'])
+        proj = _project_for_tree(c, row['tree_id'])
+    _save_project_snapshot(proj)
     return True
 
 
@@ -698,6 +875,8 @@ def delete_edge(edge_id):
             return False
         c.execute('DELETE FROM relation_edges WHERE edge_id=?', (str(edge_id),))
         _touch_tree(c, row['tree_id'])
+        proj = _project_for_tree(c, row['tree_id'])
+    _save_project_snapshot(proj)
     return True
 
 
@@ -789,7 +968,7 @@ def import_tree_json(project, source, preserve_ids=False):
             rel = str(item.get('rel_path') or '').strip()
             fpath = str(item.get('file_path') or '').strip()
             if rel and project:
-                resolved = str((LOG / str(project) / rel).resolve())
+                resolved = str((storage.LOG / _norm_project(project) / rel.replace('\\', '/')).resolve())
             elif fpath:
                 resolved = str(Path(fpath))
                 rel = _compute_rel_path(project, resolved)
@@ -822,14 +1001,17 @@ def import_tree_json(project, source, preserve_ids=False):
                 (_new_id('edge'), new_tid, src, dst, rtype, str(item.get('note') or ''),
                  item.get('color') or relation_color(rtype), now)
             )
+    _save_project_snapshot(project)
     return new_tid
 
 
 def import_from_legacy_links(project):
     """يحوّل الروابط البسيطة القديمة (file_links) إلى شجرات علاقات مستقلة دون حذف القديم."""
     ensure_relation_schema()
+    pkey = _project_key(project)
     with connect() as c:
-        rows = c.execute('SELECT path1, path2 FROM file_links WHERE project=?', (str(project),)).fetchall()
+        all_rows = c.execute('SELECT project, path1, path2 FROM file_links').fetchall()
+        rows = [r for r in all_rows if _project_key(r['project']) == pkey]
     if not rows:
         return []
 
@@ -883,7 +1065,7 @@ def migrate_renamed_path(project, old_abs, new_abs, old_rel, new_rel):
     ensure_relation_schema()
     sep = os.sep
     with connect() as c:
-        tree_ids = [r[0] for r in c.execute('SELECT tree_id FROM relation_trees WHERE project=?', (str(project),)).fetchall()]
+        tree_ids = [r['tree_id'] for r in _tree_rows_for_project(c, project)]
         if not tree_ids:
             return 0
         placeholders = ','.join('?' for _ in tree_ids)
@@ -913,7 +1095,9 @@ def migrate_renamed_path(project, old_abs, new_abs, old_rel, new_rel):
                 c.execute('UPDATE relation_nodes SET file_path=?, rel_path=? WHERE node_id=?',
                           (new_fp, new_rp, r['node_id']))
                 updated += 1
-        return updated
+    if updated:
+        _save_project_snapshot(project)
+    return updated
 
 
 def clear_all_relations(project=None):
@@ -921,14 +1105,17 @@ def clear_all_relations(project=None):
     ensure_relation_schema()
     with connect() as c:
         if project:
-            tids = [r[0] for r in c.execute('SELECT tree_id FROM relation_trees WHERE project=?', (str(project),)).fetchall()]
+            pkey = _project_key(project)
+            tids = [r['tree_id'] for r in _tree_rows_for_project(c, project)]
             if tids:
                 ph = ','.join('?' for _ in tids)
                 c.execute(f'DELETE FROM relation_edges WHERE tree_id IN ({ph})', tids)
                 c.execute(f'DELETE FROM relation_nodes WHERE tree_id IN ({ph})', tids)
-                c.execute('DELETE FROM relation_trees WHERE project=?', (str(project),))
+                c.execute(f'DELETE FROM relation_trees WHERE tree_id IN ({ph})', tids)
             try:
-                c.execute('DELETE FROM file_links WHERE project=?', (str(project),))
+                fl_projs = {r['project'] for r in c.execute('SELECT DISTINCT project FROM file_links').fetchall() if _project_key(r['project']) == pkey}
+                for fp in fl_projs:
+                    c.execute('DELETE FROM file_links WHERE project=?', (fp,))
             except sqlite3.OperationalError:
                 pass
         else:
@@ -939,6 +1126,15 @@ def clear_all_relations(project=None):
                 c.execute('DELETE FROM file_links')
             except sqlite3.OperationalError:
                 pass
+    if project:
+        _save_project_snapshot(project)
+    else:
+        try:
+            bdir = storage.app_cache_dir('relations_backup')
+            for jf in bdir.glob('*.json'):
+                jf.unlink(missing_ok=True)
+        except Exception:
+            pass
     return True
 
 

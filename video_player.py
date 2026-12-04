@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from common import *
-from storage import LOG
+from storage import LOG, app_cache_dir
 
 VIDEO_EXTENSIONS = frozenset({
     '.mp4', '.mkv', '.avi', '.mov', '.wmv', '.webm', '.flv',
@@ -129,7 +129,7 @@ def extract_video_poster_cached(video_path):
         return None
     try:
         st = p.stat()
-        cdir = LOG / '.preview_cache' / 'video_posters'
+        cdir = app_cache_dir('.preview_cache') / 'video_posters'
         cdir.mkdir(parents=True, exist_ok=True)
         key = hashlib.sha1(f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}'.encode('utf-8')).hexdigest()
         out_jpg = cdir / f'{key}.jpg'

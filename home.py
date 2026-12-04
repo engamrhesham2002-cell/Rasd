@@ -139,8 +139,9 @@ class HomeMixin:
      except Exception as e:
       messagebox.showerror('خطأ في النقل', f'حدث خطأ أثناء النقل: {e}', parent=dialog)
     
-    base_dir = Path(os.environ.get('LOCALAPPDATA', str(BASE))) / 'Rasd';base_dir.mkdir(parents=True, exist_ok=True)
-    config_file = base_dir / 'config.json';config_data = {}
+    config_file = CONFIG_FILE
+    config_file.parent.mkdir(parents=True, exist_ok=True)
+    config_data = {}
     if config_file.exists():
      try: config_data = json.loads(config_file.read_text(encoding='utf-8'))
      except Exception: pass
@@ -153,15 +154,18 @@ class HomeMixin:
     self.close_app(force=True)
     
   def reset_default():
-   base_dir = Path(os.environ.get('LOCALAPPDATA', str(BASE))) / 'Rasd';config_file = base_dir / 'config.json'
-   if config_file.exists():
-    try:
-     config_data = json.loads(config_file.read_text(encoding='utf-8'))
-     if 'custom_log_path' in config_data:
-      del config_data['custom_log_path']
-      config_file.write_text(json.dumps(config_data, ensure_ascii=False), encoding='utf-8')
-      self.log_activity('إعدادات النظام', 'تم استعادة مسار حفظ المشاريع الافتراضي', project='ALL')
-    except Exception: pass
+   removed = False
+   for cfg in (CONFIG_FILE, Path(os.environ.get('LOCALAPPDATA', str(BASE))) / 'Rasd' / 'config.json'):
+    if cfg.exists():
+     try:
+      config_data = json.loads(cfg.read_text(encoding='utf-8'))
+      if 'custom_log_path' in config_data:
+       del config_data['custom_log_path']
+       cfg.write_text(json.dumps(config_data, ensure_ascii=False), encoding='utf-8')
+       removed = True
+     except Exception: pass
+   if removed:
+    self.log_activity('إعدادات النظام', 'تم استعادة مسار حفظ المشاريع الافتراضي', project='ALL')
    messagebox.showinfo('تم', 'تم استعادة المسار الافتراضي. سيغلق البرنامج الآن، يرجى إعادة فتحه.', parent=dialog)
    self.close_app(force=True)
 

@@ -110,7 +110,7 @@ class PreviewRenderMixin:
       names = info.get('sheets') or ['Sheet1']
       req_sheet = getattr(self, 'excel_sheet_name', None)
       active_sheet = req_sheet if req_sheet in names else names[0]
-      cache_dir = LOG / '.preview_cache' / 'office_print'
+      cache_dir = app_cache_dir('.preview_cache') / 'office_print'
       pdf_path = pe.export_office_to_pdf_cached(
        p, cache_dir=cache_dir, excel_scope='active', excel_sheet=active_sheet,
        excel_scale='original', orientation='auto', paper_size='default', color_mode='color'
@@ -149,7 +149,7 @@ class PreviewRenderMixin:
     if wmode == 'native' and fitz:
      try:
       import print_engine as pe
-      cache_dir = LOG / '.preview_cache' / 'office_print'
+      cache_dir = app_cache_dir('.preview_cache') / 'office_print'
       pdf_path = pe.export_office_to_pdf_cached(
        p, cache_dir=cache_dir, orientation='auto', paper_size='default', color_mode='color'
       )
@@ -271,7 +271,7 @@ class PreviewRenderMixin:
 
  def _cad_cache_path(self,p,bg_mode='dark'):
   try:
-   st=p.stat();cache_dir=LOG/'.preview_cache';cache_dir.mkdir(exist_ok=True)
+   st=p.stat();cache_dir=app_cache_dir('.preview_cache')
    cache_key=hashlib.sha1(f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|{bg_mode}|cad_v4'.encode('utf-8')).hexdigest()
    return cache_dir/f'{cache_key}.png'
   except Exception:
@@ -397,7 +397,7 @@ class PreviewRenderMixin:
     import cad_engine as ce
     kind,_exe=ce.find_dwg_converter()
     if not kind:return False
-    dxf_dir=LOG/'.preview_cache'/'cad_dxf'
+    dxf_dir=app_cache_dir('.preview_cache')/'cad_dxf'
     k2=hashlib.sha1(f'{p.resolve()}|{mtime_ns}|{fsize}|{kind}|{ce.CAD_DXF_CACHE_VERSION}'.encode('utf-8')).hexdigest()
     dxf_c=dxf_dir/f'{k2}.dxf'
     if dxf_c.is_file():

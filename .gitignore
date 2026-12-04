@@ -7,3 +7,5 @@ dist/
 venv/
 .pytest_cache/
 release/
+
+.rasd_data/

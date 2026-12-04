@@ -80,6 +80,11 @@ class WelcomeMixin:
    def _on_leave(e):
     search_cv.itemconfigure('pill_bg', fill=BG_PANEL, outline=ACCENT_MATRIX)
    def _on_click(e):
+    if hasattr(self, 'search_page') and self.search_page.winfo_exists() and self.search_page.winfo_ismapped():
+     ent = getattr(self, '_search_entry', None)
+     if ent and ent.winfo_exists():
+      ent.focus_set()
+     return
     if hasattr(self, 'show_search_page'):
      self.show_search_page()
      

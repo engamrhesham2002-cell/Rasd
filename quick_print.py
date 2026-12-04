@@ -147,7 +147,7 @@ class QuickPrintMixin:
         multi_file = len(file_infos) > 1
         primary = file_infos[0]
         custom_margins_state = _load_saved_custom_margins()
-        office_cache_dir = LOG / '.preview_cache' / 'office_print'
+        office_cache_dir = app_cache_dir('.preview_cache') / 'office_print'
 
         win = tk.Toplevel(self)
         win.title('الطباعة السريعة')

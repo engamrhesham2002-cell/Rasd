@@ -1,10 +1,12 @@
 # Rasd - شريط الإشارات المرجعية والوصول السريع بأسلوب المتصفح (Bookmarks Bar) للبرامج والمواقع
 import ctypes
 import hashlib
+import shutil
 import threading
 import urllib.parse
 
 from common import *
+import storage as _storage
 from storage import *
 from theme import mix
 
@@ -14,12 +16,142 @@ SETTING_BOOKMARKS_VISIBLE = 'bookmarks_bar_visible'
 
 
 def _bookmark_icon_cache_dir():
-    p = Path(os.environ.get('LOCALAPPDATA', str(BASE))) / 'Rasd' / 'bookmark_icons'
+    """يعيد مجلد كاش أيقونات شريط الإشارات داخل app_cache_dir مع مسار احتياطي آمن."""
+    if hasattr(_storage, 'app_cache_dir'):
+        try:
+            return _storage.app_cache_dir('bookmark_icons')
+        except Exception:
+            pass
+    p = BASE / '.rasd_data' / 'bookmark_icons'
     try:
         p.mkdir(parents=True, exist_ok=True)
     except OSError:
-        pass
+        p = Path(os.environ.get('LOCALAPPDATA', str(BASE))) / 'Rasd' / '.rasd_data' / 'bookmark_icons'
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
     return p
+
+
+def _hicon_to_pil_image(hicon, target_size=18):
+    """يحوّل مقبض أيقونة ويندوز HICON إلى صورة PIL.Image RGBA عالية الوضوح عبر GetDIBits."""
+    if not hicon or os.name != 'nt':
+        return None
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+    sz = 32
+
+    class BITMAPINFOHEADER(ctypes.Structure):
+        _fields_ = [
+            ('biSize', wintypes.DWORD), ('biWidth', ctypes.c_long), ('biHeight', ctypes.c_long),
+            ('biPlanes', wintypes.WORD), ('biBitCount', wintypes.WORD), ('biCompression', wintypes.DWORD),
+            ('biSizeImage', wintypes.DWORD), ('biXPelsPerMeter', ctypes.c_long),
+            ('biYPelsPerMeter', ctypes.c_long), ('biClrUsed', wintypes.DWORD), ('biClrImportant', wintypes.DWORD),
+        ]
+
+    hdc = user32.GetDC(0)
+    mem_dc = gdi32.CreateCompatibleDC(hdc)
+    hbmp = gdi32.CreateCompatibleBitmap(hdc, sz, sz)
+    old_bmp = gdi32.SelectObject(mem_dc, hbmp)
+    try:
+        user32.DrawIconEx(mem_dc, 0, 0, hicon, sz, sz, 0, None, 3)
+        bmi = BITMAPINFOHEADER()
+        bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bmi.biWidth = sz
+        bmi.biHeight = -sz
+        bmi.biPlanes = 1
+        bmi.biBitCount = 32
+        bmi.biCompression = 0
+        buf = ctypes.create_string_buffer(sz * sz * 4)
+        gdi32.SelectObject(mem_dc, old_bmp)
+        old_bmp = None
+        if not gdi32.GetDIBits(mem_dc, hbmp, 0, sz, buf, ctypes.byref(bmi), 0):
+            return None
+        raw_img = Image.frombuffer('RGBA', (sz, sz), buf.raw, 'raw', 'BGRA', 0, 1).copy()
+        if raw_img.getextrema()[3][1] == 0:
+            data = raw_img.getdata()
+            raw_img.putdata([(r, g, b, 255 if (r, g, b) != (0, 0, 0) else 0) for r, g, b, _a in data])
+        if raw_img.getextrema()[3][1] == 0:
+            return None
+        return raw_img.resize((target_size, target_size), Image.Resampling.LANCZOS)
+    finally:
+        if old_bmp:
+            gdi32.SelectObject(mem_dc, old_bmp)
+        gdi32.DeleteObject(hbmp)
+        gdi32.DeleteDC(mem_dc)
+        user32.ReleaseDC(0, hdc)
+
+
+def _extract_windows_app_icon(path):
+    """يستخرج أيقونة تطبيق ويندوز (.exe / .lnk) كصورة RGBA 18x18 مع تخزين مؤقت PNG."""
+    raw_str = str(path or '').strip().strip('"')
+    if not raw_str:
+        return None
+    p = Path(raw_str)
+    if not p.exists():
+        found = shutil.which(raw_str)
+        if found:
+            p = Path(found)
+        else:
+            return None
+
+    cache_dir = _bookmark_icon_cache_dir()
+    key_str = str(p.resolve() if p.exists() else p).lower()
+    cache_file = cache_dir / f"app_{hashlib.sha256(key_str.encode('utf-8')).hexdigest()[:16]}.png"
+    if cache_file.is_file():
+        try:
+            if cache_file.stat().st_mtime >= p.stat().st_mtime:
+                with Image.open(cache_file) as cached:
+                    return cached.convert('RGBA').resize((18, 18), Image.Resampling.LANCZOS)
+        except Exception:
+            pass
+
+    if os.name != 'nt':
+        return None
+
+    try:
+        from ctypes import wintypes
+        shell32 = ctypes.windll.shell32
+        user32 = ctypes.windll.user32
+        hicon = None
+
+        ext = p.suffix.lower()
+        if ext in ('.exe', '.dll', '.ico'):
+            h_large = wintypes.HICON()
+            n_icons = shell32.ExtractIconExW(str(p), 0, ctypes.byref(h_large), None, 1)
+            if n_icons and h_large:
+                hicon = h_large
+
+        if not hicon:
+            class SHFILEINFOW(ctypes.Structure):
+                _fields_ = [
+                    ('hIcon', wintypes.HICON), ('iIcon', ctypes.c_int),
+                    ('dwAttributes', wintypes.DWORD), ('szDisplayName', wintypes.WCHAR * 260),
+                    ('szTypeName', wintypes.WCHAR * 80),
+                ]
+            shinfo = SHFILEINFOW()
+            # SHGFI_ICON | SHGFI_LARGEICON (0x100) resolves .lnk targets and custom icons cleanly
+            if shell32.SHGetFileInfoW(str(p), 0, ctypes.byref(shinfo), ctypes.sizeof(shinfo), 0x100) and shinfo.hIcon:
+                hicon = shinfo.hIcon
+
+        if not hicon:
+            return None
+
+        try:
+            img = _hicon_to_pil_image(hicon, target_size=18)
+        finally:
+            user32.DestroyIcon(hicon)
+
+        if img is not None:
+            try:
+                img.save(cache_file, 'PNG')
+            except OSError:
+                pass
+        return img
+    except Exception:
+        return None
 
 
 class WorkspaceMixin:
@@ -37,68 +169,11 @@ class WorkspaceMixin:
             d.line((3, 8, 12, 8), fill=color, width=1)
         return ImageTk.PhotoImage(image)
 
+    def _extract_windows_app_icon(self, path):
+        return _extract_windows_app_icon(path)
+
     def _extract_app_icon_image(self, path):
-        if hasattr(self, 'shell_thumbnail'):
-            try:
-                img = self.shell_thumbnail(Path(path).resolve())
-                if img:
-                    return img.convert('RGBA').resize((16, 16), Image.Resampling.LANCZOS)
-            except Exception:
-                pass
-        if os.name != 'nt':
-            return None
-        try:
-            from ctypes import wintypes
-            shell32 = ctypes.windll.shell32
-            user32 = ctypes.windll.user32
-            gdi32 = ctypes.windll.gdi32
-
-            class SHFILEINFOW(ctypes.Structure):
-                _fields_ = [
-                    ('hIcon', wintypes.HICON), ('iIcon', ctypes.c_int),
-                    ('dwAttributes', wintypes.DWORD), ('szDisplayName', wintypes.WCHAR * 260),
-                    ('szTypeName', wintypes.WCHAR * 80),
-                ]
-
-            shinfo = SHFILEINFOW()
-            if shell32.SHGetFileInfoW(str(path), 0, ctypes.byref(shinfo), ctypes.sizeof(shinfo), 0x101) and shinfo.hIcon:
-                class BITMAPINFOHEADER(ctypes.Structure):
-                    _fields_ = [
-                        ('biSize', wintypes.DWORD), ('biWidth', ctypes.c_long), ('biHeight', ctypes.c_long),
-                        ('biPlanes', wintypes.WORD), ('biBitCount', wintypes.WORD), ('biCompression', wintypes.DWORD),
-                        ('biSizeImage', wintypes.DWORD), ('biXPelsPerMeter', ctypes.c_long),
-                        ('biYPelsPerMeter', ctypes.c_long), ('biClrUsed', wintypes.DWORD), ('biClrImportant', wintypes.DWORD),
-                    ]
-
-                class BITMAPINFO(ctypes.Structure):
-                    _fields_ = [('bmiHeader', BITMAPINFOHEADER), ('bmiColors', wintypes.DWORD * 3)]
-
-                bmi = BITMAPINFO()
-                bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-                bmi.bmiHeader.biWidth = 16
-                bmi.bmiHeader.biHeight = -16
-                bmi.bmiHeader.biPlanes = 1
-                bmi.bmiHeader.biBitCount = 32
-                hdc = user32.GetDC(0)
-                mem_dc = gdi32.CreateCompatibleDC(hdc)
-                pBits = ctypes.c_void_p()
-                hbmp = gdi32.CreateDIBSection(mem_dc, ctypes.byref(bmi), 0, ctypes.byref(pBits), None, 0)
-                old_bmp = gdi32.SelectObject(mem_dc, hbmp)
-                user32.DrawIconEx(mem_dc, 0, 0, shinfo.hIcon, 16, 16, 0, None, 3)
-                buf = ctypes.string_at(pBits, 16 * 16 * 4)
-                raw_img = Image.frombuffer('RGBA', (16, 16), buf, 'raw', 'BGRA', 0, 1).copy()
-                gdi32.SelectObject(mem_dc, old_bmp)
-                gdi32.DeleteObject(hbmp)
-                gdi32.DeleteDC(mem_dc)
-                user32.ReleaseDC(0, hdc)
-                user32.DestroyIcon(shinfo.hIcon)
-                if raw_img.getextrema()[3][1] == 0:
-                    data = raw_img.getdata()
-                    raw_img.putdata([(r, g, b, 255 if (r, g, b) != (0, 0, 0) else 0) for r, g, b, _a in data])
-                return raw_img
-        except Exception:
-            pass
-        return None
+        return _extract_windows_app_icon(path)
 
     def get_workspace_icon(self, kind, path, on_ready=None):
         """يعيد أيقونة البرنامج أو الموقع فورًا دون تجميد الواجهة مع كاش محلي على القرص."""
@@ -109,8 +184,11 @@ class WorkspaceMixin:
             return self.workspace_icons_cache[key]
 
         if kind == 'app':
-            img = self._extract_app_icon_image(path)
-            photo = ImageTk.PhotoImage(img) if img else self._make_fallback_bookmark_icon('app')
+            img = self._extract_windows_app_icon(path)
+            if img is None:
+                self.workspace_icons_cache[key] = None
+                return None
+            photo = ImageTk.PhotoImage(img)
             self.workspace_icons_cache[key] = photo
             return photo
 
@@ -121,7 +199,7 @@ class WorkspaceMixin:
         if cache_file and cache_file.is_file():
             try:
                 with Image.open(cache_file) as im:
-                    photo = ImageTk.PhotoImage(im.convert('RGBA').resize((16, 16), Image.Resampling.LANCZOS))
+                    photo = ImageTk.PhotoImage(im.convert('RGBA').resize((18, 18), Image.Resampling.LANCZOS))
                 self.workspace_icons_cache[key] = photo
                 return photo
             except Exception:
@@ -137,7 +215,7 @@ class WorkspaceMixin:
                     req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
                     with urllib.request.urlopen(req, timeout=2.5) as resp:
                         raw = resp.read()
-                    im = Image.open(io.BytesIO(raw)).convert('RGBA').resize((16, 16), Image.Resampling.LANCZOS)
+                    im = Image.open(io.BytesIO(raw)).convert('RGBA').resize((18, 18), Image.Resampling.LANCZOS)
                     if cache_file:
                         try:
                             im.save(cache_file, 'PNG')
@@ -343,10 +421,13 @@ class WorkspaceMixin:
             ico_lbl = tk.Label(pill, bg=bar_bg, cursor='hand2')
             ico = self.get_workspace_icon(
                 kind, path,
-                on_ready=lambda ph, lbl=ico_lbl: lbl.configure(image=ph) if lbl.winfo_exists() else None,
+                on_ready=lambda ph, lbl=ico_lbl: lbl.configure(image=ph, text='') if lbl.winfo_exists() else None,
             )
-            ico_lbl.configure(image=ico)
-            ico_lbl.image = ico
+            if ico is not None:
+                ico_lbl.configure(image=ico, text='')
+                ico_lbl.image = ico
+            else:
+                ico_lbl.configure(image='', text='▶', fg=ACCENT_MATRIX, font=(TERM_FONT, 9, 'bold'))
             ico_lbl.pack(side='right', padx=(2, 4), pady=2)
 
             txt_lbl = tk.Label(

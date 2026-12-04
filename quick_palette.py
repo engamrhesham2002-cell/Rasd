@@ -174,13 +174,13 @@ class QuickPaletteMixin:
                 'Google',
                 '▦  تقويم Google (Google Calendar + Tasks)',
                 'google calendar tasks تقويم مواعيد مهام',
-                lambda: self.show_google_hub('calendar') if hasattr(self, 'show_google_hub') else self.show_task_calendar(None),
+                lambda: self.show_google_hub('calendar') if hasattr(self, 'show_google_hub') else None,
             ))
             items.append((
                 'Google',
                 '📝  ملاحظات Google (Google Keep)',
                 'google keep notes ملاحظات نوتس',
-                lambda: self.show_google_hub('keep') if hasattr(self, 'show_google_hub') else self.show_tasks(None),
+                lambda: self.show_google_hub('keep') if hasattr(self, 'show_google_hub') else None,
             ))
             if hasattr(self, 'open_google_in_new_tab'):
                 items.append((

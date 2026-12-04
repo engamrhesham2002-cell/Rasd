@@ -1,9 +1,42 @@
 # Rasd - مجلد المشاريع، قاعدة البيانات، تصنيف الملفات، الأيقونات، فلاتر Everything
 from common import *
 
+def resolve_app_data_dir():
+ """يحدد مجلد بيانات التطبيق الداخلية خارج مجلد Log (بجوار البرنامج أو في LocalAppData)."""
+ test_home = os.environ.get('RASD_TEST_HOME')
+ if test_home:
+  d = (Path(os.environ.get('LOCALAPPDATA', test_home)) / 'Rasd' / '.rasd_data').resolve()
+  d.mkdir(parents=True, exist_ok=True)
+  return d
+ candidate = (BASE / '.rasd_data').resolve()
+ try:
+  candidate.mkdir(parents=True, exist_ok=True)
+  probe = candidate / f'.write_probe_{os.getpid()}'
+  probe.write_text('1', encoding='utf-8')
+  probe.unlink(missing_ok=True)
+  return candidate
+ except OSError:
+  fallback = (Path(os.environ.get('LOCALAPPDATA', str(BASE))) / 'Rasd' / '.rasd_data').resolve()
+  fallback.mkdir(parents=True, exist_ok=True)
+  return fallback
+
+APP_DATA_DIR = resolve_app_data_dir()
+CONFIG_FILE = APP_DATA_DIR / 'config.json'
+DB = APP_DATA_DIR / '.office_index.db'
+
+def _legacy_config_file():
+ return Path(os.environ.get('LOCALAPPDATA', str(BASE))) / 'Rasd' / 'config.json'
+
 def resolve_project_root():
  base_dir = Path(os.environ.get('LOCALAPPDATA', str(BASE))) / 'Rasd'
- config_file = base_dir / 'config.json'
+ config_file = CONFIG_FILE
+ legacy_config = _legacy_config_file()
+ if not config_file.exists() and legacy_config.is_file():
+  try:
+   config_file.parent.mkdir(parents=True, exist_ok=True)
+   shutil.copy2(str(legacy_config), str(config_file))
+  except OSError:
+   config_file = legacy_config
  if config_file.exists():
   try:
    import json
@@ -18,7 +51,99 @@ def resolve_project_root():
  return root
 
 LOG = resolve_project_root()
-DB = LOG / '.office_index.db'
+
+def app_cache_dir(name):
+ """يعيد مجلد كاش/بيانات فرعي داخل APP_DATA_DIR مع إنشائه تلقائيًا."""
+ d = APP_DATA_DIR / str(name)
+ d.mkdir(parents=True, exist_ok=True)
+ return d
+
+def _migrate_legacy_logs():
+ """ترحيل ملفات rasd.log المتبقية من LOG إلى APP_DATA_DIR."""
+ try:
+  if not LOG.is_dir() or LOG.resolve() == APP_DATA_DIR.resolve():
+   return
+  APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
+  for src in LOG.glob('rasd.log*'):
+   if not src.is_file():
+    continue
+   dst = APP_DATA_DIR / src.name
+   try:
+    if not dst.exists():
+     shutil.copy2(str(src), str(dst))
+    src.unlink()
+   except OSError:
+    pass
+ except OSError:
+  pass
+
+def _migrate_legacy_app_data():
+ """ترحيل آمن لمرة واحدة لبيانات التطبيق الداخلية من LOG إلى APP_DATA_DIR."""
+ _migrate_legacy_logs()
+ legacy_db = LOG / '.office_index.db'
+ if not legacy_db.is_file() or DB.exists():
+  return False
+ APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
+ migrated_db = False
+ for suffix in ('', '-wal', '-shm'):
+  src = LOG / f'.office_index.db{suffix}'
+  dst = APP_DATA_DIR / f'.office_index.db{suffix}'
+  if src.is_file() and not dst.exists():
+   try:
+    shutil.copy2(str(src), str(dst))
+    if suffix == '':
+     migrated_db = True
+    try:
+     src.unlink()
+    except OSError:
+     pass
+   except OSError:
+    pass
+ dir_map = (
+  ('.preview_cache', '.preview_cache'),
+  ('.everything_data', '.everything_data'),
+  ('.recycle_bin', '.recycle_bin'),
+  ('.project_covers', '.project_covers'),
+  ('.covers', '.project_covers'),
+  ('.workspace_icons', '.workspace_icons'),
+ )
+ for src_name, dst_name in dir_map:
+  src_dir = LOG / src_name
+  dst_dir = APP_DATA_DIR / dst_name
+  if src_dir.is_dir():
+   try:
+    shutil.copytree(str(src_dir), str(dst_dir), dirs_exist_ok=True)
+    shutil.rmtree(str(src_dir), ignore_errors=True)
+   except OSError:
+    pass
+ if migrated_db and DB.is_file():
+  try:
+   with sqlite3.connect(DB, timeout=30.0) as c:
+    for table, col in (('project_covers', 'path'), ('recycle_bin', 'bin_path')):
+     try:
+      rows = c.execute(f'SELECT rowid, {col} FROM {table}').fetchall()
+      for rid, old_val in rows:
+       if not old_val:
+        continue
+       p = Path(old_val)
+       new_val = None
+       if table == 'project_covers':
+        cand = APP_DATA_DIR / '.project_covers' / p.name
+        if cand.is_file():
+         new_val = str(cand)
+       elif table == 'recycle_bin':
+        try:
+         rel = p.relative_to(LOG / '.recycle_bin')
+         new_val = str(APP_DATA_DIR / '.recycle_bin' / rel)
+        except ValueError:
+         pass
+       if new_val and new_val != old_val:
+        c.execute(f'UPDATE {table} SET {col}=? WHERE rowid=?', (new_val, rid))
+     except sqlite3.OperationalError:
+      pass
+  except sqlite3.Error:
+   pass
+ return migrated_db
 
 def is_project_path(path):
  try:
@@ -71,6 +196,7 @@ def _run_once(conn, key, sql, params=()):
  conn.execute('INSERT OR REPLACE INTO app_settings(key,value) VALUES(?,?)', (key, '1'))
 
 
+_migrate_legacy_app_data()
 _enable_wal()
 
 
@@ -146,7 +272,7 @@ def set_app_setting(key, value):
 # ---------------------------------------------------------------------------
 # صور أغلفة المشاريع المخصصة (كليك يمين على المشروع > اختيار صورة)
 # ---------------------------------------------------------------------------
-COVERS_DIR = LOG / '.covers'
+COVERS_DIR = app_cache_dir('.project_covers')
 COVER_EXTENSIONS = ('.png', '.jpg', '.jpeg', '.bmp', '.gif', '.webp', '.tif', '.tiff')
 
 
@@ -166,7 +292,10 @@ def get_project_cover(project):
   if not row:
    return None
   path = Path(row['path'])
-  return path if path.is_file() else None
+  if path.is_file():
+   return path
+  fallback = COVERS_DIR / path.name
+  return fallback if fallback.is_file() else None
  except Exception:
   return None
 

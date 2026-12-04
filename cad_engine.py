@@ -17,7 +17,14 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from config import BASE
-from storage import LOG, get_app_setting, set_app_setting
+import storage
+from storage import LOG, app_cache_dir, get_app_setting, set_app_setting
+
+
+def _preview_cache_root():
+    if LOG != storage.LOG:
+        return LOG / '.preview_cache'
+    return app_cache_dir('.preview_cache')
 
 try:
     import arabic_reshaper as _arabic_reshaper
@@ -327,7 +334,7 @@ def convert_dwg_to_dxf_cached(dwg_path, cache_dir=None, timeout=None, proc_callb
         else:
             timeout = 75
 
-    target_dir = Path(cache_dir) if cache_dir else (LOG / '.preview_cache' / 'cad_dxf')
+    target_dir = Path(cache_dir) if cache_dir else (_preview_cache_root() / 'cad_dxf')
     try:
         target_dir.mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -1039,7 +1046,7 @@ def _geom_cache_path(p):
         st = p.stat()
         raw = f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|{CAD_GEOM_CACHE_VERSION}'
         key = hashlib.sha1(raw.encode('utf-8')).hexdigest()
-        cdir = LOG / '.preview_cache' / 'cad_geom'
+        cdir = _preview_cache_root() / 'cad_geom'
         cdir.mkdir(parents=True, exist_ok=True)
         return cdir / f'{key}.pkl'
     except Exception:
@@ -2529,7 +2536,7 @@ def render_cad_ultra_hd_image(
 def prune_cad_cache(max_dxf_mb=1200, max_geom_mb=800, max_png_mb=300, max_age_days=21):
     """ينظف كاش لوحات CAD تلقائيًا عند تجاوز الحد الأقصى للمساحة أو العمر لمنع امتلاء القرص."""
     import time as _time
-    cache_root = LOG / '.preview_cache'
+    cache_root = _preview_cache_root()
     if not cache_root.is_dir():
         return 0
     now = _time.time()

@@ -15,9 +15,6 @@ from search import SearchMixin
 from preview import PreviewMixin
 from excel_preview import ExcelPreviewMixin
 from preview_render import PreviewRenderMixin
-from tasks_utils import TasksUtilsMixin
-from tasks_list import TasksListMixin
-from tasks_calendar import TasksCalendarMixin
 from workspace import WorkspaceMixin
 from sync_ops import SyncOpsMixin
 from quick_print import QuickPrintMixin
@@ -45,9 +42,6 @@ class App(SecurityMixin,
     PreviewRenderMixin,
     GoogleHubMixin,
     WorkspaceTabsMixin,
-    TasksUtilsMixin,
-    TasksListMixin,
-    TasksCalendarMixin,
     WorkspaceMixin,
     SyncOpsMixin,
     QuickPrintMixin,
@@ -78,7 +72,7 @@ class App(SecurityMixin,
   self.minsize(720,600)
   self.project='';self.root=None;self.scanq=queue.Queue();self.previewq=queue.Queue();self.searchq=queue.Queue();self.updateq=queue.Queue();self.preview_token=0;self.preview_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='office-preview');self.cad_preview_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='office-cad-preview');self.search_executor=ThreadPoolExecutor(max_workers=2,thread_name_prefix='office-search');self.update_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='rasd-update');self._update_check_running=False;self._update_install_on_close=False;self._update_download_dialog=None;self.cad_preview_process=None;self.preview_future=None;self.search_future=None;self.search_serial=0;self.search_engine_lock=threading.Lock();self.preview_cache=OrderedDict();self.backstack=[];self.forwardstack=[];self.search_job=None;self.everything_hwnd=None;self.everything_windows={};self.everything_proc=None;self.everything_key=None;self.everything_instance=None;self.everything_data=None;self.everything_exe=None;self.everything_cli=None;self.everything_root=None;self.everything_attempts=0;self.watch_root=None;self.watch_stop=threading.Event();self.scan_lock=threading.Lock();self.sort_col='name';self.sort_desc=False;self.opened_sort_col='opened';self.opened_sort_desc=True;self.discipline='الكل';self.index_total=0;self.index_errors=0;self.preview_page=0;self.preview_zoom=1.0;self.view_mode='files';self._home_refresh_job=None
   self.bind('<Configure>',self.schedule_home_refresh,add='+')
-  self.bind_all('<MouseWheel>',self._task_route_mousewheel,add='+')
+  self.bind_all('<MouseWheel>',self._route_mousewheel,add='+')
   self.bind_all('<Control-space>', self.open_quick_palette, add='+')
   self.bind_all('<Control-k>', self.open_quick_palette, add='+')
   self.bind_all('<Control-K>', self.open_quick_palette, add='+')
@@ -106,7 +100,6 @@ class App(SecurityMixin,
   if hasattr(self, 'toggle_bookmarks_bar'):
    self.bind_all('<Control-Shift-B>', lambda _e: (self.toggle_bookmarks_bar(), 'break')[1] if _tab_shortcut_guard() else None, add='+')
    self.bind_all('<Control-Shift-b>', lambda _e: (self.toggle_bookmarks_bar(), 'break')[1] if _tab_shortcut_guard() else None, add='+')
-  self.bind('<FocusIn>',self._task_external_focus_sync,add='+')
   self._set_window_icon()
   self.protocol('WM_DELETE_WINDOW',lambda:self.close_app())
   self.setup_style()
@@ -361,8 +354,8 @@ class App(SecurityMixin,
  # إعادة بناء الشاشة الحالية بعد تغيير الثيم أو اللغة
  # ---------------------------------------------------------------------------
  _TRACKED_SCREENS = (
-  'show_welcome', 'show_home', 'build_explorer', 'show_tasks',
-  'show_task_calendar', 'show_google_hub', 'show_search_page', 'show_lock_screen',
+  'show_welcome', 'show_home', 'build_explorer',
+  'show_google_hub', 'show_search_page', 'show_lock_screen',
   'show_collection', 'show_files_collection', 'show_specialty',
   'show_folder_mode', 'show_relations_view',
  )
@@ -450,3 +443,33 @@ class App(SecurityMixin,
    try: bar.pack_configure(before=siblings[0])
    except tk.TclError: pass
   self._restyle_titlebar()
+
+ def _route_mousewheel(self, event):
+  """Routes mousewheel events to the nearest scrollable Canvas under the pointer."""
+  try:
+   target = self.winfo_containing(event.x_root, event.y_root)
+  except tk.TclError:
+   return
+  if target is None:
+   return
+  if target.winfo_class() in ('Treeview', 'Text', 'Listbox', 'Combobox', 'TCombobox'):
+   return
+  widget = target
+  while widget is not None and widget is not self:
+   if isinstance(widget, tk.Canvas):
+    if getattr(widget, '_no_global_scroll', False):
+     return
+    if not (hasattr(widget, '_sync_yscroll') or hasattr(widget, '_sync_xscroll')):
+     return
+    amount = int(-event.delta / 120) or (-1 if event.delta > 0 else 1)
+    try:
+     if event.state & 0x0001:
+      if hasattr(widget, '_sync_xscroll'):
+       widget._sync_xscroll(amount)
+     else:
+      if hasattr(widget, '_sync_yscroll'):
+       widget._sync_yscroll(amount)
+     return 'break'
+    except tk.TclError:
+     pass
+   widget = getattr(widget, 'master', None)

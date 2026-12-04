@@ -9,7 +9,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _testhome import HOME as TEST_HOME  # noqa: E402,F401  (يضبط LOCALAPPDATA قبل storage)
 
 from updates import UpdatesMixin  # noqa: E402
-import i18n_data  # noqa: E402
 
 
 def formatter():
@@ -48,12 +47,6 @@ class UpdateNotesTests(unittest.TestCase):
         self.assertIn(('bullet', '1. أولًا'), lines)
         self.assertIn(('bullet', '2. ثانيًا'), lines)
         self.assertTrue(any(kind == 'meta' for kind, _text in lines))
-
-    def test_new_calendar_strings_are_translated(self):
-        self.assertEqual(i18n_data.EN.get('☑ ＋ مهمة'), '☑ ＋ Task')
-        self.assertEqual(i18n_data.EN.get('ما الجديد في هذا الإصدار:'),
-                         "What's new in this release:")
-        self.assertEqual(i18n_data.EN.get('إضافة مهمة'), 'Add task')
 
 
 if __name__ == '__main__':

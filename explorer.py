@@ -146,8 +146,9 @@ class ExplorerMixin(ExplorerActivityMixin):
   right_meta._rasd_natural_order = True
   right_meta.grid(row=0, column=0, sticky='w', padx=(8, 4), pady=4)
   self._more_types_menu = tk.Menu(right_meta, tearoff=0, bg=BG_PANEL, fg=FG_PRIMARY, activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX, font=(TERM_FONT, 9), borderwidth=1, relief='solid')
-  self._more_types_btn = tk.Menubutton(
-   right_meta, text=RLM+'أخرى ▾', menu=self._more_types_menu,
+  self._more_types_btn = tk.Button(
+   right_meta, text=(RLM if is_rtl() else '') + tr('أخرى ▾'),
+   command=self._popup_more_types_menu,
    bg=BG_VOID, fg=FG_MUTED, activebackground=BG_SELECTED, activeforeground=ACCENT_CYAN,
    relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=3, cursor='hand2',
   )
@@ -279,7 +280,7 @@ class ExplorerMixin(ExplorerActivityMixin):
   self.rail_tags=tk.Frame(rail,bg=BG_VOID);self.rail_tags.pack(fill='x');self.refresh_tag_filters()
   tk.Frame(rail,bg=BORDER_DIM,height=1).pack(fill='x',padx=10,pady=10)
   rail_button('فتح مجلد المشروع',lambda:os.startfile(str(self.root)),key='open_root')
-  self.export_project_btn=rail_button('تصدير المشروع',self._export_current_project,key='export_project')
+  self.export_project_btn=rail_button('نسخة من المشروع',self._export_current_project,key='export_project')
   
   self._bind_explorer_shortcuts()
   if str(get_app_setting('workspace_rail_collapsed', '0')) == '1':
@@ -365,6 +366,9 @@ class ExplorerMixin(ExplorerActivityMixin):
    self.delete_selected_paths(tree)
 
  def _handle_escape_shortcut(self):
+  if hasattr(self, 'search_page') and self.search_page.winfo_exists() and self.search_page.winfo_ismapped():
+   self.hide_search_page()
+   return
   tree = self.current_selection_tree()
   if tree and tree.winfo_exists() and tree.selection():
    tree.selection_remove(tree.selection())
@@ -376,27 +380,8 @@ class ExplorerMixin(ExplorerActivityMixin):
 
  def _export_current_project(self):
   if not getattr(self, 'project', None): return
-  if hasattr(self, 'password_enabled') and self.password_enabled():
-   pwd = simpledialog.askstring('تأكيد الأمان', 'أدخل كلمة المرور الخاصة بالبرنامج للتصدير:', show='*', parent=self)
-   if not pwd or not self.verify_password(pwd):
-    if pwd is not None: messagebox.showerror('خطأ', 'كلمة المرور غير صحيحة.', parent=self)
-    return
-  dialog = tk.Toplevel(self)
-  dialog.title('تصدير المشروع الحالي')
-  dialog.configure(bg=BG_VOID)
-  dialog.geometry('350x200')
-  dialog.transient(self)
-  dialog.grab_set()
-  tk.Label(dialog, text=RLM+f'تصدير مشروع: {self.project}', bg=BG_VOID, fg=ACCENT_MATRIX, font=(TERM_FONT, 12, 'bold')).pack(pady=(20, 10))
-  include_tasks = tk.BooleanVar(value=True)
-  tk.Checkbutton(dialog, text=RLM+'تضمين المهام والتقويم (.tasks)', variable=include_tasks, bg=BG_VOID, activebackground=BG_VOID, selectcolor=BG_PANEL, font=(TERM_FONT, 10, 'bold'), fg=ACCENT_CYAN).pack(pady=10)
-  def do_export():
-   save_path = filedialog.asksaveasfilename(title='حفظ ملف التصدير', defaultextension='.zip', filetypes=[('ZIP Files', '*.zip')], initialfile=f"{self.project}_backup.zip", parent=dialog)
-   if not save_path: return
-   dialog.destroy()
-   if hasattr(self, '_sync_run_export_thread'):
-    self._sync_run_export_thread([self.project], save_path, include_tasks.get())
-  ttk.Button(dialog, text=RLM+'بدء التصدير', command=do_export).pack(pady=10)
+  if hasattr(self, '_sync_export_flow'):
+   self._sync_export_flow(initial_project=self.project)
 
  def toggle_preview_panel(self):
   searching=hasattr(self,'search_page') and self.search_page.winfo_exists() and self.search_page.winfo_ismapped()
@@ -770,11 +755,12 @@ class ExplorerMixin(ExplorerActivityMixin):
   active_selected = self.folder_group if active_scope == 'folder' else self.project_group
   total_active = sum(active_counts.values())
 
+  prefix = RLM if is_rtl() else ''
   if active_scope == 'folder':
-   self.filter_context.configure(text=RLM+f'داخل «{self.current.name or self.project}»: {len(local_rows):,} ملف')
+   self.filter_context.configure(text=prefix + f'داخل «{self.current.name or self.project}»: {len(local_rows):,} ملف')
   else:
-   self.filter_context.configure(text=RLM+f'المشروع: {len(rows):,} ملف')
-  self.folder_filter_context.configure(text=RLM+f'داخل «{self.current.name or self.project}» · {len(local_rows):,} ملف')
+   self.filter_context.configure(text=prefix + f'المشروع: {len(rows):,} ملف')
+  self.folder_filter_context.configure(text=prefix + f'داخل «{self.current.name or self.project}» · {len(local_rows):,} ملف')
 
   primary_types = ('لوحات CAD', 'PDF', 'Excel', 'Word', 'الصور')
   shown_labels = ['الكل'] + [t for t in primary_types if active_counts.get(t, 0) > 0]
@@ -799,8 +785,9 @@ class ExplorerMixin(ExplorerActivityMixin):
       bg=BG_SELECTED, fg=ACCENT_CYAN,
      )
     else:
+     more_word = tr('أخرى ▾').replace('▾', '').strip()
      self._more_types_btn.configure(
-      text=RLM + f'أخرى ({len(other_labels)}) ▾',
+      text=(RLM if is_rtl() else '') + f'{more_word} ({len(other_labels)}) ▾',
       bg=BG_VOID, fg=FG_MUTED,
      )
     if not self._more_types_btn.winfo_manager():
@@ -820,6 +807,22 @@ class ExplorerMixin(ExplorerActivityMixin):
   self.folder_menu_var.set(selected)
   self.refresh_tag_filters()
   self._sync_reset_filters_btn()
+
+ def _popup_more_types_menu(self):
+  btn = getattr(self, '_more_types_btn', None)
+  menu = getattr(self, '_more_types_menu', None)
+  if not btn or not menu or not btn.winfo_exists():
+   return
+  try:
+   btn.update_idletasks()
+   x = btn.winfo_rootx()
+   y = btn.winfo_rooty() + btn.winfo_height()
+   menu.tk_popup(x, y)
+  finally:
+   try:
+    menu.grab_release()
+   except tk.TclError:
+    pass
 
  def scroll_project_filter_to_end(self):
   canvas=getattr(self,'project_filter_canvas',None)
@@ -1028,7 +1031,7 @@ class ExplorerMixin(ExplorerActivityMixin):
    if isinstance(cache_key,tuple) and cache_key and cache_key[0]==resolved:image=cached.copy();break
   if image is None and p.suffix.lower()=='.dwg':
    try:
-    st=p.stat();key=hashlib.sha1(f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}'.encode('utf-8')).hexdigest();cached_path=LOG/'.preview_cache'/(key+'.png')
+    st=p.stat();key=hashlib.sha1(f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}'.encode('utf-8')).hexdigest();cached_path=app_cache_dir('.preview_cache')/(key+'.png')
     if cached_path.is_file():
      with Image.open(cached_path) as cached:image=cached.convert('RGB').copy()
    except (OSError,ValueError):pass

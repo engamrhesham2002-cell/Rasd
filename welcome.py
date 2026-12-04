@@ -3,6 +3,34 @@ from common import *
 from update_utils import *
 from storage import *
 
+
+def _read_keyboard_indicators():
+ """Return (lang_code, caps_on) on Windows, or ('EN', False) elsewhere."""
+ lang = 'EN'
+ caps = False
+ try:
+  import ctypes
+  user32 = ctypes.windll.user32
+  caps = bool(user32.GetKeyState(0x14) & 0x0001)
+  hwnd = user32.GetForegroundWindow()
+  tid = user32.GetWindowThreadProcessId(hwnd, None) if hwnd else 0
+  hkl = user32.GetKeyboardLayout(tid)
+  lang_id = hkl & 0x03FF
+  if lang_id == 0x01:
+   lang = 'AR'
+  elif lang_id == 0x09:
+   lang = 'EN'
+  else:
+   buf = ctypes.create_unicode_buffer(16)
+   if ctypes.windll.kernel32.GetLocaleInfoW(hkl & 0xFFFF, 0x0059, buf, 16):
+    lang = buf.value.upper()[:3] or f'0x{lang_id:02X}'
+   else:
+    lang = f'0x{lang_id:02X}'
+ except Exception:
+  pass
+ return lang, caps
+
+
 class WelcomeMixin:
  def header(self, title, show_search=False):
   h = tk.Frame(self, bg=BG_VOID, height=62, highlightbackground=ACCENT_MATRIX, highlightthickness=1)
@@ -62,8 +90,22 @@ class WelcomeMixin:
   return h
 
  def show_welcome(self):
-  self.title('Rasd // Boot Screen')
-  self.clear();self.project='';self.configure(bg=BG_VOID);self.geometry('720x600');self.minsize(600,520)
+  locked = bool(hasattr(self, 'password_enabled') and self.password_enabled())
+  self.locked = locked
+  if getattr(self, '_kb_poll_job', None):
+   try:
+    self.after_cancel(self._kb_poll_job)
+   except Exception:
+    pass
+   self._kb_poll_job = None
+  self.title('Rasd // SEC_AUTH & Boot' if locked else 'Rasd // Boot Screen')
+  self.clear();self.project='';self.configure(bg=BG_VOID)
+  win_w, win_h = (720, 680) if locked else (720, 600)
+  min_w, min_h = (600, 600) if locked else (600, 520)
+  self.minsize(min_w, min_h)
+  sx = max(0, (self.winfo_screenwidth() - win_w) // 2)
+  sy = max(0, (self.winfo_screenheight() - win_h) // 2)
+  self.geometry(f'{win_w}x{win_h}+{sx}+{sy}')
   
   bg=tk.Frame(self,bg=BG_VOID);bg.pack(fill='both',expand=True)
   
@@ -148,13 +190,127 @@ class WelcomeMixin:
    'https://www.linkedin.com/in/amr-hesham-mahmoud-zaki-06a786406/',
    ACCENT_CYAN
   )
-  
-  start_btn = tk.Button(card, text='[ INITIALIZE_SYSTEM // ENTER ]', command=self.enter_app, bg=BG_HEADER, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX, activeforeground=BG_VOID, relief='solid', borderwidth=1, font=(MONO_FONT, 11, 'bold'), padx=20, pady=9, cursor='hand2')
+
+  if locked:
+   auth_box = tk.Frame(content, bg=BG_VOID, highlightbackground=ACCENT_MATRIX, highlightthickness=1)
+   auth_box.pack(anchor='nw', fill='x', pady=(8, 4))
+
+   auth_head = tk.Frame(auth_box, bg=BG_HEADER)
+   auth_head.pack(fill='x')
+   tk.Label(auth_head, text=' SEC_LOCK // sudo --authenticate', bg=BG_HEADER, fg=ACCENT_MATRIX, font=(MONO_FONT, 8, 'bold')).pack(side='left', padx=6, pady=3)
+   tk.Label(auth_head, text='[APP_ACCESS_ONLY]', bg=BG_HEADER, fg=FG_MUTED, font=(MONO_FONT, 8)).pack(side='right', padx=6, pady=3)
+
+   entry_row = tk.Frame(auth_box, bg=BG_VOID)
+   entry_row.pack(fill='x', padx=8, pady=(8, 4))
+   tk.Label(entry_row, text='PASS:', bg=BG_VOID, fg=ACCENT_CYAN, font=(MONO_FONT, 9, 'bold')).pack(side='left', padx=(2, 6))
+   self.password_entry = tk.Entry(
+    entry_row,
+    show='*',
+    bg=BG_PANEL,
+    fg=ACCENT_MATRIX,
+    insertbackground=ACCENT_MATRIX,
+    relief='solid',
+    borderwidth=1,
+    font=(MONO_FONT, 11, 'bold'),
+   )
+   self.password_entry.pack(side='left', fill='x', expand=True, ipady=4)
+
+   self._lang_badge = tk.Label(
+    entry_row,
+    text='LANG: EN',
+    bg=BG_HEADER,
+    fg=ACCENT_CYAN,
+    relief='solid',
+    borderwidth=1,
+    font=(MONO_FONT, 8, 'bold'),
+    padx=6,
+    pady=3,
+   )
+   self._lang_badge.pack(side='left', padx=(6, 3))
+
+   self._caps_badge = tk.Label(
+    entry_row,
+    text='CAPS: OFF',
+    bg=BG_HEADER,
+    fg=FG_MUTED,
+    relief='solid',
+    borderwidth=1,
+    font=(MONO_FONT, 8, 'bold'),
+    padx=6,
+    pady=3,
+   )
+   self._caps_badge.pack(side='left', padx=(0, 2))
+
+   self.login_status = tk.StringVar(value='')
+   tk.Label(auth_box, textvariable=self.login_status, bg=BG_VOID, fg=ACCENT_DANGER, font=(MONO_FONT, 8, 'bold'), anchor='w').pack(fill='x', padx=10, pady=(0, 6))
+
+   def _update_kb_indicators(_e=None):
+    try:
+     if not self.password_entry.winfo_exists():
+      return
+     lang, caps = _read_keyboard_indicators()
+     self._lang_badge.configure(
+      text=f'LANG: {lang}',
+      fg=ACCENT_AMBER if lang == 'AR' else ACCENT_CYAN,
+     )
+     if caps:
+      self._caps_badge.configure(text='CAPS: ON', fg=BG_VOID, bg=ACCENT_AMBER)
+     else:
+      self._caps_badge.configure(text='CAPS: OFF', fg=FG_MUTED, bg=BG_HEADER)
+    except tk.TclError:
+     pass
+
+   def _poll_kb():
+    try:
+     if not hasattr(self, 'password_entry') or not self.password_entry.winfo_exists():
+      self._kb_poll_job = None
+      return
+     _update_kb_indicators()
+     self._kb_poll_job = self.after(250, _poll_kb)
+    except tk.TclError:
+     self._kb_poll_job = None
+
+   self.password_entry.bind('<KeyRelease>', _update_kb_indicators, add='+')
+   self.password_entry.bind('<FocusIn>', _update_kb_indicators, add='+')
+   _update_kb_indicators()
+   self._kb_poll_job = self.after(250, _poll_kb)
+   self.password_entry.focus_set()
+
+  btn_text = '[ UNLOCK_SYSTEM // ENTER ]' if locked else '[ INITIALIZE_SYSTEM // ENTER ]'
+  start_btn = tk.Button(card, text=btn_text, command=self.enter_app, bg=BG_HEADER, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX, activeforeground=BG_VOID, relief='solid', borderwidth=1, font=(MONO_FONT, 11, 'bold'), padx=20, pady=9, cursor='hand2')
   start_btn.pack(side='bottom', pady=(6, 16))
   
   self.bind('<Return>',lambda e:self.enter_app())
 
  def enter_app(self):
+  if getattr(self, 'locked', False):
+   pwd = ''
+   if hasattr(self, 'password_entry'):
+    try:
+     if self.password_entry.winfo_exists():
+      pwd = self.password_entry.get()
+    except tk.TclError:
+     pass
+   if not (hasattr(self, 'verify_password') and self.verify_password(pwd)):
+    if hasattr(self, 'login_status'):
+     self.login_status.set('[ACCESS_DENIED] كلمة المرور غير صحيحة / Incorrect password.')
+    if hasattr(self, 'password_entry'):
+     try:
+      if self.password_entry.winfo_exists():
+       self.password_entry.delete(0, 'end')
+       self.password_entry.focus_set()
+     except tk.TclError:
+      pass
+    return
+   self.locked = False
+   if getattr(self, '_kb_poll_job', None):
+    try:
+     self.after_cancel(self._kb_poll_job)
+    except Exception:
+     pass
+    self._kb_poll_job = None
+   if hasattr(self, 'check_for_updates'):
+    self.after(1800, self.check_for_updates)
   self.unbind('<Return>');self.set_workspace_geometry();self.show_home()
 
  def set_workspace_geometry(self):

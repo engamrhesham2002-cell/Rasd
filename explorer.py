@@ -88,19 +88,47 @@ class ExplorerMixin(ExplorerActivityMixin):
   self.center=tk.Frame(self.explorer_page,bg=BG_VOID);self.center.grid(row=0,column=1,sticky='nsew');self.center.grid_rowconfigure(5,weight=1);self.center.grid_columnconfigure(0,weight=1)
   self.project_tabs_bar=tk.Frame(self.center,bg=BG_VOID);self.project_nb=ttk.Notebook(self.project_tabs_bar);self.project_nb.bind('<<NotebookTabChanged>>',self.project_tab_changed)
   
-  self.filter_bar=tk.Frame(self.center,bg=BG_VOID);self.filter_bar.grid(row=1,column=0,sticky='ew',pady=(0,2))
-  self.filter_bar.grid_columnconfigure(0, weight=1)
-  self.filter_bar.grid_columnconfigure(1, weight=0)
-  
-  self.project_filter_canvas=tk.Canvas(self.filter_bar,bg=BG_VOID,height=36,highlightthickness=0);self.project_filter_canvas.grid(row=0,column=0,sticky='ew')
+  self.filter_bar=tk.Frame(self.center,bg=BG_PANEL,highlightbackground=BORDER_DIM,highlightthickness=1);self.filter_bar.grid(row=1,column=0,sticky='ew',pady=(0,3))
+  self.filter_bar._rasd_natural_order = True
+  self.filter_bar.grid_columnconfigure(1, weight=1)
+
+  # مبدّل النطاق المتصل (المجلد الحالي | المشروع بالكامل)
+  self._scope_seg_frame = tk.Frame(self.filter_bar, bg=BG_VOID, highlightbackground=BORDER_DIM, highlightthickness=1)
+  self._scope_seg_frame._rasd_natural_order = True
+  self._scope_seg_frame.grid(row=0, column=2, sticky='e', padx=(6, 8), pady=4)
+  self._scope_btn_folder = tk.Button(
+   self._scope_seg_frame, text=RLM+'المجلد الحالي',
+   command=lambda: self._set_scope_mode('folder'),
+   bg=BG_SELECTED if self.mode=='folder' else BG_VOID,
+   fg=ACCENT_MATRIX if self.mode=='folder' else FG_MUTED,
+   activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX,
+   relief='flat', borderwidth=0, font=(TERM_FONT, 8, 'bold' if self.mode=='folder' else 'normal'),
+   padx=10, pady=4, cursor='hand2',
+  )
+  self._scope_btn_folder.pack(side='right')
+  tk.Frame(self._scope_seg_frame, bg=BORDER_DIM, width=1).pack(side='right', fill='y')
+  self._scope_btn_project = tk.Button(
+   self._scope_seg_frame, text=RLM+'المشروع بالكامل',
+   command=lambda: self._set_scope_mode('project'),
+   bg=BG_SELECTED if self.mode=='project' else BG_VOID,
+   fg=ACCENT_MATRIX if self.mode=='project' else FG_MUTED,
+   activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX,
+   relief='flat', borderwidth=0, font=(TERM_FONT, 8, 'bold' if self.mode=='project' else 'normal'),
+   padx=10, pady=4, cursor='hand2',
+  )
+  self._scope_btn_project.pack(side='right')
+
+  self.project_filter_canvas=tk.Canvas(self.filter_bar,bg=BG_PANEL,height=34,highlightthickness=0);self.project_filter_canvas.grid(row=0,column=1,sticky='ew',padx=(4,4),pady=2)
   self.project_filter_canvas._no_global_scroll = True
-  self.type_filter_controls=tk.Frame(self.project_filter_canvas,bg=BG_VOID);self.project_filter_window=self.project_filter_canvas.create_window((0,0),window=self.type_filter_controls,anchor='nw')
-  
+  self.type_filter_controls=tk.Frame(self.project_filter_canvas,bg=BG_PANEL)
+  self.type_filter_controls._rasd_natural_order = True
+  self.project_filter_window=self.project_filter_canvas.create_window((0,0),window=self.type_filter_controls,anchor='nw')
+
   def _on_filter_configure(event=None):
    if not self.project_filter_canvas.winfo_exists(): return
    bbox = self.project_filter_canvas.bbox('all')
    if bbox:
-    self.project_filter_canvas.configure(scrollregion=(0, 0, max(bbox[2], self.project_filter_canvas.winfo_width()), 36))
+    self.project_filter_canvas.configure(scrollregion=(0, 0, max(bbox[2], self.project_filter_canvas.winfo_width()), 34))
   self.type_filter_controls.bind('<Configure>', _on_filter_configure)
 
   def _scroll_filter_bar(event):
@@ -112,15 +140,25 @@ class ExplorerMixin(ExplorerActivityMixin):
   self.project_filter_canvas.bind('<MouseWheel>', _scroll_filter_bar)
   self.project_filter_canvas.bind('<Shift-MouseWheel>', _scroll_filter_bar)
   self._scroll_filter_bar_fn = _scroll_filter_bar
-  
-  filter_labels=tk.Frame(self.filter_bar,bg=BG_VOID);filter_labels.grid(row=0,column=1,sticky='e')
-  self.filter_context=tk.Label(filter_labels,text=RLM+'المشروع بالكامل',bg=BG_VOID,fg=ACCENT_CYAN,font=(TERM_FONT,9,'bold'));self.filter_context.pack(side='right',padx=8);tk.Label(filter_labels,text=RLM+'أنواع الملفات:',bg=BG_VOID,fg=FG_MUTED,font=(TERM_FONT,9,'bold')).pack(side='right',padx=(4,2))
-  
-  self.folder_filter_bar=tk.Frame(self.center,bg=BG_VOID);self.folder_filter_bar.grid(row=2,column=0,sticky='ew',pady=(0,2))
-  self.folder_filter_bar.grid_columnconfigure(0, weight=1);self.folder_filter_bar.grid_columnconfigure(1, weight=0)
-  
-  self.folder_menu_var=tk.StringVar(value='الكل');self.folder_menu_items={};self.folder_type_menu=tk.Menu(self.folder_filter_bar,tearoff=0,bg=BG_PANEL,fg=FG_PRIMARY,activebackground=BG_SELECTED,activeforeground=ACCENT_MATRIX,font=(TERM_FONT,9),borderwidth=1,relief='solid');self.folder_type_button=ttk.Menubutton(self.folder_filter_bar,textvariable=self.folder_menu_var,menu=self.folder_type_menu,style='Office.TMenubutton',direction='above');self.folder_type_button.grid(row=0,column=0,sticky='w',padx=5);self.folder_type_filter_controls=None
-  self.folder_filter_context=tk.Label(self.folder_filter_bar,text=RLM+'المجلد الحالي',bg=BG_VOID,fg=FG_MUTED,font=(TERM_FONT,9,'bold'));self.folder_filter_context.grid(row=0,column=1,sticky='e',padx=8)
+
+  # قائمة الأنواع الثانوية (أخرى ▾) + عداد الملفات
+  right_meta = tk.Frame(self.filter_bar, bg=BG_PANEL)
+  right_meta._rasd_natural_order = True
+  right_meta.grid(row=0, column=0, sticky='w', padx=(8, 4), pady=4)
+  self._more_types_menu = tk.Menu(right_meta, tearoff=0, bg=BG_PANEL, fg=FG_PRIMARY, activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX, font=(TERM_FONT, 9), borderwidth=1, relief='solid')
+  self._more_types_btn = tk.Menubutton(
+   right_meta, text=RLM+'أخرى ▾', menu=self._more_types_menu,
+   bg=BG_VOID, fg=FG_MUTED, activebackground=BG_SELECTED, activeforeground=ACCENT_CYAN,
+   relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=3, cursor='hand2',
+  )
+  self._more_types_btn.pack(side='left', padx=(0, 8))
+  self.filter_context=tk.Label(right_meta,text='',bg=BG_PANEL,fg=ACCENT_CYAN,font=(TERM_FONT,9,'bold'))
+  self.filter_context.pack(side='left',padx=2)
+
+  # إبقاء المراجع القديمة مخفية للتوافق مع أي دوال أخرى
+  self.folder_filter_bar=tk.Frame(self.center,bg=BG_VOID)
+  self.folder_menu_var=tk.StringVar(value='الكل');self.folder_menu_items={};self.folder_type_menu=tk.Menu(self.folder_filter_bar,tearoff=0,bg=BG_PANEL,fg=FG_PRIMARY,activebackground=BG_SELECTED,activeforeground=ACCENT_MATRIX,font=(TERM_FONT,9),borderwidth=1,relief='solid');self.folder_type_button=ttk.Menubutton(self.folder_filter_bar,textvariable=self.folder_menu_var,menu=self.folder_type_menu,style='Office.TMenubutton',direction='above');self.folder_type_filter_controls=None
+  self.folder_filter_context=tk.Label(self.folder_filter_bar,text=RLM+'المجلد الحالي',bg=BG_VOID,fg=FG_MUTED,font=(TERM_FONT,9,'bold'))
 
   bar=tk.Frame(self.center,bg=BG_PANEL,highlightbackground=BORDER_DIM,highlightthickness=1);bar.grid(row=3,column=0,sticky='ew',pady=(4,4))
   # شريط التنقل: الأزرار دائمًا على اليسار بنفس الترتيب (← → ↑ ↻) في العربية
@@ -141,20 +179,34 @@ class ExplorerMixin(ExplorerActivityMixin):
   self.preview_toggle_button=ttk.Button(actions,text=RLM+'◧ إظهار المعاينة',command=self.toggle_preview_panel)
   self.rail_toggle_button=ttk.Button(actions,text=RLM+'☰ القائمة',command=self.toggle_workspace_rail)
   
-  self.workspace_btn=ttk.Button(actions,text=RLM+'⚡ وصول سريع',command=lambda:self.show_workspace_menu(self.workspace_btn));self.workspace_btn.pack(side='left',padx=2)
-  
   self.tag_filter_frame = tk.Frame(actions, bg=BG_VOID)
-  # ترتيب داخلي ثابت (label ثم القائمة ثم زر الإعدادات) في اللغتين
   self.tag_filter_frame._rasd_natural_order = True
-  self.tag_filter_frame.pack(side='left', padx=2)
-  tk.Label(self.tag_filter_frame,text=RLM+'فلتر الهاشتاج:',bg=BG_VOID,fg=FG_MUTED,font=(TERM_FONT,9)).pack(side='left',padx=(5,2))
-  self.tag_filter_var=tk.StringVar(value=getattr(self,'_restore_tag_filter','الكل'))
-  self.tag_filter_box=ttk.Combobox(self.tag_filter_frame,textvariable=self.tag_filter_var,values=('الكل',),state='readonly',width=16,justify='right',style='Office.TCombobox')
-  self.tag_filter_box.pack(side='left')
-  self.tag_filter_box.bind('<<ComboboxSelected>>',self.tag_filter_changed)
-  self.tag_manager_button=ttk.Button(self.tag_filter_frame,text='⚙',width=3,command=self.manage_file_tags)
-  self.tag_manager_button.pack(side='left',padx=(3,2))
-  self.tag_manager_button.configure(cursor='hand2')
+  self.tag_filter_frame.pack(side='left', fill='x', expand=True, padx=2)
+  tk.Label(self.tag_filter_frame, text=RLM+'الوسوم:', bg=BG_VOID, fg=FG_MUTED, font=(TERM_FONT, 9, 'bold')).pack(side='left', padx=(4, 4))
+  self.tag_filter_var = tk.StringVar(value=getattr(self, '_restore_tag_filter', 'الكل'))
+  self.tag_filter_box = ttk.Combobox(self.tag_filter_frame, textvariable=self.tag_filter_var, values=('الكل',), state='readonly', width=14, justify='right', style='Office.TCombobox')
+  self.tag_filter_box.bind('<<ComboboxSelected>>', self.tag_filter_changed)
+
+  self._tag_pills_canvas = tk.Canvas(self.tag_filter_frame, bg=BG_VOID, height=28, highlightthickness=0, borderwidth=0)
+  self._tag_pills_canvas._no_global_scroll = True
+  self._tag_pills_canvas.pack(side='left', fill='x', expand=True, padx=(0, 4))
+  self._tag_pills_inner = tk.Frame(self._tag_pills_canvas, bg=BG_VOID)
+  self._tag_pills_inner._rasd_natural_order = True
+  self._tag_pills_canvas.create_window((0, 0), window=self._tag_pills_inner, anchor='nw')
+  self._tag_pills_inner.bind('<Configure>', lambda _e: self._tag_pills_canvas.configure(scrollregion=(0, 0, max(self._tag_pills_inner.winfo_reqwidth(), self._tag_pills_canvas.winfo_width()), 28)) if self._tag_pills_canvas.winfo_exists() else None)
+  self._tag_pills_canvas.bind('<MouseWheel>', lambda e: (self._tag_pills_canvas.xview_scroll(-1 if e.delta > 0 else 1, 'units'), 'break')[1])
+
+  self.tag_manager_button = tk.Button(
+   self.tag_filter_frame, text=RLM+'⚙ إدارة', command=self.manage_file_tags,
+   bg=BG_PANEL, fg=ACCENT_CYAN, activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX,
+   relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=2, cursor='hand2',
+  )
+  self.tag_manager_button.pack(side='left', padx=(2, 2))
+  self._reset_filters_btn = tk.Button(
+   self.tag_filter_frame, text=RLM+'× مسح الفلاتر', command=self.reset_explorer_filters,
+   bg=BG_PANEL, fg=ACCENT_DANGER, activebackground=BG_HOVER, activeforeground=ACCENT_DANGER,
+   relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=2, cursor='hand2',
+  )
   
   self.add_to_specialty_btn = tk.Button(actions, text=RLM+'📁 + إضافة مجلد لهذا التخصص', command=lambda: self.edit_folder_specialties(preselect_tag=getattr(self, 'specialty_filter', None)), bg=BG_HEADER, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX, activeforeground=BG_VOID, relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=10, pady=5, cursor='hand2')
 
@@ -405,7 +457,7 @@ class ExplorerMixin(ExplorerActivityMixin):
   btn_print = tk.Button(bar,text=RLM+'🖨 طباعة سريعة',command=lambda:self.open_quick_print(tree=self.current_selection_tree()),bg=BG_SELECTED,fg=ACCENT_MATRIX,activebackground=ACCENT_MATRIX,activeforeground=BG_VOID,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=10,pady=4,cursor='hand2')
   btn_folder_spec = tk.Button(bar,text=RLM+'📁 تخصيص المجلد',command=lambda:self.edit_folder_specialties(self.current_selection_tree()),bg=BG_PANEL,fg=ACCENT_CYAN,activebackground=BG_SELECTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=4,cursor='hand2')
   btn_remove_spec = tk.Button(bar,text=RLM+'× إزالة من التخصص',command=lambda:self.remove_selected_from_current_specialty(self.current_selection_tree()),bg=BG_PANEL,fg=ACCENT_DANGER,activebackground=BG_HOVER,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=4,cursor='hand2')
-  btn_file_tag = tk.Button(bar,text=RLM+'🏷 هاشتج الملف',command=self.edit_tags,bg=BG_PANEL,fg=ACCENT_MATRIX,activebackground=BG_SELECTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=4,cursor='hand2')
+  btn_file_tag = tk.Button(bar,text=RLM+'🏷 الوسوم',command=self.edit_tags,bg=BG_PANEL,fg=ACCENT_MATRIX,activebackground=BG_SELECTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=4,cursor='hand2')
   btn_fav = tk.Button(bar,text=RLM+'★ المفضلة',command=self.toggle_favorite,bg=BG_PANEL,fg=ACCENT_AMBER,activebackground=BG_SELECTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=4,cursor='hand2')
   btn_copy = tk.Button(bar,text=RLM+'⧉ نسخ المسارات',command=lambda:self.copy_selected_paths(),bg=BG_PANEL,fg=FG_PRIMARY,activebackground=BG_SELECTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=4,cursor='hand2')
   btn_clear_tags = tk.Button(bar,text=RLM+'× مسح الهاشتاجات',command=lambda:self.clear_selected_tags(self.current_selection_tree()),bg=BG_PANEL,fg=ACCENT_DANGER,activebackground=BG_HOVER,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=4,cursor='hand2')
@@ -663,6 +715,33 @@ class ExplorerMixin(ExplorerActivityMixin):
   target='تصفح المجلدات' if self.mode=='folder' else 'المشروع بالكامل'
   self.project_nb.select(next(t for t in self.project_nb.tabs() if self.project_nb.tab(t,'text')==target))
 
+ def _set_scope_mode(self, scope):
+  if scope == 'folder':
+   self.show_folder_mode()
+  else:
+   self.select_project_scope()
+
+ def _sync_reset_filters_btn(self):
+  btn = getattr(self, '_reset_filters_btn', None)
+  if not btn or not btn.winfo_exists():
+   return
+  active_type = self.folder_group if self.mode == 'folder' else self.project_group
+  active_tag = self.tag_filter_var.get() if hasattr(self, 'tag_filter_var') else 'الكل'
+  if active_type != 'الكل' or active_tag != 'الكل':
+   if not btn.winfo_manager():
+    btn.pack(side='left', padx=(2, 2))
+  else:
+   btn.pack_forget()
+
+ def reset_explorer_filters(self):
+  self.folder_group = 'الكل'
+  self.project_group = 'الكل'
+  if hasattr(self, 'tag_filter_var'):
+   self.tag_filter_var.set('الكل')
+  self.rebuild_folder_tabs()
+  self.save_view_state()
+  self.populate()
+
  def rebuild_folder_tabs(self,preferred=None):
   if not hasattr(self,'type_filter_controls') or not self.current:return
   if preferred is not None:
@@ -677,14 +756,59 @@ class ExplorerMixin(ExplorerActivityMixin):
     kind=classify(row['ext'] or '');counts[kind]=counts.get(kind,0)+1
    return counts
   project_counts=type_counts(rows);folder_counts=type_counts(local_rows);order=lambda x:(x not in ('لوحات CAD','PDF','Excel','Word','الصور'),x.casefold())
-  self.filter_context.configure(text=RLM+f'إجمالي المشروع: {len(rows):,} ملف');self.folder_filter_context.configure(text=RLM+f'داخل «{self.current.name or self.project}» · {len(local_rows):,} ملف')
   if self.project_group not in ['الكل',*project_counts]:self.project_group='الكل'
   if self.folder_group not in ['الكل',*folder_counts]:self.folder_group='الكل'
-  current_project_types=set(project_counts)
-  for label in ['الكل']+sorted(project_counts,key=order):
-   count=sum(project_counts.values()) if label=='الكل' else project_counts[label]
-   self.make_filter_pill(self.type_filter_controls,label,count,self.mode=='project' and label==self.project_group,lambda value=label:self.type_filter_changed('project',value))
-  self.project_type_labels=current_project_types
+
+  # تحديث مبدّل النطاق المتصل
+  if hasattr(self, '_scope_btn_folder') and self._scope_btn_folder.winfo_exists():
+   is_f = (self.mode == 'folder')
+   self._scope_btn_folder.configure(bg=BG_SELECTED if is_f else BG_VOID, fg=ACCENT_MATRIX if is_f else FG_MUTED, font=(TERM_FONT, 8, 'bold' if is_f else 'normal'))
+   self._scope_btn_project.configure(bg=BG_SELECTED if not is_f else BG_VOID, fg=ACCENT_MATRIX if not is_f else FG_MUTED, font=(TERM_FONT, 8, 'bold' if not is_f else 'normal'))
+
+  active_scope = self.mode if self.mode in ('folder', 'project') else 'project'
+  active_counts = folder_counts if active_scope == 'folder' else project_counts
+  active_selected = self.folder_group if active_scope == 'folder' else self.project_group
+  total_active = sum(active_counts.values())
+
+  if active_scope == 'folder':
+   self.filter_context.configure(text=RLM+f'داخل «{self.current.name or self.project}»: {len(local_rows):,} ملف')
+  else:
+   self.filter_context.configure(text=RLM+f'المشروع: {len(rows):,} ملف')
+  self.folder_filter_context.configure(text=RLM+f'داخل «{self.current.name or self.project}» · {len(local_rows):,} ملف')
+
+  primary_types = ('لوحات CAD', 'PDF', 'Excel', 'Word', 'الصور')
+  shown_labels = ['الكل'] + [t for t in primary_types if active_counts.get(t, 0) > 0]
+  other_labels = sorted([k for k in active_counts if k not in primary_types], key=order)
+
+  self.project_type_labels = set(project_counts)
+  for label in shown_labels:
+   count = total_active if label == 'الكل' else active_counts.get(label, 0)
+   self.make_filter_pill(self.type_filter_controls, label, count, label == active_selected, lambda value=label, sc=active_scope: self.type_filter_changed(sc, value))
+
+  # قائمة الأنواع الثانوية (أخرى ▾)
+  if hasattr(self, '_more_types_menu') and hasattr(self, '_more_types_btn'):
+   self._more_types_menu.delete(0, 'end')
+   if other_labels:
+    for label in other_labels:
+     cnt = active_counts.get(label, 0)
+     disp = (RLM if is_rtl() else '') + f'{tr(label)} · {cnt:,}'
+     self._more_types_menu.add_command(label=disp, command=lambda value=label, sc=active_scope: self.type_filter_changed(sc, value))
+    if active_selected in other_labels:
+     self._more_types_btn.configure(
+      text=(RLM if is_rtl() else '') + f'{tr(active_selected)} · {active_counts[active_selected]:,} ▾',
+      bg=BG_SELECTED, fg=ACCENT_CYAN,
+     )
+    else:
+     self._more_types_btn.configure(
+      text=RLM + f'أخرى ({len(other_labels)}) ▾',
+      bg=BG_VOID, fg=FG_MUTED,
+     )
+    if not self._more_types_btn.winfo_manager():
+     self._more_types_btn.pack(side='left', padx=(0, 8))
+   else:
+    self._more_types_btn.pack_forget()
+
+  # إبقاء القائمة القديمة محدّثة للتوافق
   self.folder_menu_items={}
   self.folder_type_menu.delete(0,'end')
   for label in ['الكل']+sorted(folder_counts,key=order):
@@ -695,6 +819,7 @@ class ExplorerMixin(ExplorerActivityMixin):
   selected=next((display for display,label in self.folder_menu_items.items() if label==self.folder_group),next(iter(self.folder_menu_items),(RLM if is_rtl() else '')+tr('الكل')))
   self.folder_menu_var.set(selected)
   self.refresh_tag_filters()
+  self._sync_reset_filters_btn()
 
  def scroll_project_filter_to_end(self):
   canvas=getattr(self,'project_filter_canvas',None)
@@ -815,11 +940,11 @@ class ExplorerMixin(ExplorerActivityMixin):
      if getattr(self, 'view_mode', '') == 'specialty' and getattr(self, 'specialty_filter', None):
       bar._btn_remove_spec.configure(text=RLM+f"× إزالة من «{self.specialty_filter}»")
       bar._btn_remove_spec.pack(side='right', padx=3, pady=4)
-    if files:
+    if files or dirs:
      bar._btn_file_tag.pack(side='right', padx=3, pady=4)
     bar._btn_fav.pack(side='right', padx=3, pady=4)
     bar._btn_copy.pack(side='right', padx=3, pady=4)
-    if files:
+    if files or dirs:
      bar._btn_clear_tags.pack(side='right', padx=3, pady=4)
     bar.grid()
    else:bar.grid_remove()
@@ -1054,14 +1179,44 @@ class ExplorerMixin(ExplorerActivityMixin):
  def refresh_tag_filters(self):
   if not getattr(self,'project',''):return
   try:
+   root_prefix = (str(self.root.resolve()).rstrip('\\/') + os.sep).lower() if getattr(self, 'root', None) else ''
    with connect() as c:
-    tags=sorted({r[0] for r in c.execute('select tag from file_tag_catalog where project=? union select distinct t.tag from tags t join files f on f.path=t.path where f.project=?',(self.project,self.project))})
+    sql = 'select tag from file_tag_catalog where project=? union select distinct t.tag from tags t join files f on lower(f.path)=lower(t.path) where f.project=?'
+    params = [self.project, self.project]
+    if root_prefix:
+     sql += ' union select distinct tag from tags where lower(path) like ?'
+     params.append(root_prefix + '%')
+    tags = sorted({r[0] for r in c.execute(sql, tuple(params))}, key=str.casefold)
    values=['الكل']+tags
    if hasattr(self,'tag_filter_box'):
     current=self.tag_filter_var.get();self.tag_filter_box.configure(values=values)
     if current not in values:self.tag_filter_var.set('الكل')
+   self._render_quick_tag_pills(values)
+   self._sync_reset_filters_btn()
    self.refresh_specialty_nav()
   except Exception:pass
+
+ def _render_quick_tag_pills(self, values):
+  inner = getattr(self, '_tag_pills_inner', None)
+  if not inner or not inner.winfo_exists():
+   return
+  for w in list(inner.winfo_children()):
+   w.destroy()
+  current = self.tag_filter_var.get() if hasattr(self, 'tag_filter_var') else 'الكل'
+  for val in values:
+   is_on = (val == current)
+   lbl = tr('الكل') if val == 'الكل' else val
+   btn = tk.Button(
+    inner, text=lbl,
+    command=lambda v=val: self.apply_tag_filter(v),
+    bg=BG_SELECTED if is_on else BG_PANEL,
+    fg=ACCENT_MATRIX if is_on else FG_MUTED,
+    activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX,
+    relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold' if is_on else 'normal'),
+    padx=8, pady=1, cursor='hand2',
+   )
+   btn._rasd_no_translate = (val != 'الكل')
+   btn.pack(side='left', padx=2, pady=2)
 
  def refresh_specialty_nav(self):
   if not hasattr(self,'rail_tags') or not self.rail_tags.winfo_exists():return
@@ -1096,10 +1251,16 @@ class ExplorerMixin(ExplorerActivityMixin):
   self.view_mode='specialty';self.specialty_filter=tag;self.collection_button.pack(side='right',padx=3);self._update_top_action_bars();self.populate();self.breadcrumb.set(RLM+f'التخصصات: {self.project}  /  {tag}');self.update_rail_selection();self.log_activity('عرض تخصص',tag)
 
  def apply_tag_filter(self,value):
-  if hasattr(self,'tag_filter_var'):self.tag_filter_var.set(value);self.populate()
+  if hasattr(self,'tag_filter_var'):
+   self.tag_filter_var.set(value)
+   self.save_view_state()
+   self.populate()
+   self._sync_reset_filters_btn()
 
  def tag_filter_changed(self,e=None):
+  self.save_view_state()
   self.populate()
+  self._sync_reset_filters_btn()
   value=self.tag_filter_var.get() if hasattr(self,'tag_filter_var') else 'الكل'
   self.log_activity('تغيير فلتر الهاشتاج',value,path=self.current)
 

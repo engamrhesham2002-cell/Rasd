@@ -75,6 +75,7 @@ class CadViewerMixin:
             'hover_world': None,
             'layers_visible': True,
             'wheel_job': None,
+            'hq_job': None,
             'resize_job': None,
             'render_token': 0,
             'render_pending': None,
@@ -99,7 +100,7 @@ class CadViewerMixin:
         def _on_close():
             st['closed'] = True
             self._active_cad_viewers = max(0, getattr(self, '_active_cad_viewers', 1) - 1)
-            for job_k in ('wheel_job', 'resize_job'):
+            for job_k in ('wheel_job', 'hq_job', 'resize_job'):
                 job = st.get(job_k)
                 if job:
                     try:
@@ -121,7 +122,40 @@ class CadViewerMixin:
                 render_executor.shutdown(wait=False, cancel_futures=True)
             except Exception:
                 pass
-            # تفريغ مراجع اللوحة والصور فورًا لتحرير الذاكرة دون إبطاء باقي البرنامج
+            # تفريغ مراجع اللوحة والصور فورًا وكسر الدورات المرجعية لتحرير الذاكرة دون إبطاء باقي البرنامج
+            try:
+                old_doc = st.get('doc')
+                if old_doc is not None:
+                    if getattr(old_doc, 'layouts', None):
+                        for _ld in old_doc.layouts.values():
+                            _ld._model_layout_ref = None
+                            _ld._block_defs_ref = {}
+                            _ld.primitives = []
+                            _ld.instances = []
+                            _ld.texts = []
+                            _ld.viewports = []
+                            _ld._prim_verts = None
+                            _ld._prim_offsets = None
+                            _ld._prim_bboxes = None
+                            _ld._prim_lids = None
+                            _ld._prim_rgbs = None
+                            _ld._prim_solid = None
+                            _ld._inst_bboxes = None
+                            _ld._inst_lids = None
+                            _ld._inst_eff_lids = None
+                            _ld._inst_rgbs = None
+                            _ld._inst_affines = None
+                            _ld._inst_bnames = []
+                            _ld._text_xy = None
+                            _ld._text_lids = None
+                            _ld._text_th = None
+                        old_doc.layouts.clear()
+                    if getattr(old_doc, 'block_defs', None):
+                        old_doc.block_defs.clear()
+                    if getattr(old_doc, 'layers', None):
+                        old_doc.layers.clear()
+            except Exception:
+                pass
             st['doc'] = None
             st['rendered_img'] = None
             st['fallback_img'] = None
@@ -424,6 +458,7 @@ class CadViewerMixin:
                             monochrome=mono,
                             show_text=show_txt,
                             fast_lod=fast_lod,
+                            cancel_check=lambda t=tok: st['closed'] or t != st['render_token'],
                         )
                 except Exception:
                     img = None
@@ -1050,12 +1085,18 @@ class CadViewerMixin:
                 _show_instant_zoom_preview()
             else:
                 st['fallback_zoom'] = max(0.3, min(6.0, st['fallback_zoom'] * factor))
-            if st['wheel_job']:
-                try:
-                    win.after_cancel(st['wheel_job'])
-                except tk.TclError:
-                    pass
-            st['wheel_job'] = win.after(55, _render_scene)
+            for jk in ('wheel_job', 'hq_job'):
+                if st[jk]:
+                    try:
+                        win.after_cancel(st[jk])
+                    except tk.TclError:
+                        pass
+                    st[jk] = None
+            if _active_layout() is not None:
+                st['wheel_job'] = win.after(45, lambda: _render_scene(fast_lod=True))
+                st['hq_job'] = win.after(190, lambda: _render_scene(fast_lod=False))
+            else:
+                st['wheel_job'] = win.after(45, _render_scene)
             return 'break'
 
         def _on_configure(_e):
@@ -1152,13 +1193,20 @@ class CadViewerMixin:
             mode_var.set(tr('جارٍ تحميل اللوحة الهندسية...'))
             win.after(20, _show_viewer_loading)
 
-            def _run_zero_gil_prep():
+            def _run_zero_gil_prep(target_p):
                 if getattr(sys, 'frozen', False):
-                    cmd = [sys.executable, '--prepare-cad-geom', str(p)]
+                    cmd = [sys.executable, '--prepare-cad-geom', str(target_p)]
                 else:
                     main_py = Path(__file__).resolve().parent / 'main.py'
-                    cmd = [sys.executable, str(main_py), '--prepare-cad-geom', str(p)]
+                    cmd = [sys.executable, str(main_py), '--prepare-cad-geom', str(target_p)]
                 flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+                try:
+                    import system_profile as sp
+                    pol = sp.compute_resource_policy()
+                    if pol.get('on_battery') or pol.get('low_headroom'):
+                        flags |= int(pol.get('bg_priority_class', 0x00004000))
+                except Exception:
+                    pass
                 proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
                 st['prep_proc'] = proc
                 try:
@@ -1180,16 +1228,21 @@ class CadViewerMixin:
                 need_banner = False
                 err_reason = ''
                 cancel_fn = lambda: st['closed']
+                huge_inproc_guard = 15 * 1024 * 1024
                 if ext == '.dxf':
                     try:
+                        fsize = p.stat().st_size
                         gpath = ce._geom_cache_path(p)
-                        if not (gpath and gpath.is_file()) and p.stat().st_size > 250_000:
-                            _run_zero_gil_prep()
+                        if not (gpath and gpath.is_file()) and fsize > 250_000:
+                            _run_zero_gil_prep(p)
                         if st['closed']:
                             return
-                        inc_ps = p.stat().st_size <= 45 * 1024 * 1024
-                        doc = ce.load_cad_document(p, source_kind='dxf', include_paperspace=inc_ps, cancel_check=cancel_fn)
-                        note = tr('وضع الرسم الهندسي الكامل (DXF)')
+                        if fsize > huge_inproc_guard and not (gpath and gpath.is_file()):
+                            note = tr('تعذر تجهيز اللوحة الضخمة ضمن حدود الذاكرة المتاحة')
+                        else:
+                            inc_ps = fsize <= 45 * 1024 * 1024
+                            doc = ce.load_cad_document(p, source_kind='dxf', include_paperspace=inc_ps, cancel_check=cancel_fn)
+                            note = tr('وضع الرسم الهندسي الكامل (DXF)')
                     except Exception as err:
                         note = f'DXF Error: {str(err)[:60]}'
                 else:  # .dwg
@@ -1207,17 +1260,21 @@ class CadViewerMixin:
                     if st['closed']:
                         return
                     if dxf_path:
+                        dxf_size = dxf_path.stat().st_size
                         gpath = ce._geom_cache_path(dxf_path)
-                        if not (gpath and gpath.is_file()) and dxf_path.stat().st_size > 250_000:
-                            _run_zero_gil_prep()
+                        if not (gpath and gpath.is_file()) and dxf_size > 250_000:
+                            _run_zero_gil_prep(dxf_path)
                         if st['closed']:
                             return
-                        try:
-                            inc_ps = dxf_path.stat().st_size <= 45 * 1024 * 1024
-                            doc = ce.load_cad_document(dxf_path, source_kind='dwg_dxf', converter_kind=conv_kind, include_paperspace=inc_ps, cancel_check=cancel_fn)
-                            note = f"{tr('وضع الرسم الهندسي الكامل')} ({conv_kind.upper()})"
-                        except Exception as err:
-                            note = str(err)[:60]
+                        if dxf_size > huge_inproc_guard and not (gpath and gpath.is_file()):
+                            err_reason = tr('اللوحة ضخمة جدًا وتعذر تجهيز كاشها ضمن حدود الذاكرة')
+                        else:
+                            try:
+                                inc_ps = dxf_size <= 45 * 1024 * 1024
+                                doc = ce.load_cad_document(dxf_path, source_kind='dwg_dxf', converter_kind=conv_kind, include_paperspace=inc_ps, cancel_check=cancel_fn)
+                                note = f"{tr('وضع الرسم الهندسي الكامل')} ({conv_kind.upper()})"
+                            except Exception as err:
+                                note = str(err)[:60]
                     if doc is None and not st['closed']:
                         need_banner = True
                         if hasattr(self, '_extract_dwg_thumbnail'):

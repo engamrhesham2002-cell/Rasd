@@ -154,7 +154,21 @@ class QuickPaletteMixin:
             except OSError:
                 pass
 
-        # 4) Google Calendar & Google Keep
+        # 4) شريط الإشارات (Bookmarks)
+        if hasattr(self, '_bookmarks_query'):
+            try:
+                for bm in self._bookmarks_query()[:12]:
+                    ico = '🌐' if bm['kind'] == 'link' else '🚀'
+                    items.append((
+                        'إشارات',
+                        f"{ico}  {bm['title']}",
+                        f"bookmark {bm['title']} {bm['path']} اشاره برنامج موقع",
+                        lambda k=bm['kind'], p=bm['path']: self._launch_bookmark(k, p),
+                    ))
+            except Exception:
+                pass
+
+        # 5) Google Calendar & Google Keep
         if cfg.get('show_google', True):
             items.append((
                 'Google',
@@ -270,6 +284,14 @@ class QuickPaletteMixin:
                     'export تصدير مشروع',
                     self._export_current_project,
                 ))
+
+        if cfg.get('show_view', True) and hasattr(self, 'toggle_bookmarks_bar'):
+            items.append((
+                'العرض',
+                '★  إظهار / إخفاء شريط الإشارات (Ctrl+Shift+B)',
+                'bookmarks bar toggle شريط اشارات برامج مواقع',
+                self.toggle_bookmarks_bar,
+            ))
 
         # 6) اختصارات العرض
         if cfg.get('show_view', True) and cur_proj and getattr(self, 'root', None):

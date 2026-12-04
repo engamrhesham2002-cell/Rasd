@@ -1,4 +1,5 @@
 # Rasd - محرك قراءة وتحويل ورسم لوحات AutoCAD (DXF / DWG) عالي الدقة والسرعة
+import gc
 import hashlib
 import math
 import os
@@ -26,7 +27,7 @@ except Exception:
     _bidi_get_display = None
 
 APP_SETTING_CAD_CONVERTER = 'cad_converter_path'
-CAD_GEOM_CACHE_VERSION = 'cad_geom_v6'
+CAD_GEOM_CACHE_VERSION = 'cad_geom_v7'
 CAD_DXF_CACHE_VERSION = 'cad_dxf_v2'
 MAX_INSERT_DEPTH = 8
 _ARABIC_RE = re.compile(r'[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]')
@@ -53,21 +54,67 @@ class CadBlockDef:
     primary_rgb: tuple = (220, 230, 240)
 
 
+class _PackedPrimitivesView:
+    """واجهة خفيفة متوافقة مع قائمة الكيانات بدون الاحتفاظ بملايين كائنات بايثون ومصفوفات numpy منفصلة في الرام."""
+    __slots__ = ('_verts', '_offsets', '_bboxes', '_lids', '_rgbs', '_solid', '_layer_names')
+
+    def __init__(self, verts, offsets, bboxes, lids, rgbs, solid, layer_names):
+        self._verts = verts
+        self._offsets = offsets
+        self._bboxes = bboxes
+        self._lids = lids
+        self._rgbs = rgbs
+        self._solid = solid
+        self._layer_names = layer_names
+
+    def __len__(self):
+        return max(0, len(self._offsets) - 1) if self._offsets is not None else 0
+
+    def __bool__(self):
+        return len(self) > 0
+
+    def __getitem__(self, idx):
+        if isinstance(idx, slice):
+            return [self[i] for i in range(*idx.indices(len(self)))]
+        n = len(self)
+        if idx < 0:
+            idx += n
+        if idx < 0 or idx >= n:
+            raise IndexError(idx)
+        s = int(self._offsets[idx])
+        e = int(self._offsets[idx + 1])
+        arr = self._verts[s:e]
+        lid = int(self._lids[idx])
+        lyr = self._layer_names[lid] if 0 <= lid < len(self._layer_names) else '0'
+        c = self._rgbs[idx]
+        rgb = (int(c[0]), int(c[1]), int(c[2]))
+        bb = self._bboxes[idx]
+        bbox = (float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3]))
+        sol = bool(self._solid[idx])
+        return (lyr, rgb, arr, bbox, sol)
+
+    def __iter__(self):
+        for i in range(len(self)):
+            yield self[i]
+
+
 @dataclass
 class CadLayoutData:
     name: str
     layers: dict = field(default_factory=dict)       # layer_name -> {'name', 'color', 'on', 'count'}
-    primitives: list = field(default_factory=list)   # [(layer_name, rgb_tuple, arr_nx2_f32, bbox_4tuple, is_solid)]
+    primitives: list = field(default_factory=list)   # [(layer_name, rgb_tuple, arr_nx2_f32, bbox_4tuple, is_solid)] أو _PackedPrimitivesView
     instances: list = field(default_factory=list)    # [(ins_layer, ins_rgb, block_name, affine6_tuple, world_bbox_4tuple)]
     texts: list = field(default_factory=list)        # [(x, y, height, text, layer_name, rgb_tuple, rot_deg)]
     viewports: list = field(default_factory=list)    # Paper Space viewports -> [{'paper_bbox', 'model_bbox', 'frozen_layers'}]
     extents: tuple = (-100.0, -100.0, 100.0, 100.0)
     total_entities: int = 0
 
-    # فهارس NumPy سريعة للفرز والرسم الفوري (تُبنى تلقائيًا عبر _finalize_layout)
+    # فهارس ومخازن NumPy مضغوطة للفرز والرسم الفوري بأقل استهلاك للذاكرة (تُبنى تلقائيًا عبر _finalize_layout)
     _layer_names: list = field(default_factory=list, repr=False)
     _layer_index: dict = field(default_factory=dict, repr=False)
     _layer_rgbs: object = field(default=None, repr=False)
+    _prim_verts: object = field(default=None, repr=False)
+    _prim_offsets: object = field(default=None, repr=False)
     _prim_bboxes: object = field(default=None, repr=False)
     _prim_lids: object = field(default=None, repr=False)
     _prim_rgbs: object = field(default=None, repr=False)
@@ -892,16 +939,62 @@ def _finalize_layout(ldata, block_defs, model_layout=None):
     ldata._layer_index = lidx
     ldata._layer_rgbs = np.array([ldata.layers[n]['color'] for n in lnames], dtype=np.uint8)
 
-    if ldata.primitives:
-        ldata._prim_bboxes = np.array([p[3] for p in ldata.primitives], dtype=np.float32)
-        ldata._prim_lids = np.array([lidx.get(p[0], 0) for p in ldata.primitives], dtype=np.int32)
-        ldata._prim_rgbs = np.array([p[1] for p in ldata.primitives], dtype=np.uint8)
-        ldata._prim_solid = np.array([bool(p[4]) if len(p) > 4 else False for p in ldata.primitives], dtype=bool)
+    if ldata._prim_verts is not None and ldata._prim_offsets is not None:
+        if not isinstance(ldata.primitives, _PackedPrimitivesView):
+            ldata.primitives = _PackedPrimitivesView(
+                ldata._prim_verts, ldata._prim_offsets,
+                ldata._prim_bboxes, ldata._prim_lids, ldata._prim_rgbs, ldata._prim_solid,
+                lnames,
+            )
+        else:
+            ldata.primitives._layer_names = lnames
+    elif ldata.primitives:
+        raw_prims = ldata.primitives
+        ldata.primitives = []
+        n_prims = len(raw_prims)
+        bboxes = np.empty((n_prims, 4), dtype=np.float32)
+        lids = np.empty((n_prims,), dtype=np.int32)
+        rgbs = np.empty((n_prims, 3), dtype=np.uint8)
+        solid = np.empty((n_prims,), dtype=bool)
+        offsets = np.empty((n_prims + 1,), dtype=np.int64)
+        offsets[0] = 0
+        cur = 0
+        for i, p in enumerate(raw_prims):
+            lids[i] = lidx.get(p[0], 0)
+            rgbs[i] = p[1]
+            cur += len(p[2])
+            offsets[i + 1] = cur
+            bboxes[i] = p[3]
+            solid[i] = bool(p[4]) if len(p) > 4 else False
+        verts = np.empty((cur, 2), dtype=np.float32)
+        for i, p in enumerate(raw_prims):
+            s = int(offsets[i])
+            e = int(offsets[i + 1])
+            if e > s:
+                verts[s:e] = p[2]
+        raw_prims.clear()
+        del raw_prims
+        if offsets[-1] <= 0x7FFFFFFF:
+            offsets = offsets.astype(np.int32, copy=False)
+        ldata._prim_verts = verts
+        ldata._prim_offsets = offsets
+        ldata._prim_bboxes = bboxes
+        ldata._prim_lids = lids
+        ldata._prim_rgbs = rgbs
+        ldata._prim_solid = solid
+        ldata.primitives = _PackedPrimitivesView(verts, offsets, bboxes, lids, rgbs, solid, lnames)
     else:
+        ldata._prim_verts = np.zeros((0, 2), dtype=np.float32)
+        ldata._prim_offsets = np.zeros((1,), dtype=np.int32)
         ldata._prim_bboxes = np.zeros((0, 4), dtype=np.float32)
         ldata._prim_lids = np.zeros((0,), dtype=np.int32)
         ldata._prim_rgbs = np.zeros((0, 3), dtype=np.uint8)
         ldata._prim_solid = np.zeros((0,), dtype=bool)
+        ldata.primitives = _PackedPrimitivesView(
+            ldata._prim_verts, ldata._prim_offsets,
+            ldata._prim_bboxes, ldata._prim_lids, ldata._prim_rgbs, ldata._prim_solid,
+            lnames,
+        )
 
     if ldata.instances:
         ldata._inst_bboxes = np.array([ins[4] for ins in ldata.instances], dtype=np.float32)
@@ -1356,16 +1449,6 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
         if is_ps and not primitives and not instances and not texts and not viewports:
             continue
 
-        # حساب الحدود من الطبقات المرئية افتراضيًا أولًا (لتجاهل الطبقات المجمّدة أو المخفية أو Defpoints)
-        vis_names = {k for k, v in layers_dict.items() if v.get('on', True)}
-        vis_prims = [pr for pr in primitives if pr[0] in vis_names]
-        vis_insts = [ins for ins in instances if ins[0] in vis_names]
-        vis_texts = [tx for tx in texts if tx[4] in vis_names]
-        if vis_prims or vis_insts or vis_texts:
-            extents = compute_extents(vis_prims, vis_texts, vis_insts)
-        else:
-            extents = compute_extents(primitives, texts, instances)
-
         # في المستندات البسيطة نحذف الطبقات الفارغة تمامًا من العرض لتبقى القائمة نظيفة ومفيدة،
         # مع الإبقاء على أي طبقة تحتوي عناصر
         active_layers_dict = {k: v for k, v in layers_dict.items() if v['count'] > 0}
@@ -1382,9 +1465,15 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
             instances=instances,
             texts=texts,
             viewports=viewports,
-            extents=extents,
+            extents=(-100.0, -100.0, 100.0, 100.0),
             total_entities=total_ents,
         )
+        # ضغط الكيانات فورًا في مصفوفات NumPy متجاورة لتحرير ملايين كائنات بايثون قبل حساب الحدود والانتقال للتخطيط التالي
+        _finalize_layout(ldata, block_defs, model_layout=None)
+        del primitives
+        vis_names = {k for k, v in active_layers_dict.items() if v.get('on', True)}
+        has_vis_ents = any(active_layers_dict[k]['count'] > 0 for k in vis_names if k in active_layers_dict)
+        ldata.extents = compute_visible_extents(ldata, vis_names if has_vis_ents else None, _use_shortcut=False)
         layouts[lname] = ldata
         layout_order.append(lname)
         for k, v in active_layers_dict.items():
@@ -1396,8 +1485,16 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
     if not layout_order:
         layouts['Model'] = CadLayoutData(name='Model')
         layout_order = ['Model']
+        _finalize_layout(layouts['Model'], block_defs, model_layout=None)
 
     clean_block_defs = {k: v for k, v in block_defs.items() if v is not None}
+    # تحرير شجرة ezdxf والكاش الخام بالكامل من الرام قبل حفظ الكاش الثنائي على القرص
+    raw_block_cache.clear()
+    total_cost_memo.clear()
+    block_defs.clear()
+    doc = None
+    gc.collect()
+
     cad_doc = CadDocument(
         path=str(p),
         source_kind=source_kind,
@@ -1407,6 +1504,11 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
         layers=all_layers,
         block_defs=clean_block_defs,
     )
+
+    model_ly = cad_doc.layouts.get('Model')
+    for lname, ldata in cad_doc.layouts.items():
+        ldata._block_defs_ref = clean_block_defs
+        ldata._model_layout_ref = (model_ly if lname != 'Model' else None)
 
     # حفظ كاش ثنائي سريع للملفات المتوسطة والضخمة لتسريع الفتح التالي إلى جزء من الثانية (كتابة ذرية آمنة)
     if cache_file:
@@ -1421,10 +1523,6 @@ def load_cad_document(path, source_kind='dxf', converter_kind='', use_cache=True
                 tmp_pkl.unlink(missing_ok=True)
             except OSError:
                 pass
-
-    model_ly = cad_doc.layouts.get('Model')
-    for lname, ldata in cad_doc.layouts.items():
-        _finalize_layout(ldata, clean_block_defs, model_layout=(model_ly if lname != 'Model' else None))
 
     return cad_doc
 
@@ -1509,29 +1607,107 @@ def fit_zoom_and_center(extents, width, height, padding=0.90):
     return (cx, cy), max(1e-9, float(zoom))
 
 
-def compute_visible_extents(layout_data, visible_layers=None):
-    """يحسب حدود العناصر الظاهرة حاليًا حسب الطبقات المفعّلة لدعم ملاءمة الطبقة المعزولة."""
+def _compute_extents_from_boxes(boxes_arr, weights_arr):
+    if len(boxes_arr) == 0:
+        return (-100.0, -100.0, 100.0, 100.0)
+    arr = np.asarray(boxes_arr, dtype=np.float64)
+    if len(arr) >= 20:
+        w = np.asarray(weights_arr, dtype=np.float64)
+        cx = (arr[:, 0] + arr[:, 2]) * 0.5
+        cy = (arr[:, 1] + arr[:, 3]) * 0.5
+
+        order_x = np.argsort(cx)
+        cum_x = np.cumsum(w[order_x])
+        total_w = cum_x[-1]
+        med_x = cx[order_x[np.searchsorted(cum_x, total_w * 0.5)]]
+        q02_x = arr[order_x[np.searchsorted(cum_x, total_w * 0.02)], 0]
+        q98_x = arr[order_x[np.searchsorted(cum_x, total_w * 0.98)], 2]
+
+        order_y = np.argsort(cy)
+        cum_y = np.cumsum(w[order_y])
+        med_y = cy[order_y[np.searchsorted(cum_y, total_w * 0.5)]]
+        q02_y = arr[order_y[np.searchsorted(cum_y, total_w * 0.02)], 1]
+        q98_y = arr[order_y[np.searchsorted(cum_y, total_w * 0.98)], 3]
+
+        core_span = max(10.0, max(q98_x - q02_x, q98_y - q02_y))
+        raw_span = max(float(arr[:, 2].max() - arr[:, 0].min()), float(arr[:, 3].max() - arr[:, 1].min()))
+
+        if raw_span > core_span * 6.0:
+            margin = core_span * 2.5
+            keep = (
+                (arr[:, 2] >= min(q02_x, med_x) - margin)
+                & (arr[:, 0] <= max(q98_x, med_x) + margin)
+                & (arr[:, 3] >= min(q02_y, med_y) - margin)
+                & (arr[:, 1] <= max(q98_y, med_y) + margin)
+            )
+            if np.any(keep):
+                arr = arr[keep]
+
+    minx = float(arr[:, 0].min())
+    miny = float(arr[:, 1].min())
+    maxx = float(arr[:, 2].max())
+    maxy = float(arr[:, 3].max())
+    if maxx - minx < 1e-6:
+        minx -= 5.0
+        maxx += 5.0
+    if maxy - miny < 1e-6:
+        miny -= 5.0
+        maxy += 5.0
+    return (minx, miny, maxx, maxy)
+
+
+def compute_visible_extents(layout_data, visible_layers=None, _use_shortcut=True):
+    """يحسب حدود العناصر الظاهرة حاليًا حسب الطبقات المفعّلة عبر NumPy بدون تخصيص قوائم ضخمة."""
     if layout_data is None:
         return (-100.0, -100.0, 100.0, 100.0)
+    if _use_shortcut:
+        if visible_layers is None:
+            return layout_data.extents
+        default_on = {k for k, v in layout_data.layers.items() if v.get('on', True)} or set(layout_data.layers.keys())
+        if visible_layers == default_on or not visible_layers:
+            return layout_data.extents
+    if layout_data._prim_bboxes is None:
+        _finalize_layout(layout_data, layout_data._block_defs_ref or {})
+
     if visible_layers is None:
+        vis_mask = np.ones((max(1, len(layout_data._layer_names)),), dtype=bool)
+    else:
+        vis_mask = np.array([n in visible_layers for n in layout_data._layer_names], dtype=bool)
+    if len(vis_mask) == 0:
         return layout_data.extents
-    default_on = {k for k, v in layout_data.layers.items() if v.get('on', True)} or set(layout_data.layers.keys())
-    if visible_layers == default_on:
+
+    box_parts = []
+    w_parts = []
+    p_bb = layout_data._prim_bboxes
+    if len(p_bb) > 0:
+        pmask = vis_mask[layout_data._prim_lids]
+        if np.any(pmask):
+            sel_p = p_bb[pmask]
+            box_parts.append(sel_p)
+            w_parts.append(np.ones((len(sel_p),), dtype=np.float64))
+
+    i_bb = layout_data._inst_bboxes
+    if len(i_bb) > 0:
+        imask = vis_mask[layout_data._inst_lids] & vis_mask[layout_data._inst_eff_lids]
+        if np.any(imask):
+            sel_i = i_bb[imask]
+            box_parts.append(sel_i)
+            w_parts.append(np.full((len(sel_i),), 3.0, dtype=np.float64))
+
+    if not box_parts and layout_data._text_xy is not None and len(layout_data._text_xy) > 0:
+        tmask = vis_mask[layout_data._text_lids]
+        if np.any(tmask):
+            txy = layout_data._text_xy[tmask]
+            tth = layout_data._text_th[tmask]
+            tbb = np.column_stack((txy[:, 0], txy[:, 1], txy[:, 0] + tth * 2.0, txy[:, 1] + tth))
+            box_parts.append(tbb)
+            w_parts.append(np.ones((len(tbb),), dtype=np.float64))
+
+    if not box_parts:
         return layout_data.extents
-    if not visible_layers:
-        return layout_data.extents
-    vis_prims = [pr for pr in layout_data.primitives if pr[0] in visible_layers]
-    vis_insts = [
-        ins for ins in layout_data.instances
-        if ins[0] in visible_layers and (
-            ins[2] not in layout_data._block_defs_ref
-            or (ins[0] if layout_data._block_defs_ref[ins[2]].primary_layer == '0' else layout_data._block_defs_ref[ins[2]].primary_layer) in visible_layers
-        )
-    ]
-    vis_texts = [tx for tx in layout_data.texts if tx[4] in visible_layers]
-    if not vis_prims and not vis_insts and not vis_texts:
-        return layout_data.extents
-    return compute_extents(vis_prims, vis_texts, vis_insts)
+    all_boxes = np.vstack(box_parts) if len(box_parts) > 1 else box_parts[0]
+    all_weights = np.concatenate(w_parts) if len(w_parts) > 1 else w_parts[0]
+    return _compute_extents_from_boxes(all_boxes, all_weights)
 
 
 def render_cad_viewport(
@@ -1546,6 +1722,7 @@ def render_cad_viewport(
     show_text=True,
     fast_lod=False,
     _allow_viewports=True,
+    cancel_check=None,
 ):
     """يرسم الجزء الظاهر من اللوحة بدقة وسرعة عالية عبر فرز NumPy ودعم البلوكات والـ Viewports."""
     w = max(64, int(width))
@@ -1611,8 +1788,11 @@ def render_cad_viewport(
             sub_im = render_cad_viewport(
                 model_ly, vw, vh, (mcx, mcy), m_scale,
                 visible_layers=m_vis, bg_mode=bg_mode, monochrome=monochrome,
-                show_text=show_text, _allow_viewports=False,
+                show_text=show_text, fast_lod=fast_lod, _allow_viewports=False,
+                cancel_check=cancel_check,
             )
+            if sub_im is None:
+                return None
             base_im_vp.paste(sub_im, (cx0, cy0))
             pasted_any = True
         if pasted_any:
@@ -1687,41 +1867,92 @@ def render_cad_viewport(
                         canvas_np[m2y + 1, m2x + 1] = c2
             full_inst_indices = ivis_idx[~small_sel]
 
+    if cancel_check and cancel_check():
+        return None
+
     im = Image.fromarray(canvas_np, 'RGB')
+    del canvas_np
 
     # 4) رسم المساحات المسمطة (Solid Fills) بشفافية خفيفة تحت الخطوط
+    p_verts = layout_data._prim_verts
+    p_offsets = layout_data._prim_offsets
+    p_rgbs = layout_data._prim_rgbs
     prims = layout_data.primitives
     if len(draw_solid_indices) > 0:
         im_rgba = im.convert('RGBA')
         fill_ov = Image.new('RGBA', (w, h), (0, 0, 0, 0))
         df = ImageDraw.Draw(fill_ov)
-        for idx in draw_solid_indices.tolist():
-            _lyr, rgb, arr, _bb, _sol = prims[idx]
+        sol_cols = _adapt_colors_array(p_rgbs[draw_solid_indices], bg_mode, monochrome).tolist()
+        for k_i, idx in enumerate(draw_solid_indices.tolist()):
+            if cancel_check and (k_i & 511) == 0 and cancel_check():
+                return None
+            if p_verts is not None and p_offsets is not None:
+                arr = p_verts[int(p_offsets[idx]):int(p_offsets[idx + 1])]
+            else:
+                arr = prims[idx][2]
             if len(arr) < 3:
                 continue
-            col = _adapt_color(rgb, bg_mode=bg_mode, monochrome=monochrome)
+            col = sol_cols[k_i]
             sx = (arr[:, 0] - cx) * z + hw
             sy = hh - (arr[:, 1] - cy) * z
-            pts = list(zip(sx.tolist(), sy.tolist()))
-            df.polygon(pts, fill=(col[0], col[1], col[2], 95))
+            df.polygon(list(zip(sx.tolist(), sy.tolist())), fill=(col[0], col[1], col[2], 95))
         im = Image.alpha_composite(im_rgba, fill_ov).convert('RGB')
+        del im_rgba, fill_ov
 
     d = ImageDraw.Draw(im)
 
-    # 5) رسم الخطوط والأقواس والمنحنيات الظاهرة مع تبسيط ذكي للمضلعات الصغيرة جدًا وتحويل سريع بدون zip
+    # 5) رسم الخطوط والأقواس والمنحنيات الظاهرة مع مسار NumPy متجهي للخطوط الثنائية بدون تخصيص كائنات لكل خط
     if draw_line_indices:
         line_idx_arr, line_spans = draw_line_indices
         decimate_thr = 7.0 if fast_lod else 4.0
-        for idx, sp_px in zip(line_idx_arr.tolist(), line_spans.tolist()):
-            _lyr, rgb, arr, _bb, _sol = prims[idx]
-            col = _adapt_color(rgb, bg_mode=bg_mode, monochrome=monochrome)
-            if sp_px < decimate_thr and len(arr) > 4:
-                arr = arr[::max(1, len(arr) // 3)]
-            n_pts = len(arr)
-            buf = np.empty((n_pts, 2), dtype=np.float32)
-            buf[:, 0] = (arr[:, 0] - cx) * z + hw
-            buf[:, 1] = hh - (arr[:, 1] - cy) * z
-            d.line(buf.ravel().tolist(), fill=col, width=1)
+        adapted_cols = _adapt_colors_array(p_rgbs[line_idx_arr], bg_mode, monochrome)
+
+        if p_verts is not None and p_offsets is not None:
+            lens = p_offsets[line_idx_arr + 1] - p_offsets[line_idx_arr]
+            seg_mask = (lens == 2)
+            if np.any(seg_mask):
+                seg_ids = line_idx_arr[seg_mask]
+                starts = p_offsets[seg_ids]
+                p0 = p_verts[starts]
+                p1 = p_verts[starts + 1]
+                coords = np.empty((len(seg_ids), 4), dtype=np.float32)
+                coords[:, 0] = (p0[:, 0] - cx) * z + hw
+                coords[:, 1] = hh - (p0[:, 1] - cy) * z
+                coords[:, 2] = (p1[:, 0] - cx) * z + hw
+                coords[:, 3] = hh - (p1[:, 1] - cy) * z
+                seg_cols = adapted_cols[seg_mask].tolist()
+                for k_i, (xy, col) in enumerate(zip(coords.tolist(), seg_cols)):
+                    if cancel_check and (k_i & 4095) == 0 and cancel_check():
+                        return None
+                    d.line(xy, fill=(col[0], col[1], col[2]), width=1)
+                del coords, p0, p1
+
+            poly_mask = ~seg_mask
+            if np.any(poly_mask):
+                poly_ids = line_idx_arr[poly_mask]
+                poly_spans = line_spans[poly_mask]
+                poly_cols = adapted_cols[poly_mask].tolist()
+                for k_i, (idx, sp_px, col) in enumerate(zip(poly_ids.tolist(), poly_spans.tolist(), poly_cols)):
+                    if cancel_check and (k_i & 2047) == 0 and cancel_check():
+                        return None
+                    arr = p_verts[int(p_offsets[idx]):int(p_offsets[idx + 1])]
+                    if sp_px < decimate_thr and len(arr) > 4:
+                        arr = arr[::max(1, len(arr) // 3)]
+                    buf = np.empty((len(arr), 2), dtype=np.float32)
+                    buf[:, 0] = (arr[:, 0] - cx) * z + hw
+                    buf[:, 1] = hh - (arr[:, 1] - cy) * z
+                    d.line(buf.ravel().tolist(), fill=(col[0], col[1], col[2]), width=1)
+        else:
+            for k_i, (idx, sp_px, col) in enumerate(zip(line_idx_arr.tolist(), line_spans.tolist(), adapted_cols.tolist())):
+                if cancel_check and (k_i & 2047) == 0 and cancel_check():
+                    return None
+                arr = prims[idx][2]
+                if sp_px < decimate_thr and len(arr) > 4:
+                    arr = arr[::max(1, len(arr) // 3)]
+                buf = np.empty((len(arr), 2), dtype=np.float32)
+                buf[:, 0] = (arr[:, 0] - cx) * z + hw
+                buf[:, 1] = hh - (arr[:, 1] - cy) * z
+                d.line(buf.ravel().tolist(), fill=(col[0], col[1], col[2]), width=1)
 
     # 6) رسم البلوكات المكبّرة مع اختيار مستوى التفاصيل المناسب (LOD للأحجام 3..42px، كامل التفاصيل لـ >42px)
     inst_texts_to_draw = []
@@ -1731,7 +1962,10 @@ def render_cad_viewport(
         ibb_full = i_bb[full_inst_indices]
         full_spans = np.maximum(ibb_full[:, 2] - ibb_full[:, 0], ibb_full[:, 3] - ibb_full[:, 1]) * z
         lod_switch_px = 64.0 if fast_lod else 42.0
-        for idx, sp_px in zip(full_inst_indices.tolist(), full_spans.tolist()):
+        col_cache = {}
+        for k_i, (idx, sp_px) in enumerate(zip(full_inst_indices.tolist(), full_spans.tolist())):
+            if cancel_check and (k_i & 511) == 0 and cancel_check():
+                return None
             ins_lyr, ins_rgb, bname, aff, _wbb = insts[idx]
             bdef = bdefs.get(bname)
             if bdef is None:
@@ -1742,8 +1976,12 @@ def render_cad_viewport(
                 eff_l = ins_lyr if s_lyr == '0' else s_lyr
                 if visible_layers is not None and eff_l not in visible_layers:
                     continue
-                col_raw = _resolve_color(s_cm, s_rgb, eff_l, layout_data.layers, parent_rgb=ins_rgb)
-                col = _adapt_color(col_raw, bg_mode=bg_mode, monochrome=monochrome)
+                ck = (s_cm, s_rgb, eff_l, ins_rgb)
+                col = col_cache.get(ck)
+                if col is None:
+                    col_raw = _resolve_color(s_cm, s_rgb, eff_l, layout_data.layers, parent_rgb=ins_rgb)
+                    col = _adapt_color(col_raw, bg_mode=bg_mode, monochrome=monochrome)
+                    col_cache[ck] = col
                 x = s_arr[:, 0]
                 y = s_arr[:, 1]
                 buf = np.empty((len(s_arr), 2), dtype=np.float32)
@@ -1781,7 +2019,9 @@ def render_cad_viewport(
                 l_texts = layout_data.texts
                 vis_texts = [l_texts[i] for i in t_indices.tolist()]
         all_texts_iter = vis_texts + inst_texts_to_draw if inst_texts_to_draw else vis_texts
-        for item in all_texts_iter:
+        for k_i, item in enumerate(all_texts_iter):
+            if cancel_check and (k_i & 511) == 0 and cancel_check():
+                return None
             tx, ty, th, text_val, lyr, rgb = item[:6]
             rot_deg = item[6] if len(item) > 6 else 0.0
             px_h = int(round(th * z))
@@ -2284,3 +2524,65 @@ def render_cad_ultra_hd_image(
             visible_layers=visible_layers, bg_mode=bg_mode,
             monochrome=monochrome, show_text=show_text,
         )
+
+
+def prune_cad_cache(max_dxf_mb=1200, max_geom_mb=800, max_png_mb=300, max_age_days=21):
+    """ينظف كاش لوحات CAD تلقائيًا عند تجاوز الحد الأقصى للمساحة أو العمر لمنع امتلاء القرص."""
+    import time as _time
+    cache_root = LOG / '.preview_cache'
+    if not cache_root.is_dir():
+        return 0
+    now = _time.time()
+    max_age_s = max(1.0, float(max_age_days)) * 86400.0
+    targets = [
+        (cache_root / 'cad_dxf', max_dxf_mb * 1024 * 1024, ('.dxf',)),
+        (cache_root / 'cad_geom', max_geom_mb * 1024 * 1024, ('.pkl',)),
+        (cache_root, max_png_mb * 1024 * 1024, ('.png',)),
+    ]
+    removed = 0
+    for folder, cap_bytes, exts in targets:
+        if not folder.is_dir():
+            continue
+        entries = []
+        total_bytes = 0
+        try:
+            for item in folder.iterdir():
+                if not item.is_file():
+                    continue
+                if item.name.endswith('.part') or '.part.' in item.name:
+                    try:
+                        if (now - item.stat().st_mtime) > 3600:
+                            item.unlink(missing_ok=True)
+                            removed += 1
+                    except OSError:
+                        pass
+                    continue
+                if item.suffix.lower() not in exts:
+                    continue
+                try:
+                    st = item.stat()
+                except OSError:
+                    continue
+                if (now - st.st_mtime) > max_age_s:
+                    try:
+                        item.unlink(missing_ok=True)
+                        removed += 1
+                    except OSError:
+                        pass
+                    continue
+                total_bytes += st.st_size
+                entries.append((st.st_mtime, st.st_size, item))
+        except OSError:
+            continue
+        if total_bytes > cap_bytes:
+            entries.sort(key=lambda x: x[0])  # الأقدم أولًا
+            for _mt, sz, item in entries:
+                if total_bytes <= int(cap_bytes * 0.85):
+                    break
+                try:
+                    item.unlink(missing_ok=True)
+                    total_bytes -= sz
+                    removed += 1
+                except OSError:
+                    pass
+    return removed

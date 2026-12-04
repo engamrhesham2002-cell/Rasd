@@ -31,10 +31,75 @@ class _SYSTEM_POWER_STATUS(ctypes.Structure):
 
 
 _CACHE = {'ts': 0.0, 'snap': None}
+_CPU_PREV = {'idle': None, 'kernel': None, 'user': None, 'pct': 0}
+
+
+class _LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [
+        ('cbSize', ctypes.c_uint),
+        ('dwTime', ctypes.c_ulong),
+    ]
+
+
+class _FILETIME(ctypes.Structure):
+    _fields_ = [
+        ('dwLowDateTime', ctypes.c_ulong),
+        ('dwHighDateTime', ctypes.c_ulong),
+    ]
+
+
+def _filetime_to_int(ft):
+    return (int(ft.dwHighDateTime) << 32) | int(ft.dwLowDateTime)
+
+
+def get_user_input_idle_seconds():
+    """يعيد عدد الثواني منذ آخر حركة ماوس أو لوحة مفاتيح على مستوى نظام ويندوز بالكامل."""
+    if os.name != 'nt':
+        return 999.0
+    try:
+        lii = _LASTINPUTINFO()
+        lii.cbSize = ctypes.sizeof(_LASTINPUTINFO)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
+            return 999.0
+        now_ms = int(ctypes.windll.kernel32.GetTickCount64()) & 0xFFFFFFFF
+        idle_ms = (now_ms - int(lii.dwTime)) & 0xFFFFFFFF
+        return max(0.0, idle_ms / 1000.0)
+    except Exception:
+        return 999.0
+
+
+def get_system_cpu_load_pct():
+    """يقيس نسبة استهلاك المعالج الكلية على ويندوز بأقل تكلفة ممكنة (بدون أي مكتبات خارجية)."""
+    if os.name != 'nt':
+        return 0
+    try:
+        idle_ft, kernel_ft, user_ft = _FILETIME(), _FILETIME(), _FILETIME()
+        if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle_ft), ctypes.byref(kernel_ft), ctypes.byref(user_ft)):
+            return int(_CPU_PREV.get('pct', 0))
+        idle = _filetime_to_int(idle_ft)
+        kernel = _filetime_to_int(kernel_ft)
+        user = _filetime_to_int(user_ft)
+        prev_idle = _CPU_PREV['idle']
+        prev_kernel = _CPU_PREV['kernel']
+        prev_user = _CPU_PREV['user']
+        _CPU_PREV['idle'] = idle
+        _CPU_PREV['kernel'] = kernel
+        _CPU_PREV['user'] = user
+        if prev_idle is None:
+            return 0
+        d_idle = max(0, idle - prev_idle)
+        d_total = max(0, (kernel - prev_kernel) + (user - prev_user))
+        if d_total <= 0:
+            return int(_CPU_PREV.get('pct', 0))
+        pct = max(0, min(100, int(round((1.0 - (d_idle / float(d_total))) * 100.0))))
+        _CPU_PREV['pct'] = pct
+        return pct
+    except Exception:
+        return int(_CPU_PREV.get('pct', 0))
 
 
 def get_system_snapshot(force=False):
-    """يعيد لقطة خفيفة لمواصفات الجهاز الحالية: الرامات المتاحة والكلية، الأنوية، وحالة البطارية/الشاحن."""
+    """يعيد لقطة خفيفة لمواصفات الجهاز الحالية: الرامات المتاحة والكلية، الأنوية، المعالج، وحالة البطارية/الشاحن."""
     now = time.monotonic()
     if not force and _CACHE['snap'] is not None and (now - _CACHE['ts']) < 4.0:
         return dict(_CACHE['snap'])
@@ -46,6 +111,7 @@ def get_system_snapshot(force=False):
     battery_pct = 100
     battery_saver = False
     cpu_count = max(1, int(os.cpu_count() or 2))
+    cpu_load_pct = get_system_cpu_load_pct()
 
     if os.name == 'nt':
         try:
@@ -76,6 +142,7 @@ def get_system_snapshot(force=False):
         'avail_ram_gb': avail_ram_gb,
         'mem_load_pct': mem_load_pct,
         'cpu_count': cpu_count,
+        'cpu_load_pct': cpu_load_pct,
         'on_battery': on_battery,
         'battery_pct': battery_pct,
         'battery_saver': battery_saver,
@@ -86,18 +153,20 @@ def get_system_snapshot(force=False):
 
 
 def compute_resource_policy(snap=None):
-    """يحسب سياسة تقسيم الموارد بين واجهة المستخدم والعمليات الخلفية حسب الرامات والبطارية."""
+    """يحسب سياسة تقسيم الموارد بين واجهة المستخدم والعمليات الخلفية حسب الرامات والمعالج والبطارية."""
     s = snap if snap is not None else get_system_snapshot()
     total_gb = float(s.get('total_ram_gb', 8.0))
     avail_gb = float(s.get('avail_ram_gb', 4.0))
     mem_load = int(s.get('mem_load_pct', 50))
     cpus = int(s.get('cpu_count', 2))
+    cpu_load = int(s.get('cpu_load_pct', 0))
     on_battery = bool(s.get('on_battery', False))
     bat_pct = int(s.get('battery_pct', 100))
     bat_saver = bool(s.get('battery_saver', False))
 
-    # ضغط ذاكرة مرتفع أو بطارية منخفضة جدًا -> إيقاف التحضير الخلفي مؤقتًا بالكامل لحماية سلاسة المستخدم
-    low_headroom = (avail_gb < 1.8) or (mem_load >= 88)
+    # ضغط ذاكرة مرتفع أو معالج مشغول أو بطارية منخفضة جدًا -> إيقاف التحضير الخلفي مؤقتًا بالكامل لحماية سلاسة المستخدم
+    low_headroom = (avail_gb < 2.2) or (mem_load >= 84)
+    cpu_busy = cpu_load >= 72
     critical_battery = on_battery and (bat_saver or bat_pct < 20)
 
     if total_gb <= 8.5 or cpus <= 4 or avail_gb < 2.8:
@@ -114,7 +183,7 @@ def compute_resource_policy(snap=None):
     else:
         mode = 'balanced'
 
-    if low_headroom or critical_battery:
+    if low_headroom or critical_battery or cpu_busy:
         prewarm_enabled = False
     else:
         prewarm_enabled = True
@@ -124,6 +193,7 @@ def compute_resource_policy(snap=None):
         prewarm_between_sleep_s = 6.0 if on_battery else 4.0
         prewarm_user_idle_s = 12.0 if on_battery else 10.0
         prewarm_cycle_sleep_s = 75.0 if on_battery else 60.0
+        user_idle_min_s = 8.0 if on_battery else 6.0
         bg_priority_class = 0x00000040  # IDLE_PRIORITY_CLASS
         cad_overscan_px = 96
         watch_debounce_s = 2.5
@@ -132,6 +202,7 @@ def compute_resource_policy(snap=None):
         prewarm_between_sleep_s = 2.5
         prewarm_user_idle_s = 8.0
         prewarm_cycle_sleep_s = 45.0
+        user_idle_min_s = 4.0
         bg_priority_class = 0x00004000  # BELOW_NORMAL_PRIORITY_CLASS
         cad_overscan_px = 160
         watch_debounce_s = 1.5
@@ -140,6 +211,7 @@ def compute_resource_policy(snap=None):
         prewarm_between_sleep_s = 1.5
         prewarm_user_idle_s = 6.0
         prewarm_cycle_sleep_s = 35.0
+        user_idle_min_s = 2.5
         bg_priority_class = 0x00004000  # BELOW_NORMAL_PRIORITY_CLASS
         cad_overscan_px = 200
         watch_debounce_s = 1.2
@@ -151,11 +223,13 @@ def compute_resource_policy(snap=None):
         'battery_pct': bat_pct,
         'battery_saver': bat_saver,
         'low_headroom': low_headroom,
+        'cpu_busy': cpu_busy,
         'prewarm_enabled': prewarm_enabled,
         'prewarm_max_bytes': prewarm_max_bytes,
         'prewarm_between_sleep_s': prewarm_between_sleep_s,
         'prewarm_user_idle_s': prewarm_user_idle_s,
         'prewarm_cycle_sleep_s': prewarm_cycle_sleep_s,
+        'user_idle_min_s': user_idle_min_s,
         'bg_priority_class': bg_priority_class,
         'cad_overscan_px': cad_overscan_px,
         'watch_debounce_s': watch_debounce_s,

@@ -347,9 +347,32 @@ class PreviewRenderMixin:
     setattr(self,proc_attr,None)
 
  def prewarm_cad_preview_file(self,p,stop_check=None):
-  """يُجهّز معاينة ملف CAD + كاش العارض التفاعلي في عملية خلفية منفصلة بأولوية منخفضة بدون تجميد الواجهة."""
+  """يُجهّز معاينة ملف CAD + كاش العارض التفاعلي في عملية خلفية منفصلة بأولوية منخفضة بدون تجميد الواجهة أو استنزاف الموارد."""
   p=Path(p)
   if not p.is_file():return False
+  ext=p.suffix.lower()
+  if ext not in ('.dwg','.dxf'):return False
+  try:
+   st=p.stat()
+   fsize=int(st.st_size)
+   mtime_ns=int(st.st_mtime_ns)
+  except OSError:
+   return False
+
+  # تجنب إعادة محاولة الملفات الفاشلة أو غير القابلة للتحويل في حلقة متكررة
+  cooldown=getattr(self,'_prewarm_cooldown',None)
+  if cooldown is None:
+   cooldown={}
+   self._prewarm_cooldown=cooldown
+  try:
+   ckey=os.path.normcase(str(p.resolve()))
+  except OSError:
+   ckey=os.path.normcase(str(p))
+  prev_cd=cooldown.get(ckey)
+  now_m=time.monotonic()
+  if prev_cd is not None and prev_cd[0]==mtime_ns and prev_cd[1]==fsize and now_m<prev_cd[2]:
+   return False
+
   try:
    import system_profile as sp
    policy=sp.compute_resource_policy()
@@ -358,37 +381,64 @@ class PreviewRenderMixin:
    max_bg_bytes=min(MAX_DWG_VECTOR_PREVIEW_BYTES,int(policy.get('prewarm_max_bytes',MAX_DWG_VECTOR_PREVIEW_BYTES)))
   except Exception:
    max_bg_bytes=MAX_DWG_VECTOR_PREVIEW_BYTES
+
   bg_mode=getattr(self,'cad_preview_bg','dark')
   cached=self._cad_cache_path(p,bg_mode)
-  try:
-   is_huge=p.suffix.lower()=='.dwg' and p.stat().st_size>max_bg_bytes
-  except OSError:
+  is_huge=fsize>max_bg_bytes
+  if ext=='.dxf' and is_huge:
    return False
+
   if cached and cached.is_file():
-   # اللوحات الضخمة (> 35 ميجا) نكتفي لها بكاش الصورة الفورية في الخلفية ولا نعيد تحويلها بـ AutoCAD تلقائيًا
-   if is_huge:
+   # اللوحات الضخمة نكتفي لها بكاش الصورة الفورية في الخلفية ولا نعيد تحويلها تلقائيًا
+   if is_huge or ext!='.dwg':
     return False
    # للملفات العادية/المتوسطة نتحقق أيضًا من وجود كاش العارض التفاعلي
    try:
-    if p.suffix.lower()!='.dwg':
-     return False
     import cad_engine as ce
     kind,_exe=ce.find_dwg_converter()
     if not kind:return False
-    st=p.stat()
     dxf_dir=LOG/'.preview_cache'/'cad_dxf'
-    k2=hashlib.sha1(f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|{kind}|{ce.CAD_DXF_CACHE_VERSION}'.encode('utf-8')).hexdigest()
+    k2=hashlib.sha1(f'{p.resolve()}|{mtime_ns}|{fsize}|{kind}|{ce.CAD_DXF_CACHE_VERSION}'.encode('utf-8')).hexdigest()
     dxf_c=dxf_dir/f'{k2}.dxf'
     if dxf_c.is_file():
      gpath=ce._geom_cache_path(dxf_c)
      if gpath and gpath.is_file():return False
    except Exception:
     return False
+
   if stop_check and stop_check():return False
+
+  # إذا كان DWG ضخمًا أو لم يتوفر محوّل DWG: نستخرج المصغرة المضمنة محليًا في <50ms بدون تشغيل عملية بايثون ثقيلة
+  if ext=='.dwg':
+   try:
+    import cad_engine as ce
+    kind,_exe=ce.find_dwg_converter()
+   except Exception:
+    kind=None
+   if is_huge or not kind:
+    if cached and cached.is_file():
+     return False
+    thumb=self._fast_dwg_thumbnail(p)
+    if thumb is not None and cached:
+     try:
+      caption=f'معاينة فورية للوحة ضخمة ({sizefmt(fsize)})' if is_huge else 'معاينة DWG مضمنة'
+      framed=self.frame_image(thumb,caption)
+      tmp_png=cached.with_name(f'{cached.name}.part.{os.getpid()}.{threading.get_ident()}.png')
+      framed.save(tmp_png,'PNG')
+      os.replace(tmp_png,cached)
+      return True
+     except Exception:
+      pass
+    cooldown[ckey]=(mtime_ns,fsize,time.monotonic()+1800.0)
+    return False
+
   try:
-   tout=25 if is_huge else 120
-   return self._spawn_cad_prewarm_subprocess(p,bg_mode=bg_mode,low_priority=True,timeout=tout,proc_attr='bg_prewarm_process',stop_check=stop_check)
+   ok=self._spawn_cad_prewarm_subprocess(p,bg_mode=bg_mode,low_priority=True,timeout=120,proc_attr='bg_prewarm_process',stop_check=stop_check)
+   if not ok:
+    cooldown[ckey]=(mtime_ns,fsize,time.monotonic()+900.0)
+   return ok
   except Exception:
+   cooldown[ckey]=(mtime_ns,fsize,time.monotonic()+900.0)
    return False
 
  def _cad_preview(self,p,token=None,meta=None,key=None,low_priority=False,stop_check=None):

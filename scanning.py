@@ -122,16 +122,26 @@ class ScanningMixin:
 
   def _worker():
    # انتظار هادئ بعد فتح البرنامج حتى يستقر الفهرس والواجهة
-   if self._prewarm_stop.wait(6.0):
+   if self._prewarm_stop.wait(8.0):
     return
+   last_other_projects_scan = 0.0
    while not self._prewarm_stop.is_set() and not self.watch_stop.is_set():
     try:
-     # نُعطي الأولوية الكاملة للمشروع المفتوح حاليًا ثم لبقية المشاريع في LOG
+     import system_profile as sp
+     policy = sp.compute_resource_policy()
+     if not policy.get('prewarm_enabled', True):
+      if self._prewarm_stop.wait(15.0) or self.watch_stop.is_set():
+       return
+      continue
+
+     # نُعطي الأولوية الكاملة للمشروع المفتوح حاليًا، وبقية المشاريع كل 5 دقائق فقط لتقليل استهلاك القرص
      roots = []
      cur_root = getattr(self, 'root', None)
      if cur_root and Path(cur_root).is_dir():
       roots.append(Path(cur_root))
-     if LOG.is_dir():
+     now_m = time.monotonic()
+     if (now_m - last_other_projects_scan) >= 300.0 and LOG.is_dir():
+      last_other_projects_scan = now_m
       for entry in sorted(LOG.iterdir(), key=lambda x: x.name.casefold()):
        if entry.is_dir() and not entry.name.startswith('.') and entry not in roots:
         roots.append(entry)
@@ -142,10 +152,18 @@ class ScanningMixin:
        return
       # نجمع ملفات CAD في المشروع ونرتّبها تنازليًا حسب الحجم (الأضخم أولًا)
       cad_candidates = []
+      walked_dirs = 0
       for dirpath, dirnames, filenames in os.walk(root_dir):
        dirnames[:] = [d for d in dirnames if not d.startswith('.')]
        if self._prewarm_stop.is_set() or self.watch_stop.is_set():
         return
+       walked_dirs += 1
+       if (walked_dirs & 15) == 0:
+        # استراحة خفيفة جدًا أثناء المشي على المجلدات الكثيرة لمنع استهلاك القرص 100%
+        if self._prewarm_stop.wait(0.04):
+         return
+        if not sp.compute_resource_policy().get('prewarm_enabled', True):
+         break
        for fn in filenames:
         ext = os.path.splitext(fn)[1].lower()
         if ext not in ('.dwg', '.dxf'):
@@ -157,7 +175,6 @@ class ScanningMixin:
          sz = 0
         cad_candidates.append((sz, fp))
       # نُجهّز الملفات المتوسطة (<= الحد التكيفي للجهاز والبطارية) أولًا ثم الملفات الضخمة لمعايناتها الفورية السريعة
-      import system_profile as sp
       policy = sp.compute_resource_policy()
       max_bg_bytes = int(policy.get('prewarm_max_bytes', 25 * 1024 * 1024))
       cad_candidates.sort(key=lambda item: (0 if item[0] <= max_bg_bytes else 1, -item[0]))
@@ -172,11 +189,13 @@ class ScanningMixin:
         policy = sp.compute_resource_policy()
        idle_wait_s = float(policy.get('prewarm_user_idle_s', 8.0))
        between_sleep_s = float(policy.get('prewarm_between_sleep_s', 2.5))
-       # إيقاف مؤقت تلقائي أثناء تصفح المستخدم أو فتح العارض التفاعلي حتى لا ننافسه أبدًا
+       user_idle_min = float(policy.get('user_idle_min_s', 3.0))
+       # إيقاف مؤقت تلقائي أثناء تصفح المستخدم أو فتح العارض التفاعلي أو استخدام الجهاز بكثافة
        while ((time.monotonic() - getattr(self, '_last_user_preview_ts', 0.0)) < idle_wait_s
               or getattr(self, '_active_cad_viewers', 0) > 0
-              or getattr(self, 'cad_preview_process', None) is not None):
-        if self._prewarm_stop.wait(1.0) or self.watch_stop.is_set():
+              or getattr(self, 'cad_preview_process', None) is not None
+              or (not getattr(self, '_in_tray', False) and sp.get_user_input_idle_seconds() < user_idle_min)):
+        if self._prewarm_stop.wait(1.5) or self.watch_stop.is_set():
          return
        if self.prewarm_cad_preview_file(
         fp,
@@ -193,9 +212,10 @@ class ScanningMixin:
         # استراحة متكيفة مع البطارية والرامات لإبقاء استهلاك المعالج والقرص منخفضًا جدًا
         if self._prewarm_stop.wait(between_sleep_s):
          return
-     # بعد اكتمال المسح ننام مدة متكيفة قبل فحص أي ملفات جديدة أُضيفت
+     # بعد اكتمال المسح ننام مدة متكيفة (أطول إذا لم يكن هناك ملفات جديدة لتقليل استهلاك القرص)
      cycle_sleep = float(sp.compute_resource_policy().get('prewarm_cycle_sleep_s', 45.0))
-     if self._prewarm_stop.wait(cycle_sleep if not did_work else max(15.0, cycle_sleep * 0.45)):
+     wait_s = (cycle_sleep * 1.5) if not did_work else max(18.0, cycle_sleep * 0.5)
+     if self._prewarm_stop.wait(wait_s):
       return
     except Exception:
      if self._prewarm_stop.wait(20.0):
@@ -527,7 +547,17 @@ class ScanningMixin:
    with connect() as c:
     allrows=c.execute(FILE_ROWS_SQL,(self.project,)).fetchall()
     folderrows=c.execute("select path,group_concat(tag, ' ') tags from folder_tags where project=? group by path",(self.project,)).fetchall()
+    root_prefix=(str(self.root.resolve()).rstrip('\\/')+os.sep).lower()
+    raw_item_tags=c.execute("select path,group_concat(tag, ' ') tags from tags where lower(path) like ? group by lower(path)",(root_prefix+'%',)).fetchall()
     rowmap={r['path']:r for r in allrows};foldermap={r['path']:r['tags'] or '' for r in folderrows}
+    item_tags_map={os.path.normcase(str(Path(r['path']).resolve())):(r['tags'] or '') for r in raw_item_tags if r['path']}
+   def _merge_tags(*parts):
+    seen=[];out=[]
+    for part in parts:
+     for tok in (part or '').split():
+      if tok.casefold() not in seen:
+       seen.append(tok.casefold());out.append(tok)
+    return ' '.join(out)
    self._project_files_mem_cache = (self.project, [(r['path'], r['name']) for r in allrows if r['path'] and r['name']])
    for file_row in allrows:
     parts=(file_row['rel'] or '').split('/')[:-1];prefix=''
@@ -543,10 +573,11 @@ class ScanningMixin:
       if is_task_internal_artifact(p) or p.name.startswith('.'):continue
       st=p.stat();isdir=p.is_dir()
      except OSError:continue
-     rel=p.relative_to(self.root).as_posix();r=rowmap.get(str(p.resolve()))
-     tags=(foldermap.get(rel, '') if isdir else ((r['tags'] or '') if r else ''));opened=((' '+r['last_open'][:16]+' ') if r and r['last_open'] else '—')
+     rel=p.relative_to(self.root).as_posix();r=rowmap.get(str(p.resolve()));norm_p=os.path.normcase(str(p.resolve()))
+     tags=(_merge_tags(item_tags_map.get(norm_p, ''), foldermap.get(rel, '')) if isdir else ((r['tags'] or '') if r else item_tags_map.get(norm_p, '')))
+     opened=((' '+r['last_open'][:16]+' ') if r and r['last_open'] else '—')
      if not isdir and self.folder_group!='الكل' and classify(p.suffix.lower())!=self.folder_group:continue
-     if not isdir and not self._discipline_match(tags):continue
+     if not self._discipline_match(tags):continue
      add(str(p.resolve()),(p.name,(RLM+'مجلد' if isdir else p.suffix.lower() or (RLM+'ملف')),(sizefmt(directory_sizes.get(rel,0)) if isdir else sizefmt(st.st_size)),' '+stamp(st.st_mtime)+' ',opened,tags,rel),isdir,(directory_sizes.get(rel,0) if isdir else st.st_size),st.st_mtime)
     if self.folder_group!='الكل':
      prefix='' if self.current.resolve()==self.root.resolve() else self.current.relative_to(self.root).as_posix().rstrip('/')+'/'
@@ -555,6 +586,21 @@ class ScanningMixin:
       if is_task_internal_artifact(r['path']):continue
       if r['rel'].startswith(prefix) and classify(r['ext'] or '')==self.folder_group and self._discipline_match(r['tags']):add(r['path'],(r['name'],r['ext'] or (RLM+'ملف'),sizefmt(r['size']),' '+stamp(r['mtime'])+' ',(' '+r['last_open'][:16]+' ') if r['last_open'] else '—',r['tags'] or '',r['rel']),False,r['size'] or 0,r['mtime'] or 0)
    else:
+    tag_sel = getattr(self, 'tag_filter_var', None)
+    tag_active = (tag_sel.get() if tag_sel else 'الكل') != 'الكل'
+    if tag_active and self.project_group == 'الكل':
+     for norm_p, t_str in item_tags_map.items():
+      if not self._discipline_match(t_str): continue
+      try:
+       dp = Path(norm_p)
+       if dp.is_dir():
+        rel = dp.resolve().relative_to(self.root.resolve()).as_posix()
+        st = dp.stat()
+        merged_t = _merge_tags(t_str, foldermap.get(rel, ''))
+        f_sz = directory_sizes.get(rel, 0)
+        add(str(dp.resolve()), (dp.name, RLM+'مجلد', sizefmt(f_sz), ' '+stamp(st.st_mtime)+' ', '—', merged_t, rel), True, f_sz, st.st_mtime)
+      except Exception:
+       continue
     for r in allrows:
      if is_task_internal_artifact(r['path']):continue
      if self.project_group!='الكل' and classify(r['ext'] or '')!=self.project_group:continue

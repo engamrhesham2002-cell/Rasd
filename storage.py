@@ -281,6 +281,11 @@ def cleanup_orphans(force=False):
    except (sqlite3.OperationalError, OSError):
     pass
   c.execute("insert or replace into app_settings(key,value) values('last_orphan_cleanup',?)", (today,))
+ try:
+  import cad_engine as ce
+  removed += ce.prune_cad_cache()
+ except Exception:
+  pass
  return removed
 
 def file_icon(path, is_dir=False):

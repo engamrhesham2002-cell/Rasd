@@ -294,6 +294,89 @@ class TestWorkspaceTabsAndNoAi(unittest.TestCase):
             except Exception:
                 pass
 
+    def test_bookmarks_bar_global_project_and_toggle(self):
+        import workspace as ws
+        app = rasd_app.App()
+        try:
+            app.withdraw()
+            with storage.connect() as c:
+                c.execute(
+                    'INSERT INTO workspace_tools(project, title, kind, path) VALUES(?,?,?,?)',
+                    (ws.GLOBAL_BOOKMARK_SCOPE, 'Gemini', 'link', 'https://gemini.google.com'),
+                )
+                c.execute(
+                    'INSERT INTO workspace_tools(project, title, kind, path) VALUES(?,?,?,?)',
+                    ('ProjAlpha', 'AutoCAD 2020', 'app', r'C:\Program Files\Autodesk\AutoCAD 2020\acad.exe'),
+                )
+            app.show_home()
+            app.update_idletasks()
+            self.assertEqual(app._bookmarks_bar.winfo_manager(), 'pack')
+            titles_home = [r['title'] for r in app._bookmarks_query()]
+            self.assertIn('Gemini', titles_home)
+            self.assertNotIn('AutoCAD 2020', titles_home)
+
+            app.project = 'ProjAlpha'
+            app._bookmarks_render()
+            titles_proj = [r['title'] for r in app._bookmarks_query()]
+            self.assertEqual(set(titles_proj), {'Gemini', 'AutoCAD 2020'})
+
+            app.toggle_bookmarks_bar()
+            self.assertEqual(app._bookmarks_bar.winfo_manager(), '')
+            app.toggle_bookmarks_bar()
+            self.assertEqual(app._bookmarks_bar.winfo_manager(), 'pack')
+            self.assertFalse(hasattr(app, '_bm_mgr_btn'))
+        finally:
+            try:
+                app.destroy()
+            except Exception:
+                pass
+
+    def test_explorer_bookmarks_button_removed_and_welcome_lock_integrated(self):
+        app = rasd_app.App()
+        try:
+            app.withdraw()
+            app.store_password('secret123')
+            app.show_welcome()
+            app.update_idletasks()
+
+            self.assertTrue(app.locked)
+            self.assertTrue(hasattr(app, 'password_entry'))
+            self.assertTrue(app.password_entry.winfo_exists())
+            self.assertTrue(hasattr(app, '_lang_badge'))
+            self.assertTrue(hasattr(app, '_caps_badge'))
+            self.assertIn('LANG:', app._lang_badge.cget('text'))
+            self.assertIn('CAPS:', app._caps_badge.cget('text'))
+
+            # كلمة مرور خاطئة تمنع الدخول وتبقي شاشة الترحيب مقفولة
+            app.password_entry.insert(0, 'wrongpass')
+            app.enter_app()
+            self.assertTrue(app.locked)
+            self.assertIn('ACCESS_DENIED', app.login_status.get())
+
+            # كلمة المرور الصحيحة تفتح مباشرة إلى الشاشة الرئيسية بضغطة واحدة
+            app.password_entry.insert(0, 'secret123')
+            app.enter_app()
+            app.update_idletasks()
+            self.assertFalse(app.locked)
+            self.assertEqual(app._current_view[0], 'show_home')
+
+            # زر إشارات المرجعية في المستكشف تم إزالته
+            proj_dir = self.log_dir / 'ProjAlpha'
+            proj_dir.mkdir(parents=True, exist_ok=True)
+            app.project = 'ProjAlpha'
+            app.root = proj_dir
+            app.current = proj_dir
+            app.folder_group = 'الكل'
+            app.project_group = 'الكل'
+            app.build_explorer()
+            self.assertFalse(hasattr(app, 'workspace_btn'))
+        finally:
+            app.clear_password()
+            try:
+                app.destroy()
+            except Exception:
+                pass
+
 
 if __name__ == '__main__':
     unittest.main()

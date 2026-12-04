@@ -28,29 +28,10 @@ class SecurityMixin:
   with connect() as c:c.execute("delete from app_settings where key in ('password_salt','password_hash','password_iterations')")
 
  def show_lock_screen(self):
-  self.title('Rasd // SEC_AUTH')
-  self.clear();self.unbind('<Return>');self.title('Rasd // قفل الأمان');self.configure(bg=BG_VOID);self.geometry('560x400');self.minsize(520,360)
-  self.geometry(f'560x400+{max(0,(self.winfo_screenwidth()-560)//2)}+{max(0,(self.winfo_screenheight()-400)//2)}')
-  shell=tk.Frame(self,bg=BG_VOID);shell.pack(fill='both',expand=True,padx=20,pady=20)
-  card=tk.Frame(shell,bg=BG_PANEL,highlightbackground=ACCENT_MATRIX,highlightthickness=1);card.place(relx=.5,rely=.5,anchor='center',width=460,height=310)
-  
-  head=tk.Frame(card,bg=BG_HEADER,height=32);head.pack(fill='x');head.pack_propagate(False)
-  tk.Label(head,text=' root@rasd:~# sudo --authenticate',bg=BG_HEADER,fg=ACCENT_MATRIX,font=(TERM_FONT,9,'bold')).pack(side='left',padx=10)
-  
-  tk.Label(card,text='[>_ RASD SEC_LOCK]',bg=BG_PANEL,fg=ACCENT_MATRIX,font=(TERM_FONT,17,'bold')).pack(pady=(22,6))
-  tk.Label(card,text='أدخل كلمة المرور لفتح النظام',bg=BG_PANEL,fg=ACCENT_CYAN,font=(TERM_FONT,10)).pack(pady=(0,16))
-  self.login_status=tk.StringVar(value='')
-  self.password_entry=tk.Entry(card,show='*',bg=BG_VOID,fg=ACCENT_MATRIX,insertbackground=ACCENT_MATRIX,relief='solid',borderwidth=1,font=(TERM_FONT,12,'bold'),justify='center');self.password_entry.pack(fill='x',padx=38,ipady=6)
-  tk.Button(card,text='[ UNLOCK_SYSTEM // فتح البرنامج ]',command=self.unlock_app,bg=BG_HEADER,fg=ACCENT_MATRIX,activebackground=ACCENT_MATRIX,activeforeground=BG_VOID,relief='solid',borderwidth=1,font=(TERM_FONT,10,'bold'),padx=18,pady=8,cursor='hand2').pack(pady=(15,5))
-  tk.Label(card,textvariable=self.login_status,bg=BG_PANEL,fg=ACCENT_DANGER,font=(TERM_FONT,9,'bold')).pack()
-  tk.Label(card,text='كلمة المرور تمنع الدخول للبرنامج فقط؛ ملفات المشروع تظل ملفات عادية.',bg=BG_PANEL,fg=FG_MUTED,font=(TERM_FONT,8),wraplength=400).pack(side='bottom',pady=12)
-  self.bind('<Return>',lambda e:(self.unlock_app(),'break'));self.password_entry.focus_set()
+  self.show_welcome()
 
  def unlock_app(self):
-  if self.verify_password(self.password_entry.get()):
-   self.unbind('<Return>');self.show_welcome();self.animate_window_in();self.after(1800,self.check_for_updates)
-  else:
-   self.login_status.set('[ACCESS_DENIED] كلمة المرور غير صحيحة.');self.password_entry.delete(0,'end');self.password_entry.focus_set()
+  self.enter_app()
 
  def manage_password(self):
   enabled=self.password_enabled();dialog=tk.Toplevel(self);dialog.title('حماية البرنامج');dialog.configure(bg=BG_VOID);dialog.resizable(False,False);dialog.transient(self);dialog.grab_set()

@@ -71,6 +71,8 @@ class App(SecurityMixin,
   self.configure(bg=BG_VOID)
   self._build_custom_titlebar()
   self._build_tabbar()
+  if hasattr(self, '_build_bookmarks_bar'):
+   self._build_bookmarks_bar()
   self.title('Rasd | مدير ملفات المشاريع')
   self.geometry('720x600')
   self.minsize(720,600)
@@ -101,6 +103,9 @@ class App(SecurityMixin,
     pass
   for _ti in range(1, 10):
    self.bind_all(f'<Control-Key-{_ti}>', lambda _e, n=_ti: (self.switch_tab_by_index(n), 'break')[1] if _tab_shortcut_guard() else None, add='+')
+  if hasattr(self, 'toggle_bookmarks_bar'):
+   self.bind_all('<Control-Shift-B>', lambda _e: (self.toggle_bookmarks_bar(), 'break')[1] if _tab_shortcut_guard() else None, add='+')
+   self.bind_all('<Control-Shift-b>', lambda _e: (self.toggle_bookmarks_bar(), 'break')[1] if _tab_shortcut_guard() else None, add='+')
   self.bind('<FocusIn>',self._task_external_focus_sync,add='+')
   self._set_window_icon()
   self.protocol('WM_DELETE_WINDOW',lambda:self.close_app())
@@ -110,7 +115,7 @@ class App(SecurityMixin,
   self._install_screen_tracking()
   self.bind_all('<Map>', self._on_widget_map, add='+')
   self.after(10, self._apply_frameless_terminal_window)
-  self.show_lock_screen() if self.password_enabled() else self.show_welcome()
+  self.show_welcome()
   try: self.after(400, self._install_win_space_hook)
   except Exception: pass
   self.after(4000, self._start_preview_prewarmer)
@@ -347,7 +352,7 @@ class App(SecurityMixin,
   if hasattr(self, '_hide_google_hub_windows'):
    try: self._hide_google_hub_windows()
    except Exception: pass
-  keep = {id(getattr(self, '_titlebar', None)), id(getattr(self, '_tabbar', None)), id(getattr(self, '_settings_dialog', None))}
+  keep = {id(getattr(self, '_titlebar', None)), id(getattr(self, '_tabbar', None)), id(getattr(self, '_bookmarks_bar', None)), id(getattr(self, '_settings_dialog', None))}
   for w in self.winfo_children():
    if id(w) not in keep:
     w.destroy()
@@ -377,6 +382,14 @@ class App(SecurityMixin,
      if hasattr(self, '_tabs_on_screen_change'):
       try:
        self._tabs_on_screen_change(name)
+      except Exception:
+       pass
+     if hasattr(self, '_bookmarks_set_visible'):
+      try:
+       vis = name not in ('show_lock_screen', 'show_welcome')
+       self._bookmarks_set_visible(vis)
+       if vis and hasattr(self, '_bookmarks_render'):
+        self._bookmarks_render()
       except Exception:
        pass
      return res
@@ -416,6 +429,9 @@ class App(SecurityMixin,
    pass
   if hasattr(self, '_tabs_restyle'):
    try: self._tabs_restyle()
+   except Exception: pass
+  if hasattr(self, '_bookmarks_restyle'):
+   try: self._bookmarks_restyle()
    except Exception: pass
 
  def _rebuild_titlebar(self):

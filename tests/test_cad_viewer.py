@@ -332,6 +332,150 @@ class CadEngineTests(unittest.TestCase):
         browser = gh._find_chromium_browser()
         self.assertTrue(browser is None or browser.is_file())
 
+    def test_packed_geometry_cache_roundtrip_and_cancel_check(self):
+        import ezdxf
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / 'packed_stress.dxf'
+            doc = ezdxf.new('R2010')
+            doc.layers.add('GRID', color=2)
+            doc.layers.add('PIPES', color=4)
+            msp = doc.modelspace()
+            # 1,500 خط ثنائي + مضلعات لاختبار المسار المتجهي المضغوط
+            for i in range(1500):
+                msp.add_line((i * 2.0, 0.0), (i * 2.0, 100.0), dxfattribs={'layer': 'GRID'})
+            msp.add_lwpolyline([(0, 10), (3000, 10), (3000, 90), (0, 90)], close=True, dxfattribs={'layer': 'PIPES'})
+            doc.saveas(str(p))
+
+            cad = ce.load_cad_document(p, use_cache=True)
+            model = cad.layouts['Model']
+            self.assertIsInstance(model.primitives, ce._PackedPrimitivesView)
+            self.assertEqual(len(model.primitives), 1501)
+            self.assertIsNotNone(model._prim_verts)
+            self.assertIsNotNone(model._prim_offsets)
+            # التحقق من Indexing / Slicing / Negative Index
+            first = model.primitives[0]
+            last = model.primitives[-1]
+            self.assertEqual(first[0], 'GRID')
+            self.assertEqual(last[0], 'PIPES')
+            self.assertEqual(len(model.primitives[:5]), 5)
+
+            # التحقق من compute_visible_extents بدون تخصيص قوائم
+            ext_pipes = ce.compute_visible_extents(model, {'PIPES'})
+            self.assertAlmostEqual(ext_pipes[0], 0.0, delta=1.0)
+            self.assertAlmostEqual(ext_pipes[2], 3000.0, delta=1.0)
+
+            # التحقق من الإلغاء الفوري أثناء الرندر
+            c, z = ce.fit_zoom_and_center(model.extents, 600, 400)
+            aborted = ce.render_cad_viewport(model, 600, 400, c, z, cancel_check=lambda: True)
+            self.assertIsNone(aborted)
+
+            # رندر فعلي سليم
+            im = ce.render_cad_viewport(model, 600, 400, c, z, visible_layers={'GRID', 'PIPES'}, bg_mode='dark')
+            self.assertIsNotNone(im)
+            self.assertGreater(max(ImageStat.Stat(im).stddev), 5.0)
+
+    def test_smart_resource_policy_cpu_busy_and_prewarm_cooldown(self):
+        import system_profile as sp
+        from preview_render import PreviewRenderMixin
+        from unittest import mock
+
+        cpu_busy = sp.compute_resource_policy({
+            'total_ram_gb': 16.0, 'avail_ram_gb': 10.0, 'mem_load_pct': 38,
+            'cpu_count': 8, 'cpu_load_pct': 82, 'on_battery': False, 'battery_pct': 100, 'battery_saver': False,
+        })
+        self.assertTrue(cpu_busy['cpu_busy'])
+        self.assertFalse(cpu_busy['prewarm_enabled'])
+
+        with tempfile.TemporaryDirectory() as td:
+            # ملف DXF ضخم يجب تجاهله في الخلفية بدون استدعاء subprocess
+            big_dxf = Path(td) / 'huge_bg.dxf'
+            big_dxf.write_bytes(b'0\nSECTION\n')
+            helper = PreviewRenderMixin()
+            helper.cad_preview_bg = 'dark'
+            fake_stat = mock.MagicMock()
+            fake_stat.st_size = 60 * 1024 * 1024
+            fake_stat.st_mtime_ns = 999999
+            fake_stat.st_mode = 0o100644
+            orig_stat = Path.stat
+            def _stat_se(self_p, *a, **kw):
+                if self_p.name == 'huge_bg.dxf':
+                    return fake_stat
+                return orig_stat(self_p, *a, **kw)
+            with mock.patch.object(Path, 'stat', _stat_se), \
+                 mock.patch.object(helper, '_spawn_cad_prewarm_subprocess') as m_spawn:
+                ok = helper.prewarm_cad_preview_file(big_dxf)
+            self.assertFalse(ok)
+            m_spawn.assert_not_called()
+
+            # ملف DWG بدون محول وبدون مصغرة يدخل cooldown ولا يعيد المحاولة مباشرة
+            no_conv_dwg = Path(td) / 'no_conv.dwg'
+            no_conv_dwg.write_bytes(b'AC1032' + b'\x00' * 128)
+            png_target = Path(td) / 'no_conv.png'
+            with mock.patch.object(helper, '_cad_cache_path', return_value=png_target), \
+                 mock.patch('cad_engine.find_dwg_converter', return_value=(None, None)), \
+                 mock.patch.object(helper, '_fast_dwg_thumbnail', return_value=None) as m_thumb:
+                self.assertFalse(helper.prewarm_cad_preview_file(no_conv_dwg))
+                self.assertFalse(helper.prewarm_cad_preview_file(no_conv_dwg))
+                self.assertEqual(m_thumb.call_count, 1)
+
+    def test_viewport_cancel_check_propagation_and_prune_cache(self):
+        import os
+        import time
+        import numpy as np
+        from unittest import mock
+
+        model_ly = ce.CadLayoutData(
+            name='Model',
+            layers={'0': {'name': '0', 'color': (255, 255, 255), 'on': True, 'count': 1}},
+            primitives=[('0', (255, 255, 255), np.array([[0.0, 0.0], [100.0, 100.0]], dtype=np.float32), (0.0, 0.0, 100.0, 100.0), False)],
+            extents=(0.0, 0.0, 100.0, 100.0),
+            total_entities=1,
+        )
+        ce._finalize_layout(model_ly, {})
+        ps_ly = ce.CadLayoutData(
+            name='Layout1',
+            layers={'0': {'name': '0', 'color': (255, 255, 255), 'on': True, 'count': 1}},
+            viewports=[{'paper_bbox': (0.0, 0.0, 200.0, 200.0), 'model_bbox': (0.0, 0.0, 100.0, 100.0), 'frozen_layers': frozenset()}],
+            extents=(0.0, 0.0, 200.0, 200.0),
+            total_entities=1,
+        )
+        ce._finalize_layout(ps_ly, {}, model_layout=model_ly)
+
+        calls = {'n': 0}
+        def _cancel_on_inner():
+            calls['n'] += 1
+            return calls['n'] >= 1
+
+        c, z = ce.fit_zoom_and_center(ps_ly.extents, 400, 400)
+        res = ce.render_cad_viewport(ps_ly, 400, 400, c, z, cancel_check=_cancel_on_inner)
+        self.assertIsNone(res)
+
+        with tempfile.TemporaryDirectory() as td:
+            log_dir = Path(td)
+            croot = log_dir / '.preview_cache'
+            dxf_dir = croot / 'cad_dxf'
+            geom_dir = croot / 'cad_geom'
+            dxf_dir.mkdir(parents=True, exist_ok=True)
+            geom_dir.mkdir(parents=True, exist_ok=True)
+
+            old_part = geom_dir / 'stale.pkl.part'
+            old_part.write_bytes(b'1234')
+            old_ts = time.time() - 7200
+            os.utime(old_part, (old_ts, old_ts))
+
+            f1 = dxf_dir / 'a.dxf'
+            f2 = dxf_dir / 'b.dxf'
+            f1.write_bytes(b'x' * (700 * 1024))
+            f2.write_bytes(b'y' * (700 * 1024))
+            os.utime(f1, (time.time() - 100, time.time() - 100))
+
+            with mock.patch.object(ce, 'LOG', log_dir):
+                removed = ce.prune_cad_cache(max_dxf_mb=1, max_geom_mb=1, max_png_mb=1, max_age_days=21)
+            self.assertGreaterEqual(removed, 2)
+            self.assertFalse(old_part.exists())
+            self.assertFalse(f1.exists())
+            self.assertTrue(f2.exists())
+
 
 if __name__ == '__main__':
     unittest.main()

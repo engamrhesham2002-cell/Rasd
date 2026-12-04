@@ -1,19 +1,21 @@
 <p align="center">
-  <img src="Assets/rasd_wordmark.png" width="520" alt="RASD — رصد">
+  <img src="Assets/rasd_logo.png" width="136" alt="RASD — رصد">
 </p>
 
+<h1 align="center">RASD — رصد</h1>
+
 <p align="center">
-  <img src="https://img.shields.io/badge/الإصدار-v0.45.38-00ff99?style=for-the-badge" alt="الإصدار v0.45.38">
-  <img src="https://img.shields.io/badge/النظام-Windows%2010%20%2F%2011-00c8ff?style=for-the-badge" alt="Windows 10 / 11">
-  <img src="https://img.shields.io/badge/الواجهة-عربي%20%2F%20English-ffb000?style=for-the-badge" alt="عربي / English">
-  <img src="https://img.shields.io/badge/العمل-مجاني%20وبدون%20إنترنت-00ff99?style=for-the-badge" alt="مجاني ويعمل بدون إنترنت">
+  <img src="https://img.shields.io/badge/Version-v0.45.38-00c853?style=for-the-badge" alt="Version v0.45.38">
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0091ea?style=for-the-badge" alt="Windows 10 / 11">
+  <img src="https://img.shields.io/badge/Language-Arabic%20%2F%20English-ff9100?style=for-the-badge" alt="Arabic / English">
+  <img src="https://img.shields.io/badge/Mode-Offline--First%20%26%20Free-00bfa5?style=for-the-badge" alt="Offline-First & Free">
 </p>
 
 <h3 align="center">مركز قيادة المكتب الفني: مشاريعك، لوحاتك، جداولك، ومهامك — منظمة في مكان واحد على جهازك.</h3>
 
 <p align="center">
   <a href="https://github.com/engamrhesham2002-cell/Rasd/releases/latest">
-    <img src="https://img.shields.io/badge/⬇%20تحميل%20أحدث%20إصدار%20(v0.45.38)-00c853?style=for-the-badge" alt="تحميل أحدث إصدار">
+    <img src="https://img.shields.io/badge/%E2%AC%87%20Download%20Latest%20(v0.45.38)-00c853?style=for-the-badge" alt="تحميل أحدث إصدار">
   </a>
 </p>
 
@@ -21,6 +23,8 @@
   <a href="#why-rasd"><b>ليش رصد؟</b></a>
   &nbsp;·&nbsp;
   <a href="#systems"><b>دليل الأنظمة</b></a>
+  &nbsp;·&nbsp;
+  <a href="#themes"><b>الثيمات والمظهر</b></a>
   &nbsp;·&nbsp;
   <a href="#install"><b>التحميل والتشغيل</b></a>
   &nbsp;·&nbsp;
@@ -44,7 +48,7 @@
 - **معاينة فورية بدون انتظار:** استعرض لوحات الأوتوكاد وجداول الإكسل وملفات PDF وWord والصور والفيديوهات داخل البرنامج فورًا، من غير ما تفتح كل برنامج لوحده.
 - **وصول لأي ملف في ثوانٍ:** بحث لحظي، فلاتر موحدة، وسوم ذكية للملفات والمجلدات، وخريطة تفاعلية للوصول للملفات المرتبطة ببعضها.
 - **خصوصية وأمان كامل:** بياناتك وملفاتك محفوظة على جهازك فقط — يشتغل بدون إنترنت، مع قفل بكلمة مرور ونسخ احتياطي كامل بضغطة زر.
-- **مريح للعين ومناسب لأسلوبك:** واجهة عربية كاملة (مع إمكانية التحويل للإنجليزية فورًا) وثلاثة مظاهر قابلة للتخصيص.
+- **مريح للعين ومناسب لأسلوبك:** واجهة عربية كاملة (مع إمكانية التحويل للإنجليزية فورًا) وسهولة تغيير الثيمات بين **3 مظاهر مختلفة** مع تخصيص اللون المميز في ثوانٍ بدون إعادة تشغيل.
 
 ---
 
@@ -175,6 +179,37 @@
 
 - **النسخ الاحتياطي والاستعادة:** صدّر مشاريعك ومهامك في ملف واحد مضغوط احتياطي، واستعدها على أي جهاز تاني مع اختيار **الدمج** مع المشاريع الحالية أو **الاستبدال**.
 - **قفل كلمة المرور الذكي:** احمِ مساحة عملك بكلمة مرور مدمجة في شاشة الترحيب؛ ومعاها مؤشر حي يظهر لك لغة الكتابة الحالية (**AR / EN**) وحالة زر **Caps Lock** عشان تكتب كلمة المرور صح من أول مرة وتدخل بضغطة `Enter`.
+
+---
+
+<a id="themes"></a>
+### 11. سهولة تغيير الثيمات والمظهر (Themes & Appearance)
+
+من زر الإعدادات الدائم في أعلى الشاشة، تقدر تغيّر شكل البرنامج كله فورًا حسب إضاءة مكانك وذوقك **بدون ما تقفل البرنامج وتفتحه تاني**:
+
+- **ثلاثة ثيمات متكاملة:**
+  - **ثيم Matrix (الوضع الافتراضي):** مظهر داكن مميز بألوان خضراء هادئة ومريحة للعين في الشغل الطويل.
+  - **ثيم أبيض تقليدي (Light):** مناسب للإضاءة القوية والعمل النهاري بوضوح عالٍ.
+  - **ثيم أسود عصري (Dark):** مظهر ليلي أنيق بتباين مريح وألوان متناسقة.
+- **تخصيص اللون المميز:** اختر لونك المفضل من الألوان الجاهزة أو من منتقي الألوان لتلوين الأزرار والعناوين في الثيم الأبيض والأسود.
+- **تبديل اللغة الفوري:** حوّل كل واجهة البرنامج بين **العربية** و**English** بضغطة واحدة.
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <b>ثيم Matrix</b><br><br>
+      <img src="docs/screenshots/theme_matrix.png" alt="ثيم Matrix" width="100%">
+    </td>
+    <td align="center" width="33%">
+      <b>الثيم الأبيض (Light)</b><br><br>
+      <img src="docs/screenshots/theme_light.png" alt="الثيم الأبيض Light" width="100%">
+    </td>
+    <td align="center" width="33%">
+      <b>الثيم الأسود (Dark)</b><br><br>
+      <img src="docs/screenshots/theme_dark.png" alt="الثيم الأسود Dark" width="100%">
+    </td>
+  </tr>
+</table>
 
 ---
 

@@ -177,5 +177,18 @@ Section "Uninstall"
   ; Downloaded update installers are disposable
   RMDir /r "$LOCALAPPDATA\Rasd\updates"
 
+  ; Ask user (when not silent) whether to remove Rasd internal app data or keep it
+  ; Your project folders inside Log are NEVER deleted by the uninstaller.
+  IfSilent skip_app_data
+  MessageBox MB_YESNO|MB_ICONQUESTION \
+    "Do you also want to delete Rasd internal app data (settings, password, file index, related trees, and preview cache)?$\r$\n$\r$\nChoose YES for a clean removal, or NO to keep your settings and data if you reinstall later.$\r$\n$\r$\nNote: Your project files inside Log will NEVER be deleted." \
+    IDNO skip_app_data
+  RMDir /r "$LOCALAPPDATA\Rasd\.rasd_data"
+  RMDir /r "$LOCALAPPDATA\Rasd\google_web_profile"
+  Delete "$LOCALAPPDATA\Rasd\config.json"
+  Delete "$LOCALAPPDATA\Rasd\theme.json"
+  Delete "$LOCALAPPDATA\Rasd\.office_index.db*"
+  skip_app_data:
+
   DeleteRegKey HKCU "${UNINST_KEY}"
 SectionEnd

@@ -2,21 +2,18 @@
 from common import *
 
 def resolve_app_data_dir():
- """يحدد مجلد بيانات التطبيق الداخلية خارج مجلد Log (بجوار البرنامج أو في LocalAppData)."""
+ """يحدد مجلد بيانات التطبيق الداخلية الدائم في %LOCALAPPDATA%\\Rasd\\.rasd_data (خارج مجلد Log ومجلد التثبيت)."""
  test_home = os.environ.get('RASD_TEST_HOME')
  if test_home:
   d = (Path(os.environ.get('LOCALAPPDATA', test_home)) / 'Rasd' / '.rasd_data').resolve()
   d.mkdir(parents=True, exist_ok=True)
   return d
- candidate = (BASE / '.rasd_data').resolve()
+ target = (Path(os.environ.get('LOCALAPPDATA', str(BASE))) / 'Rasd' / '.rasd_data').resolve()
  try:
-  candidate.mkdir(parents=True, exist_ok=True)
-  probe = candidate / f'.write_probe_{os.getpid()}'
-  probe.write_text('1', encoding='utf-8')
-  probe.unlink(missing_ok=True)
-  return candidate
+  target.mkdir(parents=True, exist_ok=True)
+  return target
  except OSError:
-  fallback = (Path(os.environ.get('LOCALAPPDATA', str(BASE))) / 'Rasd' / '.rasd_data').resolve()
+  fallback = (BASE / '.rasd_data').resolve()
   fallback.mkdir(parents=True, exist_ok=True)
   return fallback
 
@@ -78,25 +75,45 @@ def _migrate_legacy_logs():
   pass
 
 def _migrate_legacy_app_data():
- """ترحيل آمن لمرة واحدة لبيانات التطبيق الداخلية من LOG إلى APP_DATA_DIR."""
+ """ترحيل آمن لمرة واحدة لبيانات التطبيق الداخلية إلى APP_DATA_DIR (من LOG أو مسار التثبيت أو LocalAppData\\Rasd)."""
  _migrate_legacy_logs()
- legacy_db = LOG / '.office_index.db'
- if not legacy_db.is_file() or DB.exists():
+ if DB.exists():
   return False
+ # البحث بالترتيب عن قاعدة البيانات الأقدم في مسارات الإصدارات السابقة
+ if os.environ.get('RASD_TEST_HOME'):
+  search_places = ((LOG, True),)
+ else:
+  local_rasd = (Path(os.environ.get('LOCALAPPDATA', str(BASE))) / 'Rasd').resolve()
+  base_data = (BASE / '.rasd_data').resolve()
+  search_places = ((LOG, True), (local_rasd, False), (base_data, False))
+ candidates = []
+ for cand_dir, clean_src in search_places:
+  try:
+   if cand_dir.resolve() == APP_DATA_DIR.resolve():
+    continue
+  except OSError:
+   continue
+  if (cand_dir / '.office_index.db').is_file():
+   candidates.append((cand_dir, clean_src))
+ if not candidates:
+  return False
+ src_root, clean_source = candidates[0]
+ legacy_db = src_root / '.office_index.db'
  APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
  migrated_db = False
  for suffix in ('', '-wal', '-shm'):
-  src = LOG / f'.office_index.db{suffix}'
+  src = src_root / f'.office_index.db{suffix}'
   dst = APP_DATA_DIR / f'.office_index.db{suffix}'
   if src.is_file() and not dst.exists():
    try:
     shutil.copy2(str(src), str(dst))
     if suffix == '':
      migrated_db = True
-    try:
-     src.unlink()
-    except OSError:
-     pass
+    if clean_source:
+     try:
+      src.unlink()
+     except OSError:
+      pass
    except OSError:
     pass
  dir_map = (
@@ -106,14 +123,18 @@ def _migrate_legacy_app_data():
   ('.project_covers', '.project_covers'),
   ('.covers', '.project_covers'),
   ('.workspace_icons', '.workspace_icons'),
+  ('bookmark_icons', 'bookmark_icons'),
+  ('everything_data', 'everything_data'),
+  ('relations_backup', 'relations_backup'),
  )
  for src_name, dst_name in dir_map:
-  src_dir = LOG / src_name
+  src_dir = src_root / src_name
   dst_dir = APP_DATA_DIR / dst_name
   if src_dir.is_dir():
    try:
     shutil.copytree(str(src_dir), str(dst_dir), dirs_exist_ok=True)
-    shutil.rmtree(str(src_dir), ignore_errors=True)
+    if clean_source:
+     shutil.rmtree(str(src_dir), ignore_errors=True)
    except OSError:
     pass
  if migrated_db and DB.is_file():
@@ -132,11 +153,13 @@ def _migrate_legacy_app_data():
         if cand.is_file():
          new_val = str(cand)
        elif table == 'recycle_bin':
-        try:
-         rel = p.relative_to(LOG / '.recycle_bin')
-         new_val = str(APP_DATA_DIR / '.recycle_bin' / rel)
-        except ValueError:
-         pass
+        for old_bin in (src_root / '.recycle_bin', LOG / '.recycle_bin'):
+         try:
+          rel = p.relative_to(old_bin)
+          new_val = str(APP_DATA_DIR / '.recycle_bin' / rel)
+          break
+         except ValueError:
+          continue
        if new_val and new_val != old_val:
         c.execute(f'UPDATE {table} SET {col}=? WHERE rowid=?', (new_val, rid))
      except sqlite3.OperationalError:

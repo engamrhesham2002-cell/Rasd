@@ -25,7 +25,7 @@ from archive_browser import ArchiveBrowserMixin
 from quick_palette import QuickPaletteMixin
 from google_hub import GoogleHubMixin
 from workspace_tabs import WorkspaceTabsMixin
-from settings_ui import SettingsMixin, load_ui_settings
+from settings_ui import SettingsMixin, load_ui_settings, load_miller_settings, load_explorer_style
 import ui_dialogs
 
 class App(SecurityMixin,
@@ -56,6 +56,8 @@ class App(SecurityMixin,
   super().__init__()
   # تحميل اللغة والثيم المحفوظين قبل إنشاء أي عنصر واجهة
   load_ui_settings()
+  self.cfg = load_miller_settings()
+  self.cfg['explorer_style'] = load_explorer_style()
   self._apply_widget_defaults()
   self._install_themed_dialogs()
   self._is_maximized = False
@@ -76,8 +78,8 @@ class App(SecurityMixin,
   self.bind_all('<Control-space>', self.open_quick_palette, add='+')
   self.bind_all('<Control-k>', self.open_quick_palette, add='+')
   self.bind_all('<Control-K>', self.open_quick_palette, add='+')
-  self.bind_all('<Control-b>', lambda _e: (self.toggle_workspace_rail(), 'break')[1] if hasattr(self, 'toggle_workspace_rail') and hasattr(self, 'workspace_rail') and self.workspace_rail.winfo_exists() else None, add='+')
-  self.bind_all('<Control-B>', lambda _e: (self.toggle_workspace_rail(), 'break')[1] if hasattr(self, 'toggle_workspace_rail') and hasattr(self, 'workspace_rail') and self.workspace_rail.winfo_exists() else None, add='+')
+  self.bind_all('<Control-b>', self.open_quick_palette, add='+')
+  self.bind_all('<Control-B>', self.open_quick_palette, add='+')
   def _tab_shortcut_guard():
    v = getattr(self, '_current_view', None)
    return bool(v and v[0] not in ('show_lock_screen', 'show_welcome'))
@@ -221,7 +223,7 @@ class App(SecurityMixin,
   self._titlebar_min_btn = btn_min
 
   btn_cmd = tk.Button(
-   bar, text='[⌘ Win+Space]', command=self.open_quick_palette,
+   bar, text='[⌘ Workspace · Win+Space]', command=self.open_quick_palette,
    bg='#091D15', fg=ACCENT_CYAN, activebackground=ACCENT_CYAN, activeforeground=BG_VOID,
    relief='solid', borderwidth=1, font=(MONO_FONT, 8, 'bold'), padx=7, pady=1, cursor='hand2'
   )
@@ -247,6 +249,8 @@ class App(SecurityMixin,
    ex_style = (ex_style & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW
    ctypes.windll.user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style)
    ctypes.windll.user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020)
+   if hasattr(self, '_sync_active_google_hub_window'):
+    self.after(40, self._sync_active_google_hub_window)
   except Exception:
    try: self.overrideredirect(False)
    except Exception: pass
@@ -294,6 +298,9 @@ class App(SecurityMixin,
 
  def _minimize_window(self):
   try:
+   if hasattr(self, '_hide_google_hub_windows'):
+    try: self._hide_google_hub_windows()
+    except Exception: pass
    self.overrideredirect(False)
    self.iconify()
    def _restore_override(event=None):
@@ -342,6 +349,12 @@ class App(SecurityMixin,
    s.map(bar,background=[('active',BG_HOVER),('pressed',ACCENT_MATRIX)],arrowcolor=[('active',ACCENT_MATRIX),('pressed',BG_VOID)])
 
  def clear(self):
+  if hasattr(self, 'hide_video_preview'):
+   try: self.hide_video_preview()
+   except Exception: pass
+  if hasattr(self, '_stop_vlc_playback'):
+   try: self._stop_vlc_playback()
+   except Exception: pass
   if hasattr(self, '_hide_google_hub_windows'):
    try: self._hide_google_hub_windows()
    except Exception: pass
@@ -418,6 +431,9 @@ class App(SecurityMixin,
    if getattr(self, '_settings_btn', None):
     self._settings_btn.configure(bg=BG_HEADER, fg=ACCENT_MATRIX,
                                  activebackground=ACCENT_MATRIX, activeforeground=BG_VOID)
+   if getattr(self, '_titlebar_cmd_btn', None):
+    self._titlebar_cmd_btn.configure(bg=BG_HEADER, fg=ACCENT_CYAN,
+                                     activebackground=ACCENT_CYAN, activeforeground=BG_VOID)
   except tk.TclError:
    pass
   if hasattr(self, '_tabs_restyle'):

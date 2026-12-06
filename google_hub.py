@@ -125,8 +125,103 @@ def _get_chrome_titlebar_crop(child_hwnd):
         return 34
 
 
-def _embed_hwnd_into_frame(child_hwnd, host_hwnd, width, height):
-    """يدمج نافذة المتصفح كعنصر فرعي داخل إطار Tk بحجم كامل وبدون شريط عنوان."""
+def _set_window_owner(child_hwnd, owner_hwnd):
+    """يربط نافذة المتصفح بالنافذة الرئيسية كـ Owned Top-Level Window بدون SetParent/WS_CHILD."""
+    if os.name != 'nt' or not child_hwnd:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        GWLP_HWNDPARENT = -8
+        if hasattr(user32, 'SetWindowLongPtrW'):
+            fn = user32.SetWindowLongPtrW
+            try:
+                fn.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+                fn.restype = ctypes.c_void_p
+            except (AttributeError, TypeError):
+                pass
+            fn(int(child_hwnd), GWLP_HWNDPARENT, int(owner_hwnd or 0))
+        else:
+            user32.SetWindowLongW(int(child_hwnd), GWLP_HWNDPARENT, int(owner_hwnd or 0))
+        return True
+    except Exception:
+        return False
+
+
+def _get_host_screen_rect(host_hwnd, width=None, height=None, screen_x=None, screen_y=None):
+    """يعيد إحداثيات وأبعاد إطار الاستضافة على الشاشة بوحدات Win32 الفعلية."""
+    fallback_w = max(200, int(width or 900))
+    fallback_h = max(200, int(height or 600))
+    if screen_x is not None and screen_y is not None:
+        return int(screen_x), int(screen_y), fallback_w, fallback_h
+    if os.name == 'nt' and host_hwnd:
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            rect = wintypes.RECT()
+            if ctypes.windll.user32.GetWindowRect(int(host_hwnd), ctypes.byref(rect)):
+                w = max(200, int(rect.right - rect.left))
+                h = max(200, int(rect.bottom - rect.top))
+                return int(rect.left), int(rect.top), w, h
+        except Exception:
+            pass
+    return int(screen_x or 0), int(screen_y or 0), fallback_w, fallback_h
+
+
+def _apply_chrome_clip_region(child_hwnd, width, height, top_crop):
+    """يقص شريط عنوان المتصفح العلوي عبر SetWindowRgn دون حجب شريط أدوات رصد."""
+    if os.name != 'nt' or not child_hwnd:
+        return False
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        gdi32 = ctypes.windll.gdi32
+        w = max(1, int(width))
+        h = max(1, int(height))
+        crop = max(0, int(top_crop))
+        rgn = gdi32.CreateRectRgn(0, crop, w, h + crop)
+        if not rgn:
+            return False
+        if not user32.SetWindowRgn(int(child_hwnd), rgn, True):
+            gdi32.DeleteObject(rgn)
+            return False
+        return True
+    except Exception:
+        return False
+
+
+def _focus_google_hub_window(child_hwnd):
+    """ينقل التركيز الفعلي للنافذة المدمجة لتعمل الكتابة بالعربية والإنجليزية فورًا."""
+    if os.name != 'nt' or not child_hwnd:
+        return False
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        if not user32.IsWindow(int(child_hwnd)) or not user32.IsWindowVisible(int(child_hwnd)):
+            return False
+        user32.SetForegroundWindow(int(child_hwnd))
+        return True
+    except Exception:
+        return False
+
+
+def _embed_hwnd_into_frame(
+    child_hwnd,
+    host_hwnd,
+    width=None,
+    height=None,
+    *,
+    owner_hwnd=None,
+    screen_x=None,
+    screen_y=None,
+    activate=False,
+):
+    """يعرض نافذة Chromium/Edge كـ Owned Borderless Top-Level فوق إطار Tk حتى يعمل الكيبورد بالكامل."""
     if os.name != 'nt' or not child_hwnd or not host_hwnd:
         return False
     try:
@@ -135,8 +230,10 @@ def _embed_hwnd_into_frame(child_hwnd, host_hwnd, width, height):
         user32 = ctypes.windll.user32
         if not user32.IsWindow(int(child_hwnd)) or not user32.IsWindow(int(host_hwnd)):
             return False
+
         GWL_STYLE = -16
         GWL_EXSTYLE = -20
+        GA_ROOT = 2
         WS_CAPTION = 0x00C00000
         WS_THICKFRAME = 0x00040000
         WS_MINIMIZEBOX = 0x00020000
@@ -144,30 +241,55 @@ def _embed_hwnd_into_frame(child_hwnd, host_hwnd, width, height):
         WS_SYSMENU = 0x00080000
         WS_POPUP = 0x80000000
         WS_CHILD = 0x40000000
-        WS_CLIPCHILDREN = 0x02000000
+        WS_VISIBLE = 0x10000000
         WS_EX_APPWINDOW = 0x00040000
         WS_EX_TOOLWINDOW = 0x00000080
+        WS_EX_NOACTIVATE = 0x08000000
+        SWP_NOZORDER = 0x0004
+        SWP_NOACTIVATE = 0x0010
+        SWP_FRAMECHANGED = 0x0020
+        SWP_SHOWWINDOW = 0x0040
 
-        host_style = user32.GetWindowLongW(int(host_hwnd), GWL_STYLE)
-        if not (host_style & WS_CLIPCHILDREN):
-            user32.SetWindowLongW(int(host_hwnd), GWL_STYLE, host_style | WS_CLIPCHILDREN)
+        resolved_owner = int(owner_hwnd or 0)
+        if not resolved_owner:
+            try:
+                resolved_owner = int(user32.GetAncestor(int(host_hwnd), GA_ROOT) or host_hwnd)
+            except Exception:
+                resolved_owner = int(host_hwnd)
 
+        # عدم استخدام SetParent/WS_CHILD لأن تضمين Chromium عبر العمليات كـ WS_CHILD
+        # يمنع وصول WM_ACTIVATE وWM_SETFOCUS فيتوقف الكيبورد تمامًا داخل Calendar/Tasks/Keep.
         style = user32.GetWindowLongW(int(child_hwnd), GWL_STYLE)
-        style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_POPUP)
-        style |= WS_CHILD
+        if style & WS_CHILD:
+            try:
+                user32.SetParent(int(child_hwnd), 0)
+            except Exception:
+                pass
+        style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CHILD)
+        style |= (WS_POPUP | WS_VISIBLE)
         user32.SetWindowLongW(int(child_hwnd), GWL_STYLE, style)
 
         ex_style = user32.GetWindowLongW(int(child_hwnd), GWL_EXSTYLE)
-        ex_style = (ex_style & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW
+        ex_style = (ex_style & ~(WS_EX_APPWINDOW | WS_EX_NOACTIVATE)) | WS_EX_TOOLWINDOW
         user32.SetWindowLongW(int(child_hwnd), GWL_EXSTYLE, ex_style)
 
-        user32.SetParent(int(child_hwnd), int(host_hwnd))
-        user32.ShowWindow(int(child_hwnd), 5)  # SW_SHOW
-        w = max(200, int(width or 900))
-        h = max(200, int(height or 600))
+        _set_window_owner(int(child_hwnd), resolved_owner)
+
+        rx, ry, w, h = _get_host_screen_rect(
+            host_hwnd,
+            width=width,
+            height=height,
+            screen_x=screen_x,
+            screen_y=screen_y,
+        )
         top_crop = _get_chrome_titlebar_crop(child_hwnd)
-        user32.MoveWindow(int(child_hwnd), 0, -top_crop, w, h + top_crop, True)
-        user32.SetWindowPos(int(child_hwnd), 0, 0, -top_crop, w, h + top_crop, 0x0020 | 0x0004)  # FRAMECHANGED | NOZORDER
+        swp_flags = SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW
+        if not activate:
+            swp_flags |= SWP_NOACTIVATE
+        user32.SetWindowPos(int(child_hwnd), 0, rx, ry - top_crop, w, h + top_crop, swp_flags)
+        _apply_chrome_clip_region(child_hwnd, w, h, top_crop)
+        if activate:
+            _focus_google_hub_window(child_hwnd)
         return True
     except Exception:
         return False
@@ -176,8 +298,41 @@ def _embed_hwnd_into_frame(child_hwnd, host_hwnd, width, height):
 class GoogleHubMixin:
     """واجهة مدمجة لـ Google Calendar وGoogle Tasks وGoogle Keep بدل التقويم والمهام المحليين."""
 
+    def _ensure_google_hub_root_bindings(self):
+        """يربط أحداث تحريك/تغيير حجم/تصغير النافذة الرئيسية لتزامن نافذة Google المدمجة."""
+        if getattr(self, '_google_hub_root_bound', False):
+            return
+        self._google_hub_root_bound = True
+        try:
+            self.bind('<Configure>', self._on_google_hub_root_configure, add='+')
+            self.bind('<Unmap>', self._on_google_hub_root_unmap, add='+')
+        except Exception:
+            pass
+
+    def _on_google_hub_root_configure(self, event=None):
+        if event is not None and getattr(event, 'widget', None) is not self:
+            return
+        host = getattr(self, 'google_host', None)
+        if host is None:
+            return
+        try:
+            if not host.winfo_exists():
+                return
+        except Exception:
+            return
+        self._sync_active_google_hub_window(activate=False)
+
+    def _on_google_hub_root_unmap(self, event=None):
+        if event is not None and getattr(event, 'widget', None) is not self:
+            return
+        try:
+            if self.state() in ('iconic', 'withdrawn'):
+                self._hide_google_hub_windows()
+        except Exception:
+            self._hide_google_hub_windows()
+
     def _hide_google_hub_windows(self):
-        """يُخفي نوافذ Google المدمجة ويفك ارتباطها بالإطار قبل تدميره حتى لا تُغلق عند التنقل."""
+        """يُخفي نوافذ Google المدمجة عند التنقل أو التصغير دون إغلاقها للتبديل الفوري."""
         hwnds = getattr(self, '_google_hub_hwnds', None)
         if not hwnds or os.name != 'nt':
             return
@@ -188,7 +343,6 @@ class GoogleHubMixin:
                 try:
                     if hwnd and user32.IsWindow(int(hwnd)):
                         user32.ShowWindow(int(hwnd), SW_HIDE)
-                        user32.SetParent(int(hwnd), 0)
                     else:
                         hwnds.pop(tab_key, None)
                 except Exception:
@@ -215,28 +369,38 @@ class GoogleHubMixin:
                 pass
         hwnds.clear()
 
-    def _resize_active_google_hub(self, _event=None):
+    def _sync_active_google_hub_window(self, _event=None, *, activate=False):
+        """يزامن موضع وحجم ومالك نافذة Google النشطة مع إطار google_host."""
         host = getattr(self, 'google_host', None)
         active = getattr(self, '_google_hub_active_tab', None)
         hwnd = getattr(self, '_google_hub_hwnds', {}).get(active)
         if not host or not hwnd or os.name != 'nt':
-            return
+            return False
         try:
             if not host.winfo_exists():
-                return
+                return False
+            try:
+                if self.state() in ('iconic', 'withdrawn') or not host.winfo_viewable():
+                    ctypes.windll.user32.ShowWindow(int(hwnd), 0)
+                    return False
+            except Exception:
+                pass
             host.update_idletasks()
-            w = max(200, host.winfo_width())
-            h = max(200, host.winfo_height())
-            top_crop = _get_chrome_titlebar_crop(hwnd)
             user32 = ctypes.windll.user32
             if not user32.IsWindow(int(hwnd)):
-                return
-            user32.MoveWindow(int(hwnd), 0, -top_crop, w, h + top_crop, True)
-            # SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW
-            user32.SetWindowPos(int(hwnd), 0, 0, -top_crop, w, h + top_crop, 0x0004 | 0x0010 | 0x0020 | 0x0040)
-            user32.RedrawWindow(int(hwnd), None, None, 0x0001 | 0x0004 | 0x0080 | 0x0100)
+                return False
+            return _embed_hwnd_into_frame(
+                hwnd,
+                host.winfo_id(),
+                host.winfo_width(),
+                host.winfo_height(),
+                activate=activate,
+            )
         except Exception:
-            pass
+            return False
+
+    def _resize_active_google_hub(self, _event=None):
+        self._sync_active_google_hub_window(_event, activate=False)
 
     def reveal_in_rasd(self, target_path):
         """يفتح مجلدًا أو ملفًا محددًا مباشرةً داخل مستكشف برنامج رصد ويحدده للمعاينة."""
@@ -340,7 +504,7 @@ class GoogleHubMixin:
         existing_hwnd = hwnds.get(tab_key)
         if existing_hwnd and os.name == 'nt' and ctypes.windll.user32.IsWindow(int(existing_hwnd)):
             host.update_idletasks()
-            ok = _embed_hwnd_into_frame(existing_hwnd, host.winfo_id(), host.winfo_width(), host.winfo_height())
+            ok = self._sync_active_google_hub_window(activate=True)
             if ok:
                 lbl = getattr(self, '_google_status_lbl', None)
                 if lbl and lbl.winfo_exists():
@@ -412,7 +576,7 @@ class GoogleHubMixin:
                     return
                 hwnds[tab_key] = int(new_hwnd)
                 host.update_idletasks()
-                _embed_hwnd_into_frame(new_hwnd, host.winfo_id(), host.winfo_width(), host.winfo_height())
+                self._sync_active_google_hub_window(activate=True)
                 if lbl and lbl.winfo_exists():
                     lbl.configure(text='')
 
@@ -439,6 +603,7 @@ class GoogleHubMixin:
             self._google_hub_return_to = 'home'
 
         self.clear()
+        self._ensure_google_hub_root_bindings()
         self._google_hub_active_tab = tab
 
         h = self.header('Google Workspace')
@@ -513,6 +678,7 @@ class GoogleHubMixin:
         )
         self._google_status_lbl.place(relx=0.5, rely=0.48, anchor='center')
         self.google_host.bind('<Configure>', self._resize_active_google_hub)
+        self.google_host.bind('<Unmap>', lambda _e: self._hide_google_hub_windows())
 
         tk.Button(
             tbar,

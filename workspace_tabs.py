@@ -47,6 +47,7 @@ class WorkspaceTabsMixin:
             'current': '',
             'mode': 'folder',
             'view_mode': 'files',
+            'explorer_view_mode': 'columns',
             'folder_group': 'الكل',
             'project_group': 'الكل',
             'discipline': 'الكل',
@@ -286,6 +287,7 @@ class WorkspaceTabsMixin:
             rec['current'] = str(getattr(self, 'current', '') or '')
             rec['mode'] = getattr(self, 'mode', 'folder') or 'folder'
             rec['view_mode'] = vm
+            rec['explorer_view_mode'] = getattr(self, 'explorer_view_mode', 'columns') or 'columns'
             rec['folder_group'] = getattr(self, 'folder_group', 'الكل') or 'الكل'
             rec['project_group'] = getattr(self, 'project_group', 'الكل') or 'الكل'
             rec['discipline'] = getattr(self, 'discipline', 'الكل') or 'الكل'
@@ -314,6 +316,7 @@ class WorkspaceTabsMixin:
                         'current': t.get('current', ''),
                         'mode': t.get('mode', 'folder'),
                         'view_mode': t.get('view_mode', 'files'),
+                        'explorer_view_mode': t.get('explorer_view_mode', 'columns'),
                         'folder_group': t.get('folder_group', 'الكل'),
                         'project_group': t.get('project_group', 'الكل'),
                         'discipline': t.get('discipline', 'الكل'),
@@ -604,6 +607,7 @@ class WorkspaceTabsMixin:
                 cur_p = Path(str(rec.get('current') or rp))
                 self.current = cur_p if cur_p.is_dir() and is_project_path(cur_p) else rp
                 self.mode = rec.get('mode') or 'folder'
+                self.explorer_view_mode = rec.get('explorer_view_mode') or 'columns'
                 self.folder_group = rec.get('folder_group') or 'الكل'
                 self.project_group = rec.get('project_group') or 'الكل'
                 self.discipline = rec.get('discipline') or 'الكل'

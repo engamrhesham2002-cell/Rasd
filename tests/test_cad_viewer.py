@@ -546,6 +546,209 @@ class CadEngineTests(unittest.TestCase):
                     pass
                 app.destroy()
 
+    def test_insert_layer0_byblock_bylayer_multilayer_and_minsert(self):
+        import ezdxf
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / 'blocks_layers.dxf'
+            doc = ezdxf.new('R2010')
+            doc.layers.add('WALLS', color=1)    # Red (255, 0, 0)
+            doc.layers.add('PIPE', color=3)     # Green (0, 255, 0)
+            doc.layers.add('HIDDEN_L', color=5) # Blue (0, 0, 255)
+            doc.layers.get('HIDDEN_L').off()
+            doc.layers.add('FROZEN_L', color=6) # Magenta
+            doc.layers.get('FROZEN_L').freeze()
+            doc.layers.add('EMPTY_L', color=2)  # Yellow, 0 entities
+
+            # Multi-layer leaf block: first item on HIDDEN_L, second on PIPE, third on '0' with BYBLOCK color (aci=0)
+            mb = doc.blocks.new(name='MULTI_SYM')
+            mb.add_line((0, 0), (10, 0), dxfattribs={'layer': 'HIDDEN_L'})
+            mb.add_line((0, 5), (10, 5), dxfattribs={'layer': 'PIPE'})
+            mb.add_line((0, 10), (10, 10), dxfattribs={'layer': '0', 'color': 0})  # BYBLOCK
+            mb.add_solid([(0, 0), (4, 0), (0, 4), (4, 4)], dxfattribs={'layer': 'PIPE'})
+
+            msp = doc.modelspace()
+            # Insert MULTI_SYM 3 times on WALLS with explicit color=2 (Yellow) -> becomes leaf symbol block
+            for i in range(3):
+                msp.add_blockref('MULTI_SYM', (i * 20.0, 0.0), dxfattribs={'layer': 'WALLS', 'color': 2})
+            # Case-insensitive layer name ('walls' should map to 'WALLS', not duplicate)
+            msp.add_line((0, 30), (50, 30), dxfattribs={'layer': 'walls'})
+            # MINSERT 2x3 grid
+            grid_blk = doc.blocks.new(name='GRID_CELL')
+            grid_blk.add_circle((0, 0), radius=1.0, dxfattribs={'layer': '0'})
+            msp.add_blockref('GRID_CELL', (0, 50), dxfattribs={
+                'layer': 'PIPE', 'row_count': 2, 'column_count': 3,
+                'row_spacing': 10.0, 'column_spacing': 10.0,
+            })
+            doc.saveas(str(p))
+
+            cad = ce.load_cad_document(p, use_cache=False)
+            model = cad.layouts['Model']
+
+            # All doc.layers must be present (including off, frozen, and empty!)
+            for lname in ('WALLS', 'PIPE', 'HIDDEN_L', 'FROZEN_L', 'EMPTY_L', '0'):
+                self.assertIn(lname, model.layers)
+            self.assertNotIn('walls', model.layers)  # normalized to WALLS
+            self.assertFalse(model.layers['HIDDEN_L']['on'])
+            self.assertTrue(model.layers['HIDDEN_L']['off'])
+            self.assertFalse(model.layers['FROZEN_L']['on'])
+            self.assertTrue(model.layers['FROZEN_L']['frozen'])
+
+            # MINSERT 2x3 -> 6 instances + 3 MULTI_SYM instances = 9 instances
+            self.assertEqual(len(model.instances), 9)
+
+            # Multi-layer leaf block: even when HIDDEN_L (primary_layer) and WALLS (ins_lyr) are OFF,
+            # isolating ONLY {'PIPE'} MUST still render the PIPE geometry inside MULTI_SYM!
+            c, z = ce.fit_zoom_and_center((-5, -5, 65, 20), 400, 300)
+            im_pipe_only = ce.render_cad_viewport(model, 400, 300, c, z, visible_layers={'PIPE'}, bg_mode='dark')
+            self.assertGreater(max(ImageStat.Stat(im_pipe_only).stddev), 2.0)
+
+            # Turning on ONLY {'WALLS'} renders the layer-'0' BYBLOCK line with the INSERT's yellow color!
+            im_walls_only = ce.render_cad_viewport(model, 400, 300, c, z, visible_layers={'WALLS'}, bg_mode='dark')
+            self.assertGreater(max(ImageStat.Stat(im_walls_only).stddev), 1.0)
+
+    def test_large_coordinate_float64_precision_and_aligned_text(self):
+        import ezdxf
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / 'utm_precision.dxf'
+            doc = ezdxf.new('R2010')
+            msp = doc.modelspace()
+            ox, oy = 237222882.55, 872725399.47
+            for i in range(10):
+                msp.add_line((ox + i * 2.5, oy), (ox + i * 2.5, oy + 20.0))
+            # Aligned TEXT whose insert is at (0,0) but align_point is at the real drawing coordinate
+            t = msp.add_text('VALVE CHAMBER', height=2.5, dxfattribs={
+                'insert': (0.0, 0.0),
+                'align_point': (ox + 10.0, oy + 10.0),
+                'halign': 1,
+                'valign': 2,
+            })
+            doc.saveas(str(p))
+
+            cad = ce.load_cad_document(p, use_cache=False)
+            model = cad.layouts['Model']
+            # Verify float64 precision preserved (all 10 distinct X positions survive, unlike float32!)
+            xs = sorted({round(float(model._prim_verts[i, 0]), 2) for i in range(len(model._prim_verts))})
+            self.assertEqual(len(xs), 10)
+            self.assertAlmostEqual(xs[-1] - xs[0], 22.5, delta=0.05)
+
+            # Aligned text must be placed near ox+10, oy+10, NOT at (0, 0)
+            self.assertEqual(len(model.texts), 1)
+            self.assertAlmostEqual(model.texts[0][0], ox + 10.0, delta=0.1)
+            self.assertAlmostEqual(model.texts[0][1], oy + 10.0, delta=0.1)
+
+            c, z = ce.fit_zoom_and_center(model.extents, 500, 400)
+            im = ce.render_cad_viewport(model, 500, 400, c, z, bg_mode='dark')
+            self.assertGreater(max(ImageStat.Stat(im).stddev), 5.0)
+
+    def test_entities_fidelity_bulge_hatch_dim_spline_solid_3dface_mtext(self):
+        import ezdxf
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / 'fidelity.dxf'
+            doc = ezdxf.new('R2010')
+            doc.layers.add('GEO', color=4)
+            doc.layers.add('HATCHES', color=2)
+            doc.layers.add('DIMS', color=3)
+            msp = doc.modelspace()
+
+            # LWPOLYLINE with positive & negative bulges
+            msp.add_lwpolyline([(0, 0, 0.5), (20, 0, -0.5), (40, 0, 0.0)], format='xyb', dxfattribs={'layer': 'GEO'})
+            # Solid HATCH
+            h = msp.add_hatch(color=2, dxfattribs={'layer': 'HATCHES'})
+            h.paths.add_polyline_path([(0, 20), (20, 20), (20, 35), (0, 35)], is_closed=True)
+            # SPLINE & ELLIPSE
+            msp.add_spline([(0, 40), (10, 50), (20, 42), (30, 55)], dxfattribs={'layer': 'GEO'})
+            msp.add_ellipse((50, 25), major_axis=(10, 0), ratio=0.6, dxfattribs={'layer': 'GEO'})
+            # 3DFACE cyclic vertex order check (must NOT swap v2/v3)
+            msp.add_3dface([(60, 0), (70, 0), (70, 10), (60, 10)], dxfattribs={'layer': 'GEO'})
+            # Linear DIMENSION rendered via virtual_entities()
+            dim = msp.add_linear_dim(base=(0, -10), p1=(0, 0), p2=(40, 0), dxfattribs={'layer': 'DIMS'})
+            dim.render()
+            # Formatted multiline MTEXT
+            msp.add_mtext(r'{\fArial|b1;LINE 1 %%c100}\P\H0.8x;LINE 2 90%%d %%p0.5', dxfattribs={
+                'insert': (5, 60), 'char_height': 4.0, 'layer': 'GEO',
+            })
+            doc.saveas(str(p))
+
+            cad = ce.load_cad_document(p, use_cache=False)
+            model = cad.layouts['Model']
+            # Verify MTEXT cleanup & multiline preserved
+            mtext_vals = [t[3] for t in model.texts if 'LINE 1' in t[3]]
+            self.assertEqual(len(mtext_vals), 1)
+            self.assertIn('Ø100', mtext_vals[0])
+            self.assertIn('\n', mtext_vals[0])
+            self.assertIn('°', mtext_vals[0])
+            self.assertIn('±', mtext_vals[0])
+            # Verify DIMENSION geometry extracted
+            self.assertGreater(model.layers['DIMS']['count'], 0)
+            # Verify HATCH solid extracted
+            self.assertGreater(model.layers['HATCHES']['count'], 0)
+            # Verify 3DFACE did not swap v2/v3 (segment from (70,0) -> (70,10) -> (60,10))
+            found_3dface = False
+            for lyr, _rgb, arr, _bb, _sol in model.primitives:
+                if lyr == 'GEO' and len(arr) == 5 and abs(arr[0, 0] - 60.0) < 0.01 and abs(arr[2, 0] - 70.0) < 0.01 and abs(arr[2, 1] - 10.0) < 0.01:
+                    found_3dface = True
+                    break
+            self.assertTrue(found_3dface)
+
+            c, z = ce.fit_zoom_and_center(model.extents, 600, 450)
+            im = ce.render_cad_viewport(model, 600, 450, c, z, bg_mode='dark')
+            self.assertGreater(max(ImageStat.Stat(im).stddev), 5.0)
+
+    def test_viewer_layers_panel_completeness_and_toggle(self):
+        import time as _t
+        import tkinter as tk
+        from tkinter import ttk
+        from cad_viewer import CadViewerMixin
+        import ezdxf
+
+        class _Host(tk.Tk, CadViewerMixin):
+            pass
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / 'ui_layers.dxf'
+            doc = ezdxf.new('R2010')
+            doc.layers.add('L_ON', color=1)
+            doc.layers.add('L_OFF', color=3)
+            doc.layers.get('L_OFF').off()
+            doc.layers.add('L_FROZEN', color=5)
+            doc.layers.get('L_FROZEN').freeze()
+            doc.layers.add('L_EMPTY', color=2)
+            doc.modelspace().add_line((0, 0), (100, 0), dxfattribs={'layer': 'L_ON'})
+            doc.modelspace().add_line((0, 10), (100, 10), dxfattribs={'layer': 'L_OFF'})
+            doc.saveas(str(p))
+
+            app = _Host()
+            app.withdraw()
+            try:
+                win = app.open_cad_viewer(p)
+                win.geometry('1180x760+80+80')
+                trees = []
+                for _ in range(120):
+                    app.update()
+                    _t.sleep(0.03)
+                    trees = []
+                    def _walk(w):
+                        for c in w.winfo_children():
+                            if isinstance(c, ttk.Treeview):
+                                trees.append(c)
+                            _walk(c)
+                    _walk(win)
+                    if trees and len(trees[0].get_children()) >= 4:
+                        break
+                tv = trees[0]
+                children = set(tv.get_children())
+                for lname in ('L_ON', 'L_OFF', 'L_FROZEN', 'L_EMPTY'):
+                    self.assertIn(lname, children)
+                self.assertEqual(tv.item('L_ON', 'values')[0], '✓')
+                self.assertEqual(tv.item('L_OFF', 'values')[0], '○')
+                self.assertEqual(tv.item('L_FROZEN', 'values')[0], '❄')
+            finally:
+                try:
+                    win.destroy()
+                except Exception:
+                    pass
+                app.destroy()
+
 
 if __name__ == '__main__':
     unittest.main()

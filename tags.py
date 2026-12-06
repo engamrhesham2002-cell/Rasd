@@ -140,6 +140,8 @@ class TagsMixin:
     self.log_activity('حذف هاشتاجات محفوظة', 'حذف من كتالوج المشروع والعناصر المرتبطة: ' + ', '.join(sorted(removed)))
    self.refresh_tag_filters()
    self.populate()
+   if hasattr(self, '_is_miller_active') and self._is_miller_active():
+    self._refresh_miller_columns()
    if hasattr(self, 'search_page') and self.search_page.winfo_exists() and self.search_page.winfo_ismapped():
     self.refresh_search_cache()
     self.render_search_results()
@@ -344,6 +346,8 @@ class TagsMixin:
      render_specialty_checkboxes()
      self.refresh_tag_filters()
      self.populate()
+     if hasattr(self, '_is_miller_active') and self._is_miller_active():
+      self._refresh_miller_columns()
      self.update_rail_selection()
     else:
      rel_paths.clear()
@@ -418,6 +422,8 @@ class TagsMixin:
     self.show_files_collection()
    else:
     self.refresh_tag_filters(); self.populate(); self.update_rail_selection()
+    if hasattr(self, '_is_miller_active') and self._is_miller_active():
+     self._refresh_miller_columns()
 
   render_specialty_checkboxes()
 
@@ -463,7 +469,10 @@ class TagsMixin:
      if removed: logs_to_write.append(('تخصيص المجلد', f'إزالة تخصصات من المجلد «{d.name}»: ' + ', '.join(sorted(removed)), d))
    for act, det, p_log in logs_to_write:
     self.log_activity(act, det, path=p_log)
-   self.refresh_tag_filters(); self.populate(); self.update_rail_selection(); win.destroy()
+   self.refresh_tag_filters(); self.populate(); self.update_rail_selection()
+   if hasattr(self, '_is_miller_active') and self._is_miller_active():
+    self._refresh_miller_columns()
+   win.destroy()
 
   tk.Button(buttons, text='[✓ حفظ ربط المجلد بالتخصصات المحددة]', command=save, bg=BG_HEADER, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX, activeforeground=BG_VOID, relief='solid', borderwidth=1, font=(TERM_FONT, 9, 'bold'), padx=14, pady=6, cursor='hand2').pack(side='right')
   ttk.Button(buttons, text='[إغلاق]', command=win.destroy).pack(side='left')
@@ -644,6 +653,8 @@ class TagsMixin:
     self.log_activity('تعديل هاشتاجات الملف', details, path=p)
    self.refresh_tag_filters()
    self.populate()
+   if hasattr(self, '_is_miller_active') and self._is_miller_active():
+    self._refresh_miller_columns()
    if hasattr(self, 'search_page') and self.search_page.winfo_exists() and self.search_page.winfo_ismapped():
     self.refresh_search_cache()
     self.render_search_results()
@@ -667,10 +678,26 @@ class TagsMixin:
   if hasattr(self,'status'):self.status.set(f'تم نسخ مسارات {len(paths):,} ملف')
 
  def selected_paths(self,tree=None):
+  file_tree=getattr(self,'file_tree',None)
   if tree is None:
-   tree=getattr(self,'file_tree',None)
-   if hasattr(self,'search_page') and self.search_page.winfo_exists() and self.search_page.winfo_ismapped() and self.search_nb.tabs():tree=self.search_views.get(self.search_nb.tab(self.search_nb.select(),'text'),tree)
-  return [Path(p) for p in (tree.selection() if tree else ()) if not str(p).startswith('activity:')]
+   if hasattr(self,'search_page') and self.search_page.winfo_exists() and self.search_page.winfo_ismapped() and self.search_nb.tabs():
+    tree=self.search_views.get(self.search_nb.tab(self.search_nb.select(),'text'),file_tree)
+   elif hasattr(self,'_is_miller_active') and self._is_miller_active():
+    mv=getattr(self,'miller_view',None)
+    if mv is not None and mv.winfo_exists() and hasattr(mv,'get_selected_paths'):
+     miller_paths=mv.get_selected_paths()
+     if miller_paths:
+      return miller_paths
+    tree=file_tree
+   else:
+    tree=file_tree
+  elif tree is file_tree and hasattr(self,'_is_miller_active') and self._is_miller_active():
+   mv=getattr(self,'miller_view',None)
+   if mv is not None and mv.winfo_exists() and hasattr(mv,'get_selected_paths'):
+    miller_paths=mv.get_selected_paths()
+    if miller_paths:
+     return miller_paths
+  return [Path(p) for p in (tree.selection() if tree and tree.winfo_exists() else ()) if not str(p).startswith('activity:')]
 
  def clear_selected_tags(self,tree):
   paths=[p for p in self.selected_paths(tree) if p.is_file() or p.is_dir()]
@@ -687,6 +714,8 @@ class TagsMixin:
    with connect() as c:self.search_cache=c.execute(FILE_ROWS_SQL,(self.project,)).fetchall()
    self.render_search_results()
   self.populate()
+  if hasattr(self,'_is_miller_active') and self._is_miller_active():
+   self._refresh_miller_columns()
 
  def remove_tag_from_file(self,path,tag):
   path=Path(path)
@@ -700,3 +729,5 @@ class TagsMixin:
    with connect() as c:self.search_cache=c.execute(FILE_ROWS_SQL,(self.project,)).fetchall()
    self.render_search_results()
   self.populate()
+  if hasattr(self,'_is_miller_active') and self._is_miller_active():
+   self._refresh_miller_columns()

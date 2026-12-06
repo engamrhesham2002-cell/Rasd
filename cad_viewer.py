@@ -143,6 +143,7 @@ class CadViewerMixin:
                             _ld._inst_bboxes = None
                             _ld._inst_lids = None
                             _ld._inst_eff_lids = None
+                            _ld._inst_multi_lids = {}
                             _ld._inst_rgbs = None
                             _ld._inst_affines = None
                             _ld._inst_bnames = []
@@ -312,10 +313,13 @@ class CadViewerMixin:
         lbtns.grid(row=2, column=0, sticky='ew', padx=6, pady=(0, 4))
         tk.Button(lbtns, text=RLM + 'إظهار الكل', command=lambda: _set_all_layers(True),
                   bg=BG_VOID, fg=ACCENT_MATRIX, relief='solid', borderwidth=1,
-                  font=(TERM_FONT, 8, 'bold'), padx=6, pady=2, cursor='hand2').pack(side='right', fill='x', expand=True, padx=(2, 0))
+                  font=(TERM_FONT, 8, 'bold'), padx=4, pady=2, cursor='hand2').pack(side='right', fill='x', expand=True, padx=(2, 0))
+        tk.Button(lbtns, text=RLM + 'عزل', command=lambda: _isolate_selected_layer(),
+                  bg=BG_VOID, fg=ACCENT_CYAN, relief='solid', borderwidth=1,
+                  font=(TERM_FONT, 8, 'bold'), padx=4, pady=2, cursor='hand2').pack(side='right', fill='x', expand=True, padx=2)
         tk.Button(lbtns, text=RLM + 'إخفاء الكل', command=lambda: _set_all_layers(False),
                   bg=BG_VOID, fg=ACCENT_DANGER, relief='solid', borderwidth=1,
-                  font=(TERM_FONT, 8, 'bold'), padx=6, pady=2, cursor='hand2').pack(side='left', fill='x', expand=True, padx=(0, 2))
+                  font=(TERM_FONT, 8, 'bold'), padx=4, pady=2, cursor='hand2').pack(side='left', fill='x', expand=True, padx=(0, 2))
 
         lscroll_wrap = tk.Frame(layers_panel, bg=BG_VOID, highlightbackground=BORDER_DIM, highlightthickness=1)
         lscroll_wrap.grid(row=3, column=0, sticky='nsew', padx=6, pady=(0, 6))
@@ -704,6 +708,32 @@ class CadViewerMixin:
             _rebuild_layers_list()
             _render_scene()
 
+        def _isolate_selected_layer(target_iid=None):
+            ldata = _active_layout()
+            if not ldata:
+                return
+            iid = target_iid
+            if not iid:
+                sel = layers_tv.selection()
+                iid = sel[0] if sel else None
+            if not iid or iid not in ldata.layers:
+                return
+            if st['visible_layers'] == {iid}:
+                st['visible_layers'] = {k for k, v in ldata.layers.items() if v.get('on', True)} or set(ldata.layers.keys())
+            else:
+                st['visible_layers'] = {iid}
+            _rebuild_layers_list()
+            _render_scene()
+
+        def _layer_status_glyph(info, is_vis):
+            if is_vis:
+                return '✓'
+            if info.get('frozen'):
+                return '❄'
+            if info.get('off'):
+                return '○'
+            return ' '
+
         def _readable_layer_hex(rgb):
             r, g, b = int(rgb[0]), int(rgb[1]), int(rgb[2])
             luma = 0.299 * r + 0.587 * g + 0.114 * b
@@ -735,7 +765,7 @@ class CadViewerMixin:
                 layers_tv.tag_configure(tag_name, foreground=fg_hex, background=BG_PANEL)
                 layers_tv.insert(
                     '', 'end', iid=lname,
-                    values=('✓' if on else ' ', f'  {lname}', str(info['count'])),
+                    values=(_layer_status_glyph(info, on), f'  {lname}', str(info['count'])),
                     tags=(tag_name if on else 'layer_off',),
                 )
 
@@ -756,12 +786,18 @@ class CadViewerMixin:
             fg_hex = _readable_layer_hex(info['color'])
             tag_name = f'lyr_{fg_hex[1:]}'
             layers_tv.tag_configure(tag_name, foreground=fg_hex, background=BG_PANEL)
-            layers_tv.item(iid, values=('✓' if on else ' ', f'  {iid}', str(info['count'])),
+            layers_tv.item(iid, values=(_layer_status_glyph(info, on), f'  {iid}', str(info['count'])),
                            tags=(tag_name if on else 'layer_off',))
             lcount_var.set(f"{len(st['visible_layers'])}/{len(ldata.layers)}")
             _render_scene()
 
+        def _on_layer_double_click(event):
+            iid = layers_tv.identify_row(event.y)
+            if iid:
+                _isolate_selected_layer(iid)
+
         layers_tv.bind('<ButtonRelease-1>', _on_layer_click)
+        layers_tv.bind('<Double-Button-1>', _on_layer_double_click)
         lsearch_var.trace_add('write', _rebuild_layers_list)
 
         def _switch_layout(name):

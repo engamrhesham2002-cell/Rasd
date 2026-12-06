@@ -225,51 +225,44 @@ class QuickPaletteMixin:
                     'المشروع الحالي',
                     '🗂  تصفح المجلدات',
                     'folder mode مجلدات تصفح',
-                    self.show_folder_mode,
-                ))
-            if hasattr(self, 'select_project_scope'):
-                items.append((
-                    'المشروع الحالي',
-                    '📋  ملفات المشروع بالكامل',
-                    'project files scope كل ملفات المشروع',
-                    self.select_project_scope,
+                    lambda: self._run_in_explorer(self.show_folder_mode),
                 ))
             items.append((
                 'المشروع الحالي',
                 '★  المفضلة (Favorites)',
                 'favorites مفضلة',
-                lambda: self.show_collection('favorites'),
+                lambda: self._run_in_explorer(lambda: self.show_collection('favorites')),
             ))
             items.append((
                 'المشروع الحالي',
                 '◷  آخر ما فتحته (Recently opened)',
                 'recent opened مفتوحة مؤخرا',
-                lambda: self.show_collection('opened'),
+                lambda: self._run_in_explorer(lambda: self.show_collection('opened')),
             ))
             items.append((
                 'المشروع الحالي',
                 '＋  أضيف حديثًا (Recently added)',
                 'recent added مضافة حديثا',
-                lambda: self.show_collection('added'),
+                lambda: self._run_in_explorer(lambda: self.show_collection('added')),
             ))
             items.append((
                 'المشروع الحالي',
                 '↻  سجل التغييرات (Change log)',
                 'changes log سجل التغييرات',
-                lambda: self.show_collection('changes'),
+                lambda: self._run_in_explorer(lambda: self.show_collection('changes')),
             ))
             items.append((
                 'المشروع الحالي',
                 '🗑  سلة المهملات (Recycle bin)',
                 'recycle bin سلة مهملات',
-                lambda: self.show_collection('recycle_bin'),
+                lambda: self._run_in_explorer(lambda: self.show_collection('recycle_bin')),
             ))
             if hasattr(self, 'rescan'):
                 items.append((
                     'المشروع الحالي',
                     '🔄  تحديث فهرسة المشروع (F5)',
                     'rescan refresh فهرسة تحديث f5',
-                    self.rescan,
+                    lambda: self._run_in_explorer(self.rescan),
                 ))
             items.append((
                 'المشروع الحالي',
@@ -300,14 +293,24 @@ class QuickPaletteMixin:
                     'العرض',
                     '◧  إظهار / إخفاء لوحة المعاينة الجانبية',
                     'preview panel toggle معاينة اخفاء اظهار',
-                    self.toggle_preview_panel,
+                    lambda: self._run_in_explorer(self.toggle_preview_panel),
                 ))
             if hasattr(self, 'toggle_workspace_rail'):
                 items.append((
                     'العرض',
-                    '☰  إظهار / إخفاء قائمة المساحة اليمنى (Ctrl+B)',
-                    'sidebar workspace rail toggle قائمة مساحة توسيع ctrl+b',
+                    '☰  قائمة المساحة اليمنى / مساحة العمل (Win+Space · Ctrl+B)',
+                    'sidebar workspace rail quick palette قائمة مساحة العمل ctrl+b win+space',
                     self.toggle_workspace_rail,
+                ))
+
+        # 6b) تخصصات المشروع الحالي في البحث السريع
+        if cfg.get('show_current_project', True) and cur_proj and getattr(self, 'root', None):
+            for tag in self._get_workspace_specialties():
+                items.append((
+                    'التخصصات',
+                    f'●  {tag}',
+                    f'specialty تخصص {tag}',
+                    lambda t=tag: self._run_in_explorer(lambda: self.show_specialty(t)),
                 ))
 
         # 7) الإعدادات والنظام
@@ -356,8 +359,216 @@ class QuickPaletteMixin:
 
         return items
 
+    def _get_workspace_specialties(self):
+        cur_proj = getattr(self, 'project', None) or ''
+        if not cur_proj:
+            return []
+        try:
+            with storage.connect() as c:
+                c.execute(
+                    'CREATE TABLE IF NOT EXISTS folder_specialty_catalog('
+                    'project TEXT, tag TEXT, created TEXT, PRIMARY KEY(project, tag))'
+                )
+                rows = c.execute(
+                    'select tag from folder_specialty_catalog where project=? '
+                    'union select distinct tag from folder_tags where project=?',
+                    (cur_proj, cur_proj),
+                ).fetchall()
+            return sorted({r[0] for r in rows if r and r[0]})
+        except Exception:
+            return []
+
+    def _ensure_explorer_ready(self):
+        """يعيد بناء واجهة الإكسبلورر إذا كانت قد أُزيلت عند الانتقال لشاشة أخرى (مثل تقويم Google أو Keep)."""
+        exp = getattr(self, 'explorer_page', None)
+        exp_alive = False
+        if exp is not None:
+            try:
+                exp_alive = bool(exp.winfo_exists())
+            except tk.TclError:
+                exp_alive = False
+        if not exp_alive and getattr(self, 'project', None) and getattr(self, 'root', None) and hasattr(self, 'build_explorer'):
+            self.build_explorer()
+
+    def _run_in_explorer(self, fn):
+        if fn is None:
+            return None
+        self._ensure_explorer_ready()
+        return fn()
+
+    def _active_workspace_key(self):
+        vm = getattr(self, 'view_mode', 'files') or 'files'
+        if vm == 'specialty':
+            return 'specialty:' + str(getattr(self, 'specialty_filter', '') or '')
+        if vm in ('favorites', 'opened', 'added', 'changes', 'recycle_bin'):
+            return vm
+        return 'folder'
+
+    def build_workspace_menu_sections(self):
+        """يبني أقسام قائمة مساحة العمل (// WORKSPACE) المنقولة من الشريط الجانبي إلى Win+Space."""
+        cur_proj = getattr(self, 'project', None) or ''
+        cur_root = getattr(self, 'root', None)
+        in_project = bool(cur_proj and cur_root)
+        sections = []
+
+        if in_project:
+            browse_items = []
+            if hasattr(self, 'show_folder_mode'):
+                browse_items.append({
+                    'key': 'folder',
+                    'cat': 'التصفح',
+                    'label': tr('ملفات المجلدات'),
+                    'keywords': 'folder files browse ملفات المجلدات التصفح',
+                    'action': lambda: self._run_in_explorer(self.show_folder_mode),
+                })
+            if browse_items:
+                sections.append({
+                    'id': 'browse',
+                    'title': tr('التصفح'),
+                    'items': browse_items,
+                })
+
+            quick_items = [
+                {
+                    'key': 'favorites',
+                    'cat': 'الوصول السريع',
+                    'label': tr('★  المفضلة'),
+                    'keywords': 'favorites quick access المفضلة مفضلة',
+                    'action': lambda: self._run_in_explorer(lambda: self.show_collection('favorites')),
+                },
+                {
+                    'key': 'opened',
+                    'cat': 'الوصول السريع',
+                    'label': tr('◷  آخر ما فتحته'),
+                    'keywords': 'recently opened recent آخر ما فتحته مفتوحة',
+                    'action': lambda: self._run_in_explorer(lambda: self.show_collection('opened')),
+                },
+                {
+                    'key': 'added',
+                    'cat': 'الوصول السريع',
+                    'label': tr('＋  أضيف حديثًا'),
+                    'keywords': 'recently added recent أضيف حديثا مضافة',
+                    'action': lambda: self._run_in_explorer(lambda: self.show_collection('added')),
+                },
+                {
+                    'key': 'changes',
+                    'cat': 'الوصول السريع',
+                    'label': tr('↻  سجل التغييرات'),
+                    'keywords': 'change log changes activity سجل التغييرات',
+                    'action': lambda: self._run_in_explorer(lambda: self.show_collection('changes')),
+                },
+                {
+                    'key': 'calendar',
+                    'cat': 'الوصول السريع',
+                    'label': tr('▦  تقويم Google'),
+                    'keywords': 'google calendar tasks تقويم مواعيد مهام',
+                    'action': lambda: self.show_google_hub('calendar') if hasattr(self, 'show_google_hub') else None,
+                    'alt_action': (lambda: self.open_google_in_new_tab('calendar')) if hasattr(self, 'open_google_in_new_tab') else None,
+                },
+                {
+                    'key': 'keep',
+                    'cat': 'الوصول السريع',
+                    'label': tr('📝  ملاحظات Keep'),
+                    'keywords': 'google keep notes ملاحظات نوتس',
+                    'action': lambda: self.show_google_hub('keep') if hasattr(self, 'show_google_hub') else None,
+                    'alt_action': (lambda: self.open_google_in_new_tab('keep')) if hasattr(self, 'open_google_in_new_tab') else None,
+                },
+                {
+                    'key': 'relations',
+                    'cat': 'الوصول السريع',
+                    'label': tr('🕸  شجرة الملفات المرتبطة'),
+                    'keywords': 'related files tree شجرة الملفات المرتبطة علاقات',
+                    'action': lambda p=cur_proj: self.show_relations_view(p),
+                },
+                {
+                    'key': 'all_relations',
+                    'cat': 'الوصول السريع',
+                    'label': tr('🌐  شجرة الملفات كلها'),
+                    'keywords': 'all related trees شجرة الملفات كلها كل الأشجار',
+                    'action': lambda p=cur_proj: self.show_relations_view(p, show_all=True),
+                },
+                {
+                    'key': 'recycle_bin',
+                    'cat': 'الوصول السريع',
+                    'label': tr('🗑  سلة المهملات'),
+                    'keywords': 'recycle bin trash سلة المهملات مهملات',
+                    'action': lambda: self._run_in_explorer(lambda: self.show_collection('recycle_bin')),
+                },
+            ]
+            sections.append({
+                'id': 'quick_access',
+                'title': tr('الوصول السريع'),
+                'items': quick_items,
+            })
+
+            spec_items = []
+            for tag in self._get_workspace_specialties():
+                spec_items.append({
+                    'key': 'specialty:' + tag,
+                    'cat': 'التخصصات',
+                    'label': f'●  {tag}',
+                    'keywords': f'specialty specialties تخصص التخصصات {tag}',
+                    'action': lambda t=tag: self._run_in_explorer(lambda: self.show_specialty(t)),
+                    'no_translate': True,
+                })
+            sections.append({
+                'id': 'specialties',
+                'title': tr('التخصصات'),
+                'items': spec_items,
+                'header_action': ('＋', lambda: self._run_in_explorer(self.edit_folder_specialties)) if hasattr(self, 'edit_folder_specialties') else None,
+            })
+
+            footer_items = [
+                {
+                    'key': 'open_root',
+                    'cat': 'المشروع الحالي',
+                    'label': tr('📂  فتح مجلد المشروع'),
+                    'keywords': 'open project folder explorer فتح مجلد المشروع',
+                    'action': lambda r=cur_root: os.startfile(str(r)),
+                },
+            ]
+            if hasattr(self, '_export_current_project'):
+                footer_items.append({
+                    'key': 'export_project',
+                    'cat': 'المشروع الحالي',
+                    'label': tr('📦  نسخة من المشروع'),
+                    'keywords': 'project backup export نسخة من المشروع تصدير',
+                    'action': self._export_current_project,
+                })
+            sections.append({
+                'id': 'project_actions',
+                'title': tr('إجراءات المشروع'),
+                'items': footer_items,
+                'is_footer': True,
+            })
+        else:
+            sections.append({
+                'id': 'quick_access',
+                'title': tr('الوصول السريع'),
+                'items': [
+                    {
+                        'key': 'calendar',
+                        'cat': 'Google',
+                        'label': tr('▦  تقويم Google'),
+                        'keywords': 'google calendar tasks تقويم مواعيد مهام',
+                        'action': lambda: self.show_google_hub('calendar') if hasattr(self, 'show_google_hub') else None,
+                        'alt_action': (lambda: self.open_google_in_new_tab('calendar')) if hasattr(self, 'open_google_in_new_tab') else None,
+                    },
+                    {
+                        'key': 'keep',
+                        'cat': 'Google',
+                        'label': tr('📝  ملاحظات Keep'),
+                        'keywords': 'google keep notes ملاحظات نوتس',
+                        'action': lambda: self.show_google_hub('keep') if hasattr(self, 'show_google_hub') else None,
+                        'alt_action': (lambda: self.open_google_in_new_tab('keep')) if hasattr(self, 'open_google_in_new_tab') else None,
+                    },
+                ],
+            })
+
+        return sections
+
     def open_quick_palette(self, _event=None):
-        """يفتح نافذة الوصول السريع العائمة بأسلوب Omarchy (Walker/Fuzzel Launcher)."""
+        """يفتح قائمة مساحة العمل والوصول السريع العائمة (Win+Space / Ctrl+Space / Ctrl+K / Ctrl+B)."""
         if getattr(self, 'locked', False):
             return 'break'
         existing = getattr(self, '_quick_palette_win', None)
@@ -370,7 +581,26 @@ class QuickPaletteMixin:
             except tk.TclError:
                 pass
 
+        cur_proj = getattr(self, 'project', None) or ''
+        in_project = bool(cur_proj and getattr(self, 'root', None))
+        workspace_sections = self.build_workspace_menu_sections()
         all_items = self.build_quick_palette_items()
+
+        # دمج عناصر مساحة العمل مع أوامر اللوحة للبحث الشامل بدون تكرار
+        searchable_items = []
+        seen_keys = set()
+        for sec in workspace_sections:
+            for item in sec['items']:
+                sig = (item['cat'], item['label'])
+                if sig not in seen_keys:
+                    seen_keys.add(sig)
+                    searchable_items.append((item['cat'], item['label'], item['keywords'], item['action'], item.get('alt_action')))
+        for cat, label, kw, fn in all_items:
+            sig = (cat, label)
+            if sig not in seen_keys:
+                seen_keys.add(sig)
+                searchable_items.append((cat, label, kw, fn, None))
+
         win = tk.Toplevel(self)
         win._rasd_natural_layout = True
         self._quick_palette_win = win
@@ -378,34 +608,64 @@ class QuickPaletteMixin:
         win.configure(bg=ACCENT_MATRIX)
         win.transient(self)
 
-        w, h = 650, 470
+        w = 660
+        try:
+            max_h = max(460, self.winfo_screenheight() - 100)
+        except tk.TclError:
+            max_h = 620
+        h = min(560, max_h)
         try:
             px = self.winfo_rootx() + max(20, (self.winfo_width() - w) // 2)
-            py = self.winfo_rooty() + max(44, min(120, (self.winfo_height() - h) // 5))
+            py = self.winfo_rooty() + max(36, min(90, (self.winfo_height() - h) // 6))
         except tk.TclError:
-            px, py = 200, 120
+            px, py = 200, 100
         win.geometry(f'{w}x{h}+{px}+{py}')
 
         shell = tk.Frame(win, bg=BG_VOID, padx=14, pady=12)
         shell.pack(fill='both', expand=True, padx=2, pady=2)
 
-        # الترويسة بأسلوب Omarchy
+        def _close(_e=None):
+            self._quick_palette_win = None
+            try:
+                if win.winfo_exists():
+                    win.destroy()
+            except tk.TclError:
+                pass
+
+        # الترويسة: // WORKSPACE + اسم المشروع الحالي + زر الإغلاق [×]
         hdr = tk.Frame(shell, bg=BG_VOID)
         hdr.pack(fill='x', pady=(0, 8))
+
         tk.Label(
-            hdr, text='[ ⌘ OMARCHY // RASD_LAUNCHER ]',
-            bg=BG_VOID, fg=ACCENT_MATRIX, font=(MONO_FONT, 9, 'bold'),
+            hdr, text='// WORKSPACE',
+            bg=BG_VOID, fg=ACCENT_MATRIX, font=(MONO_FONT, 10, 'bold'),
         ).pack(side='left')
+
+        if cur_proj:
+            proj_lbl = tk.Label(
+                hdr,
+                text=(RLM + cur_proj) if is_rtl() else cur_proj,
+                bg=BG_HEADER, fg=ACCENT_CYAN,
+                font=(TERM_FONT, 9, 'bold'), padx=8, pady=2,
+            )
+            proj_lbl.pack(side='left', padx=(8, 0))
+
+        close_btn = tk.Button(
+            hdr, text='×', command=_close,
+            bg=BG_PANEL, fg=FG_MUTED, activebackground=ACCENT_DANGER, activeforeground=BG_VOID,
+            relief='solid', borderwidth=1, font=(MONO_FONT, 9, 'bold'), padx=7, pady=1, cursor='hand2',
+        )
+        close_btn.pack(side='right')
 
         count_lbl = tk.Label(
             hdr, text='', bg=BG_HEADER, fg=ACCENT_CYAN, font=(MONO_FONT, 8, 'bold'), padx=8, pady=2,
         )
-        count_lbl.pack(side='right')
+        count_lbl.pack(side='right', padx=(0, 6))
 
         if hasattr(self, 'open_settings'):
             cust_btn = tk.Button(
                 hdr,
-                text=RLM + '⚙ تخصيص',
+                text=RLM + tr('⚙ تخصيص') if is_rtl() else tr('⚙ تخصيص'),
                 command=lambda: (_close(), self.after(40, lambda: self.open_settings(initial_tab='launcher') if 'initial_tab' in self.open_settings.__code__.co_varnames else self.open_settings())),
                 bg=BG_PANEL, fg=FG_MUTED, activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX,
                 relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=1, cursor='hand2',
@@ -428,10 +688,10 @@ class QuickPaletteMixin:
             insertbackground=ACCENT_MATRIX,
             relief='flat',
             borderwidth=0,
-            font=(TERM_FONT, 12, 'bold'),
+            font=(TERM_FONT, 11, 'bold'),
             justify='right' if is_rtl() else 'left',
         )
-        entry.pack(side='left', fill='x', expand=True, ipady=8, padx=(2, 6))
+        entry.pack(side='left', fill='x', expand=True, ipady=7, padx=(2, 6))
 
         tk.Button(
             search_box, text='×', command=lambda: qvar.set(''),
@@ -440,17 +700,18 @@ class QuickPaletteMixin:
         ).pack(side='right')
 
         # قائمة الصفوف الغنية القابلة للتمرير
-        list_wrap = tk.Frame(shell, bg=mix(BG_VOID, BG_PANEL, 0.35), highlightbackground=BORDER_DIM, highlightthickness=1)
+        base_bg = mix(BG_VOID, BG_PANEL, 0.35)
+        list_wrap = tk.Frame(shell, bg=base_bg, highlightbackground=BORDER_DIM, highlightthickness=1)
         list_wrap.pack(fill='both', expand=True)
 
-        cv = tk.Canvas(list_wrap, bg=mix(BG_VOID, BG_PANEL, 0.35), highlightthickness=0, borderwidth=0)
+        cv = tk.Canvas(list_wrap, bg=base_bg, highlightthickness=0, borderwidth=0)
         cv._no_global_scroll = True
         sb = ttk.Scrollbar(list_wrap, orient='vertical', command=cv.yview)
         cv.configure(yscrollcommand=sb.set)
         sb.pack(side='left', fill='y')
         cv.pack(side='right', fill='both', expand=True, padx=4, pady=4)
 
-        rows_frame = tk.Frame(cv, bg=mix(BG_VOID, BG_PANEL, 0.35))
+        rows_frame = tk.Frame(cv, bg=base_bg)
         cv.create_window((0, 0), window=rows_frame, anchor='nw', tags='rows_inner')
 
         def _sync_cv(_e=None):
@@ -474,13 +735,17 @@ class QuickPaletteMixin:
         # شريط التلميحات السفلي
         foot = tk.Frame(shell, bg=BG_VOID)
         foot.pack(fill='x', pady=(8, 0))
+        hint_text = tr('↑↓ تنقل  ·  Enter تنفيذ  ·  اكتب للبحث في الأوامر والمشاريع  ·  Esc إغلاق')
         tk.Label(
             foot,
-            text=RLM + '↑↓ تنقل  ·  Enter تنفيذ  ·  Win+Space / Ctrl+K فتح  ·  Esc إغلاق',
+            text=(RLM + hint_text) if is_rtl() else hint_text,
             bg=BG_VOID, fg=FG_MUTED, font=(TERM_FONT, 8),
         ).pack(side='right')
 
         cat_colors = {
+            'التصفح': ACCENT_MATRIX,
+            'الوصول السريع': ACCENT_CYAN,
+            'التخصصات': ACCENT_CYAN,
             'مشروع': ACCENT_MATRIX,
             'التبويبات': ACCENT_CYAN,
             'Google': ACCENT_AMBER,
@@ -491,30 +756,45 @@ class QuickPaletteMixin:
         }
         filtered = []
         row_widgets = []
-        state = {'sel': 0}
+        workspace_buttons = {}
+        state = {'sel': 0, 'executing': False}
+        active_ws_key = self._active_workspace_key()
 
-        def _close(_e=None):
-            self._quick_palette_win = None
+        def _exec_fn(fn):
+            if fn is None:
+                return 'break'
+            state['executing'] = True
+            _close()
             try:
-                if win.winfo_exists():
-                    win.destroy()
-            except tk.TclError:
-                pass
+                self.after(10, fn)
+            except Exception:
+                fn()
+            return 'break'
 
         def _apply_row_highlight(new_idx, ensure_visible=True):
             if not row_widgets:
                 return
             new_idx = max(0, min(len(row_widgets) - 1, int(new_idx)))
             state['sel'] = new_idx
-            base_bg = mix(BG_VOID, BG_PANEL, 0.35)
             for i, info in enumerate(row_widgets):
                 is_sel = (i == new_idx)
-                rbg = BG_SELECTED if is_sel else base_bg
-                tfg = ACCENT_MATRIX if is_sel else FG_PRIMARY
+                is_act = bool(info.get('active'))
+                if is_sel:
+                    rbg = BG_SELECTED
+                    tfg = ACCENT_MATRIX
+                    bar_col = ACCENT_MATRIX
+                elif is_act:
+                    rbg = mix(BG_SELECTED, base_bg, 0.45)
+                    tfg = ACCENT_MATRIX
+                    bar_col = ACCENT_CYAN
+                else:
+                    rbg = base_bg
+                    tfg = info.get('default_fg', FG_PRIMARY)
+                    bar_col = rbg
                 info['row'].configure(bg=rbg)
-                info['bar'].configure(bg=ACCENT_MATRIX if is_sel else rbg)
+                info['bar'].configure(bg=bar_col)
                 info['title'].configure(bg=rbg, fg=tfg)
-                if info['sc'] is not None:
+                if info.get('sc') is not None:
                     info['sc'].configure(bg=BG_HEADER if is_sel else BG_VOID)
             if ensure_visible:
                 rows_frame.update_idletasks()
@@ -532,38 +812,135 @@ class QuickPaletteMixin:
         def _run_index(idx):
             if 0 <= idx < len(filtered):
                 _, _, fn = filtered[idx]
-                _close()
-                try:
-                    self.after_idle(fn)
-                except Exception:
-                    fn()
+                return _exec_fn(fn)
             return 'break'
 
-        def _refresh(*_args):
-            q = (qvar.get() or '').strip().casefold()
-            tokens = [t for t in q.split() if t]
-            filtered.clear()
-            row_widgets.clear()
-            for child in list(rows_frame.winfo_children()):
-                child.destroy()
+        def _add_workspace_row(item):
+            idx = len(filtered)
+            is_act = (item.get('key') == active_ws_key)
+            filtered.append((item['cat'], item['label'], item['action']))
 
-            for cat, label, kw, fn in all_items:
+            row = tk.Frame(rows_frame, bg=base_bg, cursor='hand2')
+            row.pack(fill='x', pady=1, padx=4)
+
+            bar = tk.Frame(row, bg=ACCENT_CYAN if is_act else base_bg, width=3)
+            bar.pack(side='right' if is_rtl() else 'left', fill='y', padx=(0, 6) if is_rtl() else (0, 6))
+
+            lbl_text = item['label']
+            if is_rtl():
+                lbl_text = RLM + lbl_text
+            default_fg = ACCENT_CYAN if str(item.get('key', '')).startswith('specialty:') else FG_PRIMARY
+            title_lbl = tk.Label(
+                row,
+                text=lbl_text,
+                bg=base_bg,
+                fg=ACCENT_MATRIX if is_act else default_fg,
+                font=(TERM_FONT, 10, 'bold' if is_act else 'normal'),
+                anchor='e' if is_rtl() else 'w',
+            )
+            title_lbl.pack(side='right' if is_rtl() else 'left', fill='x', expand=True, padx=6, pady=5)
+
+            sc_lbl = None
+            if is_act:
+                sc_lbl = tk.Label(
+                    row, text='● ACTIVE', bg=BG_HEADER, fg=ACCENT_MATRIX,
+                    font=(MONO_FONT, 7, 'bold'), padx=6, pady=1,
+                )
+                sc_lbl.pack(side='left' if is_rtl() else 'right', padx=6, pady=5)
+
+            info = {
+                'row': row,
+                'bar': bar,
+                'title': title_lbl,
+                'sc': sc_lbl,
+                'active': is_act,
+                'default_fg': default_fg,
+                'key': item.get('key'),
+            }
+            row_widgets.append(info)
+            if item.get('key'):
+                workspace_buttons[item['key']] = row
+
+            alt_fn = item.get('alt_action')
+            parts = (row, bar, title_lbl) + ((sc_lbl,) if sc_lbl else ())
+            for w_part in parts:
+                w_part.bind('<Enter>', lambda _e, i=idx: _apply_row_highlight(i, ensure_visible=False))
+                w_part.bind('<Button-1>', lambda _e, i=idx: _run_index(i))
+                w_part.bind('<MouseWheel>', _wheel)
+                if alt_fn is not None:
+                    w_part.bind('<Button-2>', lambda _e, f=alt_fn: _exec_fn(f))
+                    w_part.bind('<Control-Button-1>', lambda _e, f=alt_fn: _exec_fn(f))
+
+        def _render_workspace_menu():
+            active_idx = 0
+            for sec in workspace_sections:
+                if sec.get('is_footer'):
+                    tk.Frame(rows_frame, bg=BORDER_DIM, height=1).pack(fill='x', padx=10, pady=(8, 6))
+                sec_hdr = tk.Frame(rows_frame, bg=base_bg)
+                sec_hdr.pack(fill='x', padx=10, pady=(8 if not sec.get('is_footer') else 2, 3))
+
+                sec_title = (RLM + sec['title']) if is_rtl() else sec['title']
+                tk.Label(
+                    sec_hdr,
+                    text=sec_title,
+                    bg=base_bg,
+                    fg=FG_MUTED,
+                    font=(TERM_FONT, 8, 'bold'),
+                    anchor='e' if is_rtl() else 'w',
+                ).pack(side='right' if is_rtl() else 'left')
+
+                hdr_act = sec.get('header_action')
+                if hdr_act:
+                    btn_txt, btn_fn = hdr_act
+                    add_btn = tk.Button(
+                        sec_hdr,
+                        text=btn_txt,
+                        command=lambda f=btn_fn: _exec_fn(f),
+                        bg=BG_HEADER, fg=ACCENT_MATRIX,
+                        activebackground=ACCENT_MATRIX, activeforeground=BG_VOID,
+                        relief='solid', borderwidth=1,
+                        font=(TERM_FONT, 8, 'bold'), padx=7, pady=0, cursor='hand2',
+                    )
+                    add_btn.pack(side='left' if is_rtl() else 'right')
+                    workspace_buttons[f"{sec['id']}:add"] = add_btn
+
+                if not sec['items'] and sec['id'] == 'specialties':
+                    empty_msg = tr('لا توجد تخصصات بعد — اضغط ＋ لإضافة تخصص')
+                    tk.Label(
+                        rows_frame,
+                        text=(RLM + empty_msg) if is_rtl() else empty_msg,
+                        bg=base_bg, fg=FG_MUTED, font=(TERM_FONT, 8),
+                        anchor='e' if is_rtl() else 'w', padx=16, pady=3,
+                    ).pack(fill='x')
+                else:
+                    for item in sec['items']:
+                        if item.get('key') == active_ws_key:
+                            active_idx = len(filtered)
+                        _add_workspace_row(item)
+
+            count_lbl.configure(text=f'{len(filtered)} / {len(searchable_items)}')
+            _sync_cv()
+            _apply_row_highlight(active_idx, ensure_visible=True)
+
+        def _render_filtered_list(tokens):
+            matches = []
+            for cat, label, kw, fn, alt_fn in searchable_items:
                 hay = f'{cat} {label} {kw}'.casefold()
                 if all(tok in hay for tok in tokens):
-                    filtered.append((cat, label, fn))
+                    matches.append((cat, label, fn, alt_fn))
 
-            count_lbl.configure(text=f'{len(filtered)} / {len(all_items)}')
-            base_bg = mix(BG_VOID, BG_PANEL, 0.35)
+            count_lbl.configure(text=f'{len(matches)} / {len(searchable_items)}')
 
-            if not filtered:
+            if not matches:
                 tk.Label(
-                    rows_frame, text=RLM + 'لا توجد نتائج مطابقة لبحثك.',
+                    rows_frame, text=RLM + tr('لا توجد نتائج مطابقة لبحثك.'),
                     bg=base_bg, fg=FG_MUTED, font=(TERM_FONT, 10), pady=28,
                 ).pack(fill='x')
                 _sync_cv()
                 return
 
-            for idx, (cat, label, _fn) in enumerate(filtered[:70]):
+            for idx, (cat, label, fn, alt_fn) in enumerate(matches[:70]):
+                filtered.append((cat, label, fn))
                 row = tk.Frame(rows_frame, bg=base_bg, cursor='hand2')
                 row.pack(fill='x', pady=1)
 
@@ -593,22 +970,47 @@ class QuickPaletteMixin:
                     )
                     sc_lbl.pack(side='left', padx=(8, 4), pady=5)
 
-                info = {'row': row, 'bar': bar, 'title': title_lbl, 'sc': sc_lbl}
+                info = {'row': row, 'bar': bar, 'title': title_lbl, 'sc': sc_lbl, 'active': False, 'default_fg': FG_PRIMARY}
                 row_widgets.append(info)
 
                 for w_part in (row, bar, badge, title_lbl) + ((sc_lbl,) if sc_lbl else ()):
                     w_part.bind('<Enter>', lambda _e, i=idx: _apply_row_highlight(i, ensure_visible=False))
                     w_part.bind('<Button-1>', lambda _e, i=idx: _run_index(i))
                     w_part.bind('<MouseWheel>', _wheel)
+                    if alt_fn is not None:
+                        w_part.bind('<Button-2>', lambda _e, f=alt_fn: _exec_fn(f))
+                        w_part.bind('<Control-Button-1>', lambda _e, f=alt_fn: _exec_fn(f))
 
             _sync_cv()
             _apply_row_highlight(0, ensure_visible=True)
+
+        def _refresh(*_args):
+            q = (qvar.get() or '').strip().casefold()
+            tokens = [t for t in q.split() if t]
+            filtered.clear()
+            row_widgets.clear()
+            workspace_buttons.clear()
+            for child in list(rows_frame.winfo_children()):
+                child.destroy()
+
+            if not tokens and in_project:
+                _render_workspace_menu()
+            else:
+                _render_filtered_list(tokens)
 
         def _move(delta):
             if not row_widgets:
                 return 'break'
             _apply_row_highlight(state['sel'] + delta, ensure_visible=True)
             return 'break'
+
+        win._qvar = qvar
+        win._entry = entry
+        win._rows_frame = rows_frame
+        win._close = _close
+        win._filtered = filtered
+        win._workspace_sections = workspace_sections
+        win._workspace_buttons = workspace_buttons
 
         qvar.trace_add('write', _refresh)
         _refresh()
@@ -621,7 +1023,7 @@ class QuickPaletteMixin:
         entry.bind('<KP_Enter>', lambda _e: _run_index(state['sel']))
         entry.bind('<Escape>', lambda _e: (_close(), 'break')[1])
         win.bind('<Escape>', lambda _e: (_close(), 'break')[1])
-        win.bind('<FocusOut>', lambda _e: self.after(90, lambda: _close() if win.winfo_exists() and not win.focus_displayof() else None))
+        win.bind('<FocusOut>', lambda _e: self.after(90, lambda: _close() if (not state['executing']) and win.winfo_exists() and not win.focus_displayof() else None))
 
         win.lift()
         win.focus_force()

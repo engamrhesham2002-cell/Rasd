@@ -9,8 +9,12 @@ import time
 import print_engine as pe
 
 class FileOpsMixin:
- def copy_files_to_clipboard(self, tree=None, is_cut=False):
-  paths = [p.resolve() for p in self.selected_paths(tree) if p.exists()]
+ def copy_files_to_clipboard(self, tree=None, is_cut=False, explicit_paths=None):
+  if explicit_paths is not None:
+   raw = [Path(p) for p in explicit_paths if p]
+  else:
+   raw = self.selected_paths(tree)
+  paths = [p.resolve() for p in raw if p.exists()]
   if not paths: return
   self.app_clipboard = {'action': 'cut' if is_cut else 'copy', 'paths': paths}
   if hasattr(self, 'status'):
@@ -52,7 +56,11 @@ class FileOpsMixin:
      self.after(0, lambda err=e, name=p.name: messagebox.showerror("خطأ في اللصق", f"تعذر لصق {name}\n{err}", parent=self))
    
    if action == 'cut': self.app_clipboard = None
-   self.after(0, self.rescan)
+   def _after_paste():
+    if hasattr(self, '_refresh_miller_columns'):
+     self._refresh_miller_columns()
+    self.rescan()
+   self.after(0, _after_paste)
 
   threading.Thread(target=_paste_worker, daemon=True).start()
 
@@ -88,8 +96,12 @@ class FileOpsMixin:
   self.populate()
   self.update_rail_selection()
 
- def delete_selected_paths(self, tree=None):
-  paths = [p.resolve() for p in self.selected_paths(tree) if p.exists()]
+ def delete_selected_paths(self, tree=None, explicit_paths=None, miller_col_idx=None):
+  if explicit_paths is not None:
+   raw_paths = [Path(p) for p in explicit_paths if p]
+  else:
+   raw_paths = self.selected_paths(tree)
+  paths = [p.resolve() for p in raw_paths if p.exists()]
   if not paths: return
   root = self.root.resolve()
   safe = []
@@ -159,6 +171,12 @@ class FileOpsMixin:
      if len(errors) > 4: msg += f"\n... و {len(errors)-4} أخطاء أخرى."
      messagebox.showerror('خطأ في الحذف', f'تعذر حذف بعض الملفات، ربما تكون مفتوحة في برنامج آخر:\n{msg}', parent=self)
     self.status.set(f"تم نقل {deleted_count} عنصر إلى السلة.")
+    if miller_col_idx is not None and deleted_count > 0 and getattr(self, 'miller_view', None) is not None:
+     try:
+      if self.miller_view.winfo_exists():
+       self.miller_view.handle_entry_deleted(miller_col_idx, safe[0])
+     except Exception:
+      pass
     self.rescan()
 
    self.after(0, _update_ui)
@@ -386,11 +404,121 @@ class FileOpsMixin:
       
   menu.tk_popup(e.x_root, e.y_root)
 
- def rename_selected_path(self, tree=None):
+ def context_menu_for_path(self, e, path, is_dir=False, col_idx=0):
+  """القائمة السياقية لأعمدة Miller Columns (تدعم المساحة الفارغة والملفات والمجلدات)."""
+  menu = tk.Menu(self, tearoff=0, bg=BG_PANEL, fg=FG_PRIMARY, activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX, font=(TERM_FONT, 10))
+  col_dir = None
+  mv = getattr(self, 'miller_view', None)
+  if mv is not None and 0 <= col_idx < len(getattr(mv, 'columns', [])):
+   col_dir = mv.columns[col_idx].dir_path
+  target_dir = col_dir or getattr(self, 'current', None)
+
+  if path is None:
+   clip = getattr(self, 'app_clipboard', None)
+   if clip and clip['paths'] and target_dir and Path(target_dir).is_dir():
+    menu.add_command(label='📋 لصق (Paste)', command=lambda td=target_dir: self._paste_into(td))
+   if target_dir and Path(target_dir).is_dir():
+    if menu.index('end') is not None:
+     menu.add_separator()
+    menu.add_command(label='📁 مجلد جديد', command=lambda td=target_dir: self.create_new_folder(target_dir=td))
+    menu.add_command(label='📄 إضافة ملف...', command=lambda td=target_dir: self.add_files_to_current(target_dir=td))
+   if menu.index('end') is not None:
+    menu.tk_popup(e.x_root, e.y_root)
+   return
+
+  p = Path(path)
+  if not p.exists():
+   return
+  is_dir = p.is_dir()
+
+  if not is_dir:
+   def _preview_now(fp=p):
+    if mv is not None and mv.winfo_exists():
+     mv.show_preview()
+    if hasattr(self, 'preview_path'):
+     self.preview_path(fp)
+   menu.add_command(label='👁 معاينة (Preview)', command=_preview_now)
+   menu.add_command(label='📄 فتح الملف', command=lambda fp=p: self.open_file(fp))
+  else:
+   menu.add_command(label='📂 فتح المجلد', command=lambda fp=p: mv.navigate_to(fp) if (mv is not None and mv.winfo_exists()) else self.navigate_to(fp))
+
+  menu.add_command(label='📁 فتح المسار في ويندوز', command=lambda fp=p: self.reveal_path_in_windows(fp))
+  menu.add_command(label='✏️ إعادة تسمية (F2)', command=lambda fp=p, ci=col_idx: self.rename_selected_path(explicit_path=fp, miller_col_idx=ci))
+  menu.add_separator()
+
+  if not is_dir:
+   if p.suffix.lower() in ('.dwg', '.dxf') and hasattr(self, 'open_cad_viewer'):
+    menu.add_command(label='📐 معاينة في عارض CAD التفاعلي', command=lambda fp=p: self.open_cad_viewer(fp))
+   if p.suffix.lower() in ('.zip', '.rar', '.7z', '.tar', '.tgz', '.gz', '.bz2', '.xz') and hasattr(self, 'open_archive_viewer'):
+    menu.add_command(label='📦 تصفح محتوى الأرشيف...', command=lambda fp=p: self.open_archive_viewer(fp))
+   menu.add_command(label='🔗 إدارة ربط الملفات...', command=lambda fp=p: self.manage_file_links(fp))
+   if hasattr(self, 'show_relations_view'):
+    menu.add_command(label='🕸 عرض في شجرة الملفات المرتبطة', command=lambda fp=p: self.show_relations_view(self.project, focus_file=fp))
+   menu.add_separator()
+   if pe.is_printable_file(p):
+    menu.add_command(label='🖨 طباعة سريعة... (Ctrl+P)', command=lambda fp=p: self.open_quick_print(paths=[fp]))
+    menu.add_separator()
+
+  menu.add_command(label='✂️ قص (Cut)', command=lambda fp=p: self.copy_files_to_clipboard(is_cut=True, explicit_paths=[fp]))
+  menu.add_command(label='📑 نسخ (Copy)', command=lambda fp=p: self.copy_files_to_clipboard(is_cut=False, explicit_paths=[fp]))
+
+  clip = getattr(self, 'app_clipboard', None)
+  if clip and clip['paths'] and is_dir:
+   menu.add_command(label='📋 لصق داخل المجلد', command=lambda target=p: self._paste_into(target))
+
+  menu.add_separator()
+  fav_label = '[*] إزالة من المفضلة' if self.is_favorite(p) else '[*] إضافة إلى المفضلة'
+  def _toggle_fav_and_refresh(fp=p, ci=col_idx):
+   self.toggle_favorite([fp])
+   if mv is not None and mv.winfo_exists():
+    mv.refresh_column(ci)
+  menu.add_command(label=fav_label, command=_toggle_fav_and_refresh)
+
+  if is_dir:
+   menu.add_command(label='📁 تخصيص المجلد', command=lambda: self.edit_folder_specialties())
+   menu.add_command(label='📁 مجلد جديد بداخل هذا المجلد', command=lambda td=p: self.create_new_folder(target_dir=td))
+
+  key = str(p.resolve())
+  with connect() as c:
+   current_tags = [r[0] for r in c.execute('select tag from tags where lower(path)=lower(?) order by tag', (key,)).fetchall()]
+  tags_menu = tk.Menu(menu, tearoff=0, bg=BG_PANEL, fg=FG_PRIMARY, activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX, font=(TERM_FONT, 10))
+  tags_menu.add_command(label='🏷 تعديل الوسوم...', command=lambda fp=p: self._edit_tags_for_path(fp))
+  if current_tags:
+   tags_menu.add_separator()
+   for tag in current_tags:
+    def _rm_tag(t=tag, fp=p, ci=col_idx):
+     self.remove_tag_from_file(fp, t)
+     if mv is not None and mv.winfo_exists():
+      mv.refresh_column(ci)
+    tags_menu.add_command(label=f'× إزالة «{tag}»', command=_rm_tag)
+  menu.add_cascade(label='🏷 الوسوم', menu=tags_menu)
+
+  menu.add_separator()
+  menu.add_command(
+   label='🗑 إرسال إلى سلة المحذوفات',
+   command=lambda fp=p, ci=col_idx: self.delete_selected_paths(explicit_paths=[fp], miller_col_idx=ci),
+   foreground=ACCENT_DANGER,
+  )
+  menu.tk_popup(e.x_root, e.y_root)
+
+ def _edit_tags_for_path(self, path):
+  tree = getattr(self, 'file_tree', None)
+  iid = str(Path(path).resolve())
+  if tree is not None and tree.winfo_exists() and tree.exists(iid):
+   tree.selection_set(iid)
+   tree.focus(iid)
+  self.edit_tags()
+  if hasattr(self, '_refresh_miller_columns'):
+   self._refresh_miller_columns()
+
+ def rename_selected_path(self, tree=None, explicit_path=None, miller_col_idx=None):
   """إعادة تسمية ملف أو مجلد واحد داخل المشروع مع ترحيل مراجعه في قاعدة البيانات."""
-  tree = tree or self.current_selection_tree()
-  if tree is None or tree is not getattr(self, 'file_tree', None): return
-  paths = [p for p in self.selected_paths(tree) if p.exists()]
+  if explicit_path is not None:
+   paths = [Path(explicit_path)] if Path(explicit_path).exists() else []
+  else:
+   tree = tree or self.current_selection_tree()
+   if tree is None or tree is not getattr(self, 'file_tree', None): return
+   paths = [p for p in self.selected_paths(tree) if p.exists()]
   if len(paths) != 1:
    messagebox.showwarning('إعادة تسمية', 'اختر ملفًا أو مجلدًا واحدًا فقط لإعادة تسميته.', parent=self)
    return
@@ -446,6 +574,13 @@ class FileOpsMixin:
   except Exception: pass
 
   target = str(dest.resolve())
+  mv = getattr(self, 'miller_view', None)
+  if miller_col_idx is not None and mv is not None and mv.winfo_exists():
+   mv.refresh_column(miller_col_idx)
+   try:
+    mv.navigate_to(dest)
+   except Exception:
+    pass
   files_view = getattr(self, 'view_mode', 'files') == 'files'
   if files_view:
    self.refresh_directory()
@@ -520,9 +655,9 @@ class FileOpsMixin:
   self.paste_files()
   self.current = old_current
 
- def create_new_folder(self):
+ def create_new_folder(self, target_dir=None):
   """إنشاء مجلد جديد داخل المجلد الحالي باسم يختاره المستخدم (بنفس أسلوب ويندوز)."""
-  target_dir = getattr(self, 'current', None)
+  target_dir = target_dir or getattr(self, 'current', None)
   if not target_dir or not Path(target_dir).is_dir(): return
   name = simpledialog.askstring('مجلد جديد', 'اسم المجلد:', parent=self,
                                 initialvalue=tr('مجلد جديد'))
@@ -543,11 +678,13 @@ class FileOpsMixin:
    return
   if hasattr(self, 'status'):
    self.status.set(f'تم إنشاء المجلد «{name}»')
+  if hasattr(self, '_refresh_miller_columns'):
+   self._refresh_miller_columns()
   self.rescan()
 
- def add_files_to_current(self):
+ def add_files_to_current(self, target_dir=None):
   """اختيار ملفات من أي مكان في الجهاز ونسخها إلى المجلد الحالي."""
-  target_dir = getattr(self, 'current', None)
+  target_dir = target_dir or getattr(self, 'current', None)
   if not target_dir or not Path(target_dir).is_dir(): return
   target_dir = Path(target_dir)
   try:
@@ -586,6 +723,8 @@ class FileOpsMixin:
      messagebox.showerror('خطأ في النسخ', '\n'.join(errors[:8]), parent=self)
     if hasattr(self, 'status'):
      self.status.set(f'تمت إضافة {copied:,} ملف إلى المجلد الحالي')
+    if hasattr(self, '_refresh_miller_columns'):
+     self._refresh_miller_columns()
     self.rescan()
 
    try: self.after(0, _done)

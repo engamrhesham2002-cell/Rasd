@@ -4,6 +4,11 @@ from update_utils import *
 from storage import *
 import print_engine as pe
 
+PREVIEW_RESIZE_DEBOUNCE_MS = 90
+PREVIEW_RESIZE_MIN_DELTA = 12
+PREVIEW_UPGRADE_MAX_SIDE = 1800
+PREVIEW_UPGRADE_MAX_PIXELS = 4_000_000
+
 class PreviewMixin:
  def _sync_preview_print_btn(self, path=None):
   p = Path(path) if path else None
@@ -65,21 +70,9 @@ class PreviewMixin:
    return
   sel=tree.selection()
   if not sel:
-   self.preview_token+=1
-   self._stop_preview_loading()
-   self.preview_base=None
-   self.preview_photo=None
-   self.preview_current_path=None
-   self._sync_preview_print_btn(None)
-   if hasattr(self,'hide_excel_preview'):self.hide_excel_preview()
-   if hasattr(self,'hide_word_preview'):self.hide_word_preview()
-   if hasattr(self,'hide_video_preview'):self.hide_video_preview()
-   if hasattr(self,'preview_image') and self.preview_image.winfo_exists():
-    self.preview_image.delete('all')
-   if hasattr(self,'preview_meta') and self.preview_meta.winfo_exists():
-    self.preview_meta.configure(text=RLM+'اختر ملفًا أو مجلدًا لعرض المعاينة والتفاصيل.')
-   if getattr(self,'preview_related_container',None) and self.preview_related_container.winfo_exists():
-    self.preview_related_container.grid_remove()
+   if tree is getattr(self,'file_tree',None) and hasattr(self,'_is_miller_active') and self._is_miller_active():
+    return
+   self.clear_preview_display()
    return
 
   event=getattr(self,'activity_rows',{}).get(str(sel[0])) if tree is getattr(self,'file_tree',None) else None
@@ -219,26 +212,264 @@ class PreviewMixin:
 
   _tick()
 
+ def clear_preview_display(self):
+  self.preview_token=getattr(self,'preview_token',0)+1
+  self._stop_preview_loading()
+  self._cancel_preview_resize_job()
+  old_deb=getattr(self,'_preview_debounce_job',None)
+  if old_deb:
+   try:self.after_cancel(old_deb)
+   except (tk.TclError,AttributeError):pass
+   self._preview_debounce_job=None
+  self.preview_base=None
+  self.preview_photo=None
+  self.preview_current_path=None
+  self._preview_last_rendered_size=None
+  self._preview_last_photo_size=None
+  self._preview_upgrade_sig=None
+  self._sync_preview_print_btn(None)
+  if hasattr(self,'hide_excel_preview'):self.hide_excel_preview()
+  if hasattr(self,'hide_word_preview'):self.hide_word_preview()
+  if hasattr(self,'hide_video_preview'):self.hide_video_preview()
+  if hasattr(self,'preview_image') and self.preview_image.winfo_exists():
+   self.preview_image.delete('all')
+  if hasattr(self,'preview_meta') and self.preview_meta.winfo_exists():
+   self.preview_meta.configure(text=RLM+'اختر ملفًا أو مجلدًا لعرض المعاينة والتفاصيل.')
+  if getattr(self,'preview_related_container',None) and self.preview_related_container.winfo_exists():
+   self.preview_related_container.grid_remove()
+
+ def pause_preview_media(self):
+  self._stop_preview_loading()
+  self._cancel_preview_resize_job()
+  old_deb=getattr(self,'_preview_debounce_job',None)
+  if old_deb:
+   try:self.after_cancel(old_deb)
+   except (tk.TclError,AttributeError):pass
+   self._preview_debounce_job=None
+  if hasattr(self,'_stop_vlc_playback'):
+   try:self._stop_vlc_playback()
+   except Exception:pass
+  if hasattr(self,'hide_video_preview'):
+   try:self.hide_video_preview()
+   except Exception:pass
+
+ def preview_path(self,path):
+  if not path:
+   self.clear_preview_display()
+   return
+  p=Path(path)
+  if getattr(self,'preview_current_path',None)!=str(p):
+   self.preview_page=0
+   self.preview_zoom=1.0
+   self.excel_sheet_name=None
+   self.excel_row_limit=150
+   self.preview_current_path=str(p)
+  self.request_preview(p)
+
  def render_preview(self,image,meta):
   self._stop_preview_loading()
   if hasattr(self,'hide_video_preview'):self.hide_video_preview()
-  self.hide_excel_preview();self.hide_word_preview();self.preview_base=image;self.preview_pan=[0,0];self.paint_preview();self.preview_meta.configure(text=meta)
+  self.hide_excel_preview();self.hide_word_preview()
+  self.preview_base=image
+  self.preview_pan=[0,0]
+  self._preview_last_rendered_size=None
+  self._preview_upgrade_sig=None
+  self.paint_preview()
+  if hasattr(self,'preview_meta') and self.preview_meta.winfo_exists():
+   self.preview_meta.configure(text=meta)
 
- def paint_preview(self):
-  if not getattr(self,'preview_base',None):return
+ def _get_active_preview_canvas(self):
   if getattr(self,'excel_visual_active',False) and getattr(self,'excel_visual_canvas',None) and self.excel_visual_canvas.winfo_exists():
-   canvas=self.excel_visual_canvas
-  elif getattr(self,'word_visual_active',False) and getattr(self,'word_visual_canvas',None) and self.word_visual_canvas.winfo_exists():
-   canvas=self.word_visual_canvas
+   return self.excel_visual_canvas
+  if getattr(self,'word_visual_active',False) and getattr(self,'word_visual_canvas',None) and self.word_visual_canvas.winfo_exists():
+   return self.word_visual_canvas
+  canvas=getattr(self,'preview_image',None)
+  if canvas and canvas.winfo_exists():
+   return canvas
+  return None
+
+ def _cancel_preview_resize_job(self):
+  job=getattr(self,'_preview_resize_job',None)
+  if job:
+   try:self.after_cancel(job)
+   except (tk.TclError,AttributeError):pass
+   self._preview_resize_job=None
+
+ def _on_preview_canvas_configure(self,event=None):
+  w=getattr(event,'width',None) if event is not None else None
+  h=getattr(event,'height',None) if event is not None else None
+  self.schedule_preview_refit(width=w,height=h)
+
+ def schedule_preview_refit(self,width=None,height=None):
+  """Debounced refit/re-render when the preview pane or main window is resized."""
+  if getattr(self,'preview_base',None) is None:
+   return
+  self._cancel_preview_resize_job()
+  try:
+   self._preview_resize_job=self.after(
+    PREVIEW_RESIZE_DEBOUNCE_MS,
+    lambda w=width,h=height: self._run_preview_refit(w,h),
+   )
+  except (tk.TclError,AttributeError):
+   self._preview_resize_job=None
+
+ def _is_preview_pane_hidden_or_narrow(self):
+  if hasattr(self,'_is_miller_active') and self._is_miller_active():
+   mv=getattr(self,'miller_view',None)
+   if mv is not None and mv.winfo_exists():
+    if getattr(mv,'is_preview_dismissed',False) or getattr(mv,'_was_narrow_hidden',False):
+     return True
+  return False
+
+ def _run_preview_refit(self,width=None,height=None):
+  self._preview_resize_job=None
+  if getattr(self,'preview_base',None) is None:
+   return
+  if self._is_preview_pane_hidden_or_narrow():
+   return
+  canvas=self._get_active_preview_canvas()
+  if not canvas:
+   return
+  try:
+   canvas.update_idletasks()
+   actual_w=int(canvas.winfo_width() or 0)
+   actual_h=int(canvas.winfo_height() or 0)
+  except tk.TclError:
+   return
+  if actual_w>20 and actual_h>20:
+   target_w,target_h=actual_w,actual_h
   else:
-   canvas=self.preview_image
-  canvas.update_idletasks()
-  cw=max(260,canvas.winfo_width()-10);ch=max(220,canvas.winfo_height()-10)
-  bw,bh=self.preview_base.size;scale=min(cw/max(1,bw),ch/max(1,bh))*self.preview_zoom
-  w=max(80,min(2600,int(bw*scale)));h=max(80,min(2600,int(bh*scale)))
-  method=Image.Resampling.BILINEAR
-  img=self.preview_base.resize((w,h),method);self.preview_photo=ImageTk.PhotoImage(img)
-  canvas.delete('all');x=cw//2+self.preview_pan[0];y=ch//2+self.preview_pan[1]
+   target_w=int(width or actual_w or 0)
+   target_h=int(height or actual_h or 0)
+  if target_w<80 or target_h<60:
+   return
+  last=getattr(self,'_preview_last_rendered_size',None)
+  if last is not None and abs(target_w-last[0])<PREVIEW_RESIZE_MIN_DELTA and abs(target_h-last[1])<PREVIEW_RESIZE_MIN_DELTA:
+   return
+  self.paint_preview(target_w=target_w,target_h=target_h)
+  self._maybe_upgrade_preview_resolution(target_w,target_h)
+
+ def _maybe_upgrade_preview_resolution(self,target_w,target_h):
+  """Upgrades PDF or high-res image preview_base in background when pane grows larger than cached raster."""
+  base=getattr(self,'preview_base',None)
+  cur_path=getattr(self,'preview_current_path',None)
+  if base is None or not cur_path:
+   return
+  p=Path(cur_path)
+  ext=p.suffix.lower()
+  if ext not in ('.pdf','.png','.jpg','.jpeg','.bmp','.tif','.tiff'):
+   return
+  if not p.is_file():
+   return
+  zoom=float(getattr(self,'preview_zoom',1.0) or 1.0)
+  want_w=min(PREVIEW_UPGRADE_MAX_SIDE,max(200,int(round((target_w-10)*zoom))))
+  want_h=min(PREVIEW_UPGRADE_MAX_SIDE,max(180,int(round((target_h-10)*zoom))))
+  bw,bh=base.size
+  # Only re-render from disk when the required display size noticeably exceeds current preview_base
+  if want_w<=int(bw*1.15) and want_h<=int(bh*1.15):
+   return
+  bucket=(str(p),getattr(self,'preview_page',0),want_w//96,want_h//96)
+  if getattr(self,'_preview_upgrade_sig',None)==bucket:
+   return
+  executor=getattr(self,'preview_executor',None)
+  if executor is None:
+   return
+  self._preview_upgrade_sig=bucket
+  token=getattr(self,'preview_token',0)
+  page=int(getattr(self,'preview_page',0) or 0)
+
+  def _worker():
+   try:
+    if token!=getattr(self,'preview_token',0):
+     return
+    upgraded=None
+    if ext=='.pdf':
+     try:import fitz
+     except ImportError:return
+     doc=fitz.open(str(p))
+     try:
+      if token!=getattr(self,'preview_token',0):
+       return
+      total=max(1,len(doc))
+      pg_idx=min(max(0,page),total-1)
+      pdf_page=doc[pg_idx]
+      rect=pdf_page.rect
+      pw=max(1.0,float(getattr(rect,'width',1.0) or 1.0))
+      ph=max(1.0,float(getattr(rect,'height',1.0) or 1.0))
+      scale=min(want_w/pw,want_h/ph)
+      scale=min(scale,PREVIEW_UPGRADE_MAX_SIDE/pw,PREVIEW_UPGRADE_MAX_SIDE/ph)
+      est_px=(pw*scale)*(ph*scale)
+      if est_px>PREVIEW_UPGRADE_MAX_PIXELS:
+       scale*=math.sqrt(PREVIEW_UPGRADE_MAX_PIXELS/est_px)
+      scale=max(scale,1e-4)
+      pix=pdf_page.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False)
+      img=Image.frombytes('RGB',[pix.width,pix.height],pix.samples)
+      del pix
+     finally:
+      doc.close()
+     note=f'صفحة PDF: {pg_idx+1} من {total}'
+     upgraded=self.frame_image(img,note) if hasattr(self,'frame_image') else img
+    else:
+     with Image.open(p) as im:
+      if int(im.width)*int(im.height)>40_000_000:
+       return
+      if im.width<=bw and im.height<=bh:
+       return
+      frame=im.convert('RGB')
+      frame.thumbnail((want_w,want_h),Image.Resampling.LANCZOS)
+      caption=f'صورة {ext[1:].upper()} — {im.width}×{im.height}'
+      upgraded=self.frame_image(frame,caption) if hasattr(self,'frame_image') else frame
+    if upgraded is None or token!=getattr(self,'preview_token',0):
+     return
+    def _apply():
+     if token!=getattr(self,'preview_token',0) or getattr(self,'preview_current_path',None)!=str(p):
+      return
+     if ext=='.pdf' and int(getattr(self,'preview_page',0) or 0)!=page:
+      return
+     self.preview_base=upgraded
+     self.paint_preview()
+    try:
+     self.after(0,_apply)
+    except (tk.TclError,AttributeError):
+     pass
+   except Exception:
+    pass
+
+  try:
+   executor.submit(_worker)
+  except Exception:
+   pass
+
+ def paint_preview(self,target_w=None,target_h=None,fast=False):
+  if not getattr(self,'preview_base',None):return
+  canvas=self._get_active_preview_canvas()
+  if not canvas:return
+  try:
+   canvas.update_idletasks()
+   raw_w=int(canvas.winfo_width() or 0)
+   raw_h=int(canvas.winfo_height() or 0)
+  except tk.TclError:
+   return
+  if (raw_w<=20 or raw_h<=20) and target_w and target_h:
+   raw_w=int(target_w)
+   raw_h=int(target_h)
+  cw=max(120,raw_w-10) if raw_w>20 else 200
+  ch=max(100,raw_h-10) if raw_h>20 else 180
+  bw,bh=self.preview_base.size
+  zoom=float(getattr(self,'preview_zoom',1.0) or 1.0)
+  scale=min(cw/max(1,bw),ch/max(1,bh))*zoom
+  w=max(80,min(2600,int(round(bw*scale))))
+  h=max(80,min(2600,int(round(bh*scale))))
+  method=Image.Resampling.BILINEAR if fast else Image.Resampling.LANCZOS
+  img=self.preview_base.resize((w,h),method)
+  self.preview_photo=ImageTk.PhotoImage(img)
+  self._preview_last_rendered_size=(raw_w if raw_w>20 else cw+10, raw_h if raw_h>20 else ch+10)
+  self._preview_last_photo_size=(w,h)
+  canvas.delete('all')
+  cx=(raw_w//2) if raw_w>20 else (cw//2)
+  cy=(raw_h//2) if raw_h>20 else (ch//2)
+  pan=getattr(self,'preview_pan',None) or [0,0]
+  x=cx+pan[0];y=cy+pan[1]
   canvas.create_rectangle(max(2,x-w//2-4),max(2,y-h//2-4),x+w//2+4,y+h//2+4,fill=BG_PANEL,outline=BORDER_DIM)
   canvas.create_image(x,y,image=self.preview_photo,anchor='center')
 
@@ -246,7 +477,7 @@ class PreviewMixin:
 
  def preview_pan_move(self,e):
   if hasattr(self,'preview_drag') and getattr(self,'preview_base',None):
-   dx=e.x-self.preview_drag[0];dy=e.y-self.preview_drag[1];self.preview_drag=(e.x,e.y);self.preview_pan[0]+=dx;self.preview_pan[1]+=dy;self.paint_preview()
+   dx=e.x-self.preview_drag[0];dy=e.y-self.preview_drag[1];self.preview_drag=(e.x,e.y);self.preview_pan[0]+=dx;self.preview_pan[1]+=dy;self.paint_preview(fast=True)
 
  def preview_wheel(self,e):
   self.zoom_preview(.12 if e.delta>0 else -.12)
@@ -257,6 +488,7 @@ class PreviewMixin:
   if getattr(self,'preview_base',None):self.preview_zoom=min(3.0,max(.45,round(self.preview_zoom+delta,2)));self.paint_preview()
 
  def change_pdf_page(self,delta):
-  p=self.selected_path()
+  cur = getattr(self, 'preview_current_path', None)
+  p = Path(cur) if cur else (self.selected_path() if hasattr(self, 'selected_path') else None)
   if not p or p.suffix.lower() not in ('.pdf','.xlsx','.xlsm','.xltx','.xltm','.xls','.xlsb','.docx','.doc','.rtf'):return
   self.preview_page=max(0,self.preview_page+delta);self.request_preview(p)

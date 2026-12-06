@@ -5,7 +5,7 @@
 <h1 align="center">RASD — رصد</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v0.45.43-00c853?style=for-the-badge" alt="Version v0.45.43">
+  <img src="https://img.shields.io/badge/Version-v0.46.0-00c853?style=for-the-badge" alt="Version v0.46.0">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0091ea?style=for-the-badge" alt="Windows 10 / 11">
   <img src="https://img.shields.io/badge/Language-Arabic%20%2F%20English-ff9100?style=for-the-badge" alt="Arabic / English">
   <img src="https://img.shields.io/badge/Mode-Offline--First%20%26%20Free-00bfa5?style=for-the-badge" alt="Offline-First & Free">
@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="https://github.com/engamrhesham2002-cell/Rasd/releases/latest">
-    <img src="https://img.shields.io/badge/%E2%AC%87%20Download%20Latest%20(v0.45.43)-00c853?style=for-the-badge" alt="تحميل أحدث إصدار">
+    <img src="https://img.shields.io/badge/%E2%AC%87%20Download%20Latest%20(v0.46.0)-00c853?style=for-the-badge" alt="تحميل أحدث إصدار">
   </a>
 </p>
 
@@ -226,6 +226,13 @@
 
 <a id="updates"></a>
 ## سجل التحديثات
+
+### أبرز ما جاء في الإصدار `v0.46.0`
+- **مستكشف أعمدة ميلر الحديث (Strata Miller Columns):** تصفح بحد أقصى 3 أعمدة مرئية، لوحة معاينة يمنى ثابتة بدون اهتزاز، شريط تمرير نحيف متناسق مع الثيم، وملاءمة تلقائية لمعاينة PDF والصور عند تغيير الحجم.
+- **نقل أدوات مساحة العمل إلى `Win+Space` وتنظيف شريط المستكشف:** مساحة عمل أوسع للملفات مع وصول فوري لأدوات المشروع عبر اختصار `Win+Space`.
+- **التبديل الفوري بين المستكشف الحديث والكلاسيكي (v0.45):** من الإعدادات تقدر تبدّل في أي لحظة بين **الشكل الجديد (Miller Columns)** و**الشكل القديم (Classic Explorer)** بدون إعادة تشغيل.
+- **إصلاح الكتابة بالكيبورد في Google Workspace:** إدخال نصوص وتركيز مستقر في **Google Calendar** و**Google Tasks** و**Google Keep**.
+- **ترقية محرك AutoCAD التفاعلي:** دقة حسابية `float64`، لوحة طبقات كاملة مع ميزة العزل (`Isolate`)، وإصلاح محاذاة `MINSERT` و`DIMENSION` و`HATCH` و`TEXT`.
 
 لمتابعة كل المميزات الجديدة والتحسينات في كل إصدار:
 

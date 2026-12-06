@@ -1,13 +1,129 @@
-# Rasd - نافذة الإعدادات (اللغة + الثيم + اللون المميز) وزر الإعدادات الدائم
+# Rasd - نافذة الإعدادات (اللغة + الثيم + اللون المميز + أعمدة Miller) وزر الإعدادات الدائم
+import json
 from common import *
+import storage
 from storage import get_app_setting, set_app_setting
 import theme as theme_engine
 
 SETTING_LANGUAGE = 'ui_language'
 SETTING_THEME = 'ui_theme'
 SETTING_ACCENT = 'ui_accent'
+SETTING_EXPLORER_STYLE = 'explorer_style'
+
+EXPLORER_STYLES = ('modern', 'classic')
+DEFAULT_EXPLORER_STYLE = 'modern'
 
 THEME_ORDER = ('matrix', 'light', 'dark')
+
+MILLER_DEFAULTS = {
+    'miller_preview_reserved': True,
+    'miller_folder_peeking': False,
+    'miller_reduced_motion': False,
+    'miller_column_width': 300,
+}
+
+
+def _normalize_miller_value(key, value):
+    default = MILLER_DEFAULTS[key]
+    if isinstance(default, bool):
+        if isinstance(value, str):
+            return value.strip().lower() in ('1', 'true', 'yes', 'on')
+        return bool(value)
+    if isinstance(default, int):
+        try:
+            iv = int(round(float(value)))
+        except Exception:
+            iv = default
+        return max(300, min(900, iv))
+    return value
+
+
+def _read_config_json():
+    cfg_path = getattr(storage, 'CONFIG_FILE', None)
+    if not cfg_path:
+        return {}
+    try:
+        if cfg_path.is_file():
+            data = json.loads(cfg_path.read_text(encoding='utf-8'))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _write_config_json(data):
+    cfg_path = getattr(storage, 'CONFIG_FILE', None)
+    if not cfg_path:
+        return False
+    try:
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+        return True
+    except Exception:
+        return False
+
+
+def load_miller_settings():
+    """يقرأ إعدادات أعمدة Miller من config.json مع القيم الافتراضية النظيفة."""
+    raw = _read_config_json()
+    result = dict(MILLER_DEFAULTS)
+    for k, default in MILLER_DEFAULTS.items():
+        if k in raw:
+            result[k] = _normalize_miller_value(k, raw[k])
+        else:
+            db_val = get_app_setting(k, None)
+            if db_val is not None:
+                result[k] = _normalize_miller_value(k, db_val)
+            else:
+                result[k] = default
+    return result
+
+
+def save_miller_settings(updates):
+    """يحفظ إعدادات أعمدة Miller في config.json (مع الحفاظ على باقي مفاتيح الملف) وفي app_settings."""
+    current = load_miller_settings()
+    if isinstance(updates, dict):
+        for k in MILLER_DEFAULTS:
+            if k in updates:
+                current[k] = _normalize_miller_value(k, updates[k])
+    raw = _read_config_json()
+    raw.update(current)
+    _write_config_json(raw)
+    for k, v in current.items():
+        try:
+            set_app_setting(k, '1' if v is True else ('0' if v is False else str(v)))
+        except Exception:
+            pass
+    return current
+
+
+def normalize_explorer_style(value):
+    return 'classic' if str(value or '').strip().lower() == 'classic' else 'modern'
+
+
+def load_explorer_style():
+    """يقرأ نمط المستكشف (modern | classic) من config.json مع القيمة الافتراضية 'modern'."""
+    raw = _read_config_json()
+    if SETTING_EXPLORER_STYLE in raw:
+        return normalize_explorer_style(raw[SETTING_EXPLORER_STYLE])
+    db_val = get_app_setting(SETTING_EXPLORER_STYLE, None)
+    if db_val is not None:
+        return normalize_explorer_style(db_val)
+    return DEFAULT_EXPLORER_STYLE
+
+
+def save_explorer_style(style):
+    """يحفظ نمط المستكشف (modern | classic) في config.json وفي app_settings."""
+    val = normalize_explorer_style(style)
+    raw = _read_config_json()
+    raw[SETTING_EXPLORER_STYLE] = val
+    _write_config_json(raw)
+    try:
+        set_app_setting(SETTING_EXPLORER_STYLE, val)
+    except Exception:
+        pass
+    return val
 
 
 def load_ui_settings():
@@ -27,6 +143,126 @@ def current_accent(theme_name=None):
 
 
 class SettingsMixin:
+    # ------------------------------------------------------------------
+    # نمط مستكشف الملفات (الشكل الجديد Miller Columns / الشكل القديم Classic)
+    # ------------------------------------------------------------------
+    def get_explorer_style(self):
+        style = load_explorer_style()
+        if not isinstance(getattr(self, 'cfg', None), dict):
+            self.cfg = {}
+        self.cfg[SETTING_EXPLORER_STYLE] = style
+        return style
+
+    def set_explorer_style(self, style, apply=True):
+        val = save_explorer_style(style)
+        if not isinstance(getattr(self, 'cfg', None), dict):
+            self.cfg = {}
+        self.cfg[SETTING_EXPLORER_STYLE] = val
+        if val == 'modern':
+            self.explorer_view_mode = 'columns'
+        if apply:
+            on_explorer = (
+                hasattr(self, 'explorer_page')
+                and self.explorer_page is not None
+                and self.explorer_page.winfo_exists()
+                and bool(self.explorer_page.winfo_manager())
+            )
+            if on_explorer and getattr(self, 'root', None):
+                prev_view_mode = getattr(self, 'view_mode', 'files')
+                prev_specialty = getattr(self, 'specialty_filter', None)
+                self.build_explorer()
+                if prev_view_mode == 'specialty' and prev_specialty and hasattr(self, 'show_specialty'):
+                    self.show_specialty(prev_specialty)
+                elif prev_view_mode in ('favorites', 'opened', 'added', 'changes', 'recycle_bin') and hasattr(self, 'show_collection'):
+                    self.show_collection(prev_view_mode)
+            self._render_settings_body()
+        return val
+
+    # ------------------------------------------------------------------
+    # إعدادات أعمدة Miller (حفظ وتطبيق فوري)
+    # ------------------------------------------------------------------
+    def get_miller_settings(self):
+        cfg = load_miller_settings()
+        if not isinstance(getattr(self, 'cfg', None), dict):
+            self.cfg = dict(cfg)
+        else:
+            for k, v in cfg.items():
+                self.cfg[k] = v
+        return dict(cfg)
+
+    def set_miller_setting(self, key, value, apply=True):
+        if key not in MILLER_DEFAULTS:
+            raise KeyError(f'Unknown Miller setting: {key}')
+        saved = save_miller_settings({key: value})
+        if not isinstance(getattr(self, 'cfg', None), dict):
+            self.cfg = dict(saved)
+        else:
+            self.cfg.update(saved)
+        if apply:
+            self.apply_miller_settings()
+        return saved[key]
+
+    def apply_miller_settings(self, **overrides):
+        """يطبق إعدادات أعمدة Miller فورًا على الواجهة الحية ويحفظ أي تعديلات."""
+        base = load_miller_settings()
+        if not isinstance(getattr(self, 'cfg', None), dict):
+            self.cfg = dict(base)
+        else:
+            for k in MILLER_DEFAULTS:
+                if k in self.cfg:
+                    base[k] = _normalize_miller_value(k, self.cfg[k])
+        for k in MILLER_DEFAULTS:
+            if k in overrides and overrides[k] is not None:
+                base[k] = _normalize_miller_value(k, overrides[k])
+        saved = save_miller_settings(base)
+        self.cfg.update(saved)
+
+        mv = getattr(self, 'miller_view', None)
+        if mv is not None:
+            try:
+                exists = mv.winfo_exists() if hasattr(mv, 'winfo_exists') else True
+            except Exception:
+                exists = False
+            if exists:
+                if hasattr(mv, 'apply_settings'):
+                    try:
+                        mv.apply_settings(
+                            preview_reserved=saved['miller_preview_reserved'],
+                            folder_peeking=saved['miller_folder_peeking'],
+                            reduced_motion=saved['miller_reduced_motion'],
+                            column_width=saved['miller_column_width'],
+                        )
+                    except Exception:
+                        pass
+                else:
+                    for setter, attr, key in (
+                        ('set_preview_reserved', 'preview_reserved', 'miller_preview_reserved'),
+                        ('set_folder_peeking', 'folder_peeking', 'miller_folder_peeking'),
+                        ('set_reduced_motion', 'reduced_motion', 'miller_reduced_motion'),
+                        ('set_column_width', 'column_width', 'miller_column_width'),
+                    ):
+                        val = saved[key]
+                        try:
+                            if hasattr(mv, setter):
+                                getattr(mv, setter)(val)
+                            elif hasattr(mv, attr):
+                                setattr(mv, attr, val)
+                        except Exception:
+                            pass
+                    for method_name in ('relayout', 'refresh_layout', '_relayout'):
+                        if hasattr(mv, method_name):
+                            try:
+                                getattr(mv, method_name)()
+                                break
+                            except Exception:
+                                pass
+        if hasattr(self, '_on_miller_settings_applied'):
+            try:
+                self._on_miller_settings_applied(dict(saved))
+            except Exception:
+                pass
+        return dict(saved)
+
     # ------------------------------------------------------------------
     # التطبيق الفوري
     # ------------------------------------------------------------------
@@ -96,8 +332,9 @@ class SettingsMixin:
 
     def _center_settings_window(self, win):
         win.update_idletasks()
-        width = max(520, win.winfo_reqwidth())
-        height = max(420, win.winfo_reqheight())
+        max_h = max(480, self.winfo_screenheight() - 80)
+        width = max(540, win.winfo_reqwidth())
+        height = min(max_h, max(440, win.winfo_reqheight()))
         x = self.winfo_x() + max(0, (self.winfo_width() - width) // 2)
         y = self.winfo_y() + max(0, (self.winfo_height() - height) // 2)
         win.geometry(f'{width}x{height}+{x}+{y}')
@@ -164,6 +401,8 @@ class SettingsMixin:
         self._build_language_section(tab_general, side, anchor)
         self._build_theme_section(tab_general, side, anchor)
         self._build_accent_section(tab_general, side, anchor)
+        self._build_explorer_style_section(tab_general, side, anchor)
+        self._build_miller_section(tab_general, side, anchor)
         self._build_relations_section(tab_general, side, anchor)
         self._build_launcher_section(tab_launcher, side, anchor)
 
@@ -358,6 +597,127 @@ class SettingsMixin:
             _, color = colorchooser.askcolor(color=current_accent())
         if color:
             self.apply_ui_settings(accent=color)
+
+    def _build_explorer_style_section(self, parent, side, anchor):
+        current = self.get_explorer_style()
+        inner = self._section(parent, 'شكل مستكشف الملفات (Explorer Style)', side, anchor)
+        row = tk.Frame(inner, bg=BG_PANEL)
+        row.pack(fill='x')
+        self._explorer_style_cards = {}
+        options = (
+            (
+                'modern',
+                'الشكل الجديد (Strata Miller Columns)',
+                'أعمدة Miller (حتى 3 أعمدة) · معاينة تلقائية · Win+Space',
+            ),
+            (
+                'classic',
+                'الشكل القديم (Classic Explorer)',
+                'القائمة الجانبية الثابتة (WORKSPACE) · معاينة يسارًا · أزرار التنقل',
+            ),
+        )
+        for style_key, title_txt, desc_txt in options:
+            active = (current == style_key)
+            card = tk.Frame(
+                row,
+                bg=BG_SELECTED if active else BG_HEADER,
+                highlightbackground=ACCENT_MATRIX if active else BORDER_DIM,
+                highlightthickness=2 if active else 1,
+                cursor='hand2',
+            )
+            card.pack(side=side, fill='x', expand=True, padx=4, pady=2)
+            lbl_title = tk.Label(
+                card,
+                text=self._t(('● ' if active else '○ ') + title_txt),
+                bg=BG_SELECTED if active else BG_HEADER,
+                fg=ACCENT_MATRIX if active else FG_PRIMARY,
+                font=(TERM_FONT, 9, 'bold'),
+                anchor=anchor,
+                cursor='hand2',
+            )
+            lbl_title.pack(fill='x', padx=10, pady=(6, 1))
+            lbl_desc = tk.Label(
+                card,
+                text=self._t(desc_txt),
+                bg=BG_SELECTED if active else BG_HEADER,
+                fg=FG_PRIMARY if active else FG_MUTED,
+                font=(TERM_FONT, 8),
+                anchor=anchor,
+                cursor='hand2',
+            )
+            lbl_desc.pack(fill='x', padx=10, pady=(0, 6))
+            for w in (card, lbl_title, lbl_desc):
+                w.bind('<Button-1>', lambda _e, s=style_key: self.set_explorer_style(s, apply=True))
+            self._explorer_style_cards[style_key] = card
+
+    def _build_miller_section(self, parent, side, anchor):
+        cfg = self.get_miller_settings()
+        inner = self._section(parent, 'أعمدة العرض (Miller Columns)', side, anchor)
+
+        vars_map = {}
+        toggles = (
+            ('miller_preview_reserved', '◧ حجز لوحة المعاينة في أعمدة Miller (Reserve Preview Panel)'),
+            ('miller_folder_peeking', '👁 معاينة المجلدات عند التمرير (Hover Folder Peeking)'),
+            ('miller_reduced_motion', '⚡ تقليل الحركة — انتقالات فورية للأعمدة (Reduce Motion)'),
+        )
+
+        def _on_toggle(key):
+            self.set_miller_setting(key, bool(vars_map[key].get()), apply=True)
+
+        for key, lbl in toggles:
+            var = tk.BooleanVar(value=bool(cfg.get(key, MILLER_DEFAULTS[key])))
+            vars_map[key] = var
+            tk.Checkbutton(
+                inner,
+                text=self._t(lbl),
+                variable=var,
+                command=lambda k=key: _on_toggle(k),
+                bg=BG_PANEL,
+                fg=FG_PRIMARY,
+                selectcolor=BG_VOID,
+                activebackground=BG_PANEL,
+                activeforeground=ACCENT_MATRIX,
+                font=(TERM_FONT, 9),
+                anchor=anchor,
+                cursor='hand2',
+            ).pack(fill='x', pady=1)
+
+        width_row = tk.Frame(inner, bg=BG_PANEL)
+        width_row.pack(fill='x', pady=(6, 0))
+        tk.Label(
+            width_row,
+            text=self._t('العرض الافتراضي للعمود (px):'),
+            bg=BG_PANEL, fg=FG_MUTED, font=(TERM_FONT, 9), anchor=anchor,
+        ).pack(side=side, padx=(0, 8) if side == 'left' else (8, 0))
+
+        width_var = tk.StringVar(value=str(cfg.get('miller_column_width', MILLER_DEFAULTS['miller_column_width'])))
+        vars_map['miller_column_width'] = width_var
+
+        def _commit_width(_e=None):
+            val = _normalize_miller_value('miller_column_width', width_var.get())
+            width_var.set(str(val))
+            self.set_miller_setting('miller_column_width', val, apply=True)
+
+        spin = tk.Spinbox(
+            width_row,
+            from_=300,
+            to=700,
+            increment=10,
+            textvariable=width_var,
+            command=_commit_width,
+            width=6,
+            bg=BG_VOID,
+            fg=ACCENT_MATRIX,
+            buttonbackground=BG_HEADER,
+            insertbackground=ACCENT_MATRIX,
+            relief='solid',
+            borderwidth=1,
+            font=(MONO_FONT, 9, 'bold'),
+        )
+        spin.pack(side=side)
+        spin.bind('<Return>', _commit_width)
+        spin.bind('<FocusOut>', _commit_width)
+        self._miller_setting_vars = vars_map
 
     def _build_relations_section(self, parent, side, anchor):
         inner = self._section(parent, 'ارتباطات الملفات', side, anchor)

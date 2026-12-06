@@ -3,61 +3,114 @@ from common import *
 from update_utils import *
 from storage import *
 from explorer_activity import ExplorerActivityMixin
+from miller_columns import MillerColumnsView, MillerEntry
 import print_engine as pe
 
 class ExplorerMixin(ExplorerActivityMixin):
- def build_explorer(self):
-  with connect() as c:
-   c.execute('CREATE TABLE IF NOT EXISTS file_links(project TEXT, path1 TEXT, path2 TEXT, PRIMARY KEY(path1, path2))')
-   c.execute('CREATE TABLE IF NOT EXISTS recycle_bin(id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT, original_path TEXT, bin_path TEXT, deleted_at TEXT)')
-   c.execute('CREATE TABLE IF NOT EXISTS folder_specialty_catalog(project TEXT, tag TEXT, created TEXT, PRIMARY KEY(project, tag))')
-   c.execute('INSERT OR IGNORE INTO folder_specialty_catalog(project, tag, created) SELECT DISTINCT project, tag, created FROM folder_tags WHERE project=?', (self.project,))
+ def _is_classic_explorer(self):
+  style = None
+  if isinstance(getattr(self, 'cfg', None), dict):
+   style = self.cfg.get('explorer_style')
+  if not style and hasattr(self, 'get_explorer_style'):
+   try:
+    style = self.get_explorer_style()
+   except Exception:
+    style = 'modern'
+  return str(style or 'modern').strip().lower() == 'classic'
 
-  self.clear()
-  h = self.header(self.project, show_search=True)
-  ttk.Button(h,text=RLM+'← المشاريع',command=self.show_home).pack(side='right',padx=10,pady=12)
-  
-  self.explorer_page=tk.Frame(self,bg=BG_VOID);self.explorer_page.pack(fill='both',expand=True,padx=8,pady=8)
-  self.query=tk.StringVar();self.mode=getattr(self,'mode','folder');self.project_group=getattr(self,'project_group','الكل');self.local_group='محتويات هذا المجلد';self.preview_photo=None;self.view_mode='files'
-  self._last_related_target = None
-  self.explorer_page.grid_rowconfigure(0,weight=1);self.explorer_page.grid_columnconfigure(0,weight=0,minsize=350);self.explorer_page.grid_columnconfigure(1,weight=1);self.explorer_page.grid_columnconfigure(2,weight=0,minsize=188)
-  
-  # === لوحة المعاينة اليسرى (Preview Buffer) ===
-  self.preview_area=tk.Frame(self.explorer_page,bg=BG_PANEL,highlightbackground=BORDER_DIM,highlightthickness=1,width=350);self.preview_area.grid(row=0,column=0,sticky='nsew',padx=(0,6));self.preview_area.grid_propagate(False);self.preview_area.grid_rowconfigure(1,weight=1);self.preview_area.grid_columnconfigure(0,weight=1)
-  preview_head=tk.Frame(self.preview_area,bg=BG_HEADER);preview_head.grid(row=0,column=0,sticky='ew')
-  tk.Label(preview_head,text=RLM+'معاينة وتفاصيل الملف',bg=BG_HEADER,fg=ACCENT_MATRIX,font=(TERM_FONT,10,'bold')).pack(side='right',padx=10,pady=8)
-  self.preview_panel_close=ttk.Button(preview_head,text='×',width=3,command=self.toggle_preview_panel);self.preview_panel_close.pack(side='left',padx=5,pady=4)
-  tk.Label(preview_head,text='[PREVIEW]',bg=BG_HEADER,fg=FG_MUTED,font=(MONO_FONT,8,'bold')).pack(side='left',padx=4)
-  
-  self.preview_image=tk.Canvas(self.preview_area,bg=BG_VOID,highlightthickness=0);self.preview_image.grid(row=1,column=0,sticky='nsew',padx=6,pady=6);self.preview_image.bind('<ButtonPress-1>',self.preview_pan_start);self.preview_image.bind('<B1-Motion>',self.preview_pan_move);self.preview_image.bind('<MouseWheel>',self.preview_wheel)
+ def _is_miller_active(self):
+  if self._is_classic_explorer():
+   return False
+  return (
+   getattr(self, 'explorer_view_mode', 'columns') == 'columns'
+   and getattr(self, 'mode', 'folder') == 'folder'
+   and getattr(self, 'view_mode', 'files') == 'files'
+   and getattr(self, 'miller_view', None) is not None
+   and self.miller_view.winfo_exists()
+  )
+
+ def _build_preview_pane(self, host):
+  """Builds Rasd's full PreviewPane inside `host` (Miller Right Pane or List Preview Host)."""
+  old = getattr(self, 'preview_area', None)
+  if old is not None:
+   try:
+    if old.winfo_exists():
+     if old.master is host:
+      return old
+     if hasattr(self, 'pause_preview_media'):
+      self.pause_preview_media()
+     if hasattr(self, 'hide_excel_preview'):
+      self.hide_excel_preview()
+     if hasattr(self, 'hide_word_preview'):
+      self.hide_word_preview()
+     old.destroy()
+   except tk.TclError:
+    pass
+
+  self.preview_area = tk.Frame(host, bg=BG_PANEL, highlightthickness=0)
+  self.preview_area.pack(fill='both', expand=True)
+  self.preview_area.grid_rowconfigure(1, weight=1)
+  self.preview_area.grid_columnconfigure(0, weight=1)
+
+  preview_head = tk.Frame(self.preview_area, bg=BG_HEADER)
+  preview_head.grid(row=0, column=0, sticky='ew')
+  tk.Label(preview_head, text=RLM+'معاينة وتفاصيل الملف', bg=BG_HEADER, fg=ACCENT_MATRIX, font=(TERM_FONT, 10, 'bold')).pack(side='right', padx=10, pady=7)
+  self.preview_panel_close = ttk.Button(preview_head, text='×', width=3, command=self.toggle_preview_panel)
+  self.preview_panel_close.pack(side='left', padx=5, pady=4)
+  tk.Label(preview_head, text='[PREVIEW]', bg=BG_HEADER, fg=FG_MUTED, font=(MONO_FONT, 8, 'bold')).pack(side='left', padx=4)
+
+  self.preview_image = tk.Canvas(self.preview_area, bg=BG_VOID, highlightthickness=0)
+  self.preview_image.grid(row=1, column=0, sticky='nsew', padx=6, pady=6)
+  self.preview_image.bind('<ButtonPress-1>', self.preview_pan_start)
+  self.preview_image.bind('<B1-Motion>', self.preview_pan_move)
+  self.preview_image.bind('<MouseWheel>', self.preview_wheel)
+  self.preview_image.bind('<Configure>', lambda e: self._on_preview_canvas_configure(e) if hasattr(self, '_on_preview_canvas_configure') else None, add='+')
   self.preview_image._no_global_scroll = True
-  self.preview_meta=tk.Label(self.preview_area,text=RLM+'اختر ملفًا أو مجلدًا لعرض المعاينة والتفاصيل.\n\nانقر مرة للمعاينة، وانقر مرتين لفتح الملف.',bg=BG_PANEL,fg=FG_PRIMARY,font=(TERM_FONT,9),justify='right',anchor='ne',wraplength=330);self.preview_meta.grid(row=2,column=0,sticky='ew',padx=10,pady=(0,8))
-  
+
+  self.preview_meta = tk.Label(
+   self.preview_area,
+   text=RLM+'اختر ملفًا أو مجلدًا لعرض المعاينة والتفاصيل.\n\nانقر مرة للمعاينة، وانقر مرتين لفتح الملف.',
+   bg=BG_PANEL, fg=FG_PRIMARY, font=(TERM_FONT, 9), justify='right', anchor='ne', wraplength=310,
+  )
+  self.preview_meta.grid(row=2, column=0, sticky='ew', padx=10, pady=(0, 8))
+
+  def _sync_meta_wrap(event=None):
+   try:
+    if self.preview_area.winfo_exists() and self.preview_meta.winfo_exists():
+     w = max(180, self.preview_area.winfo_width() - 24)
+     self.preview_meta.configure(wraplength=w)
+   except tk.TclError:
+    pass
+   if hasattr(self, 'schedule_preview_refit'):
+    self.schedule_preview_refit()
+  self.preview_area.bind('<Configure>', _sync_meta_wrap, add='+')
+
   self.preview_related_container = tk.Frame(self.preview_area, bg=BG_HEADER, highlightbackground=BORDER_DIM, highlightthickness=1)
-  self.preview_related_container.grid(row=3, column=0, sticky='ew', padx=8, pady=(0,4))
+  self.preview_related_container.grid(row=3, column=0, sticky='ew', padx=8, pady=(0, 4))
   self.preview_related_container.grid_columnconfigure(0, weight=1)
   self.preview_related_container.grid_remove()
 
   self._preview_related_current_path = None
+  self._last_related_sig = None
   rel_hdr = tk.Frame(self.preview_related_container, bg=BG_HEADER)
   rel_hdr.grid(row=0, column=0, sticky='ew', padx=4, pady=(3, 1))
-  self.preview_related_label = tk.Label(rel_hdr, text='', bg=BG_HEADER, fg=ACCENT_CYAN, font=(TERM_FONT,8,'bold'))
+  self.preview_related_label = tk.Label(rel_hdr, text='', bg=BG_HEADER, fg=ACCENT_CYAN, font=(TERM_FONT, 8, 'bold'))
   self.preview_related_label.pack(side='right', padx=(4, 2))
   self.preview_related_tree_btn = tk.Button(
    rel_hdr, text=RLM+'🕸 شجرة الملفات المرتبطة',
    command=lambda: self.show_relations_view(self.project, focus_file=getattr(self, '_preview_related_current_path', None)) if hasattr(self, 'show_relations_view') else None,
    bg=BG_SELECTED, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX, activeforeground=BG_VOID,
-   relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=7, pady=1, cursor='hand2'
+   relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=7, pady=1, cursor='hand2',
   )
   self.preview_related_tree_btn.pack(side='left', padx=(2, 2))
-  
+
   self.preview_related_canvas = tk.Canvas(self.preview_related_container, bg=BG_HEADER, height=38, width=120, highlightthickness=0)
   self.preview_related_canvas.grid(row=1, column=0, sticky='ew', padx=2, pady=(0, 2))
   self.preview_related_canvas._no_global_scroll = True
-  
+
   self.preview_related_strip = tk.Frame(self.preview_related_canvas, bg=BG_HEADER)
-  self.preview_related_window = self.preview_related_canvas.create_window((0,0), window=self.preview_related_strip, anchor='nw')
-  
+  self.preview_related_window = self.preview_related_canvas.create_window((0, 0), window=self.preview_related_strip, anchor='nw')
+
   def _on_related_configure(event=None):
    if not self.preview_related_canvas.winfo_exists(): return
    bbox = self.preview_related_canvas.bbox('all')
@@ -68,41 +121,873 @@ class ExplorerMixin(ExplorerActivityMixin):
   def _scroll_related_strip(event):
    if not self.preview_related_canvas.winfo_exists(): return 'break'
    if self.preview_related_strip.winfo_reqwidth() > self.preview_related_canvas.winfo_width() + 4:
-    self.preview_related_canvas.xview_scroll(int(-event.delta/120), 'units')
+    self.preview_related_canvas.xview_scroll(int(-event.delta / 120), 'units')
    return 'break'
 
   self.preview_related_canvas.bind('<MouseWheel>', _scroll_related_strip)
   self.preview_related_canvas.bind('<Shift-MouseWheel>', _scroll_related_strip)
 
-  controls=tk.Frame(self.preview_area,bg=BG_PANEL);controls.grid(row=4,column=0,sticky='ew',padx=8,pady=(0,8))
-  self.preview_zoom_out_btn=ttk.Button(controls,text='−',width=3,command=lambda:self.zoom_preview(-.15))
-  self.preview_zoom_in_btn=ttk.Button(controls,text='＋',width=3,command=lambda:self.zoom_preview(.15))
-  self.preview_print_btn=tk.Button(controls,text=RLM+'🖨 طباعة',command=lambda:self.open_quick_print(paths=getattr(self,'preview_current_path',None)),bg=BG_HEADER,fg=ACCENT_MATRIX,activebackground=ACCENT_MATRIX,activeforeground=BG_VOID,disabledforeground=FG_MUTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=3,cursor='hand2',state='disabled')
-  self.preview_cad_btn=tk.Button(controls,text=RLM+'[🔍 عارض CAD التفاعلي]',command=lambda:self.open_cad_viewer(Path(self.preview_current_path)) if getattr(self,'preview_current_path',None) and hasattr(self,'open_cad_viewer') else None,bg=BG_SELECTED,fg=ACCENT_CYAN,activebackground=ACCENT_CYAN,activeforeground=BG_VOID,disabledforeground=FG_MUTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=7,pady=3,cursor='hand2')
-  self.preview_archive_btn=tk.Button(controls,text=RLM+'[📦 تصفح الأرشيف]',command=lambda:self.open_archive_viewer(Path(self.preview_current_path)) if getattr(self,'preview_current_path',None) and hasattr(self,'open_archive_viewer') else None,bg=BG_SELECTED,fg=ACCENT_AMBER,activebackground=ACCENT_AMBER,activeforeground=BG_VOID,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=7,pady=3,cursor='hand2')
-  self.preview_page_prev_btn=ttk.Button(controls,text=RLM+'◀ صفحة',command=lambda:self.change_pdf_page(-1))
-  self.preview_page_next_btn=ttk.Button(controls,text=RLM+'صفحة ▶',command=lambda:self.change_pdf_page(1))
+  controls = tk.Frame(self.preview_area, bg=BG_PANEL)
+  controls.grid(row=4, column=0, sticky='ew', padx=8, pady=(0, 8))
+  self.preview_zoom_out_btn = ttk.Button(controls, text='−', width=3, command=lambda: self.zoom_preview(-.15))
+  self.preview_zoom_in_btn = ttk.Button(controls, text='＋', width=3, command=lambda: self.zoom_preview(.15))
+  self.preview_print_btn = tk.Button(
+   controls, text=RLM+'🖨 طباعة',
+   command=lambda: self.open_quick_print(paths=getattr(self, 'preview_current_path', None)),
+   bg=BG_HEADER, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX, activeforeground=BG_VOID,
+   disabledforeground=FG_MUTED, relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'),
+   padx=8, pady=3, cursor='hand2', state='disabled',
+  )
+  self.preview_cad_btn = tk.Button(
+   controls, text=RLM+'[🔍 عارض CAD التفاعلي]',
+   command=lambda: self.open_cad_viewer(Path(self.preview_current_path)) if getattr(self, 'preview_current_path', None) and hasattr(self, 'open_cad_viewer') else None,
+   bg=BG_SELECTED, fg=ACCENT_CYAN, activebackground=ACCENT_CYAN, activeforeground=BG_VOID,
+   disabledforeground=FG_MUTED, relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'),
+   padx=7, pady=3, cursor='hand2',
+  )
+  self.preview_archive_btn = tk.Button(
+   controls, text=RLM+'[📦 تصفح الأرشيف]',
+   command=lambda: self.open_archive_viewer(Path(self.preview_current_path)) if getattr(self, 'preview_current_path', None) and hasattr(self, 'open_archive_viewer') else None,
+   bg=BG_SELECTED, fg=ACCENT_AMBER, activebackground=ACCENT_AMBER, activeforeground=BG_VOID,
+   relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=7, pady=3, cursor='hand2',
+  )
+  self.preview_page_prev_btn = ttk.Button(controls, text=RLM+'◀ صفحة', command=lambda: self.change_pdf_page(-1))
+  self.preview_page_next_btn = ttk.Button(controls, text=RLM+'صفحة ▶', command=lambda: self.change_pdf_page(1))
   self._sync_preview_print_btn(None)
-  
-  # === المنطقة الوسطى (Center Grid) ===
-  self.center=tk.Frame(self.explorer_page,bg=BG_VOID);self.center.grid(row=0,column=1,sticky='nsew');self.center.grid_rowconfigure(5,weight=1);self.center.grid_columnconfigure(0,weight=1)
-  self.project_tabs_bar=tk.Frame(self.center,bg=BG_VOID);self.project_nb=ttk.Notebook(self.project_tabs_bar);self.project_nb.bind('<<NotebookTabChanged>>',self.project_tab_changed)
-  
-  self.filter_bar=tk.Frame(self.center,bg=BG_PANEL,highlightbackground=BORDER_DIM,highlightthickness=1);self.filter_bar.grid(row=1,column=0,sticky='ew',pady=(0,3))
+  return self.preview_area
+
+ def _ensure_preview_host(self):
+  """Ensures `self.preview_area` is mounted in the currently visible mode's preview host."""
+  if self._is_miller_active():
+   host = self.miller_view.preview_content_host
+  else:
+   host = getattr(self, 'list_preview_host', None)
+  if host is None or not host.winfo_exists():
+   return
+  cur_area = getattr(self, 'preview_area', None)
+  if cur_area is not None and cur_area.winfo_exists() and cur_area.master is host:
+   return
+  prev_path = getattr(self, 'preview_current_path', None)
+  self._build_preview_pane(host)
+  if prev_path and Path(prev_path).exists():
+   if self._is_miller_active():
+    sel = self.miller_view.get_selected_path()
+    if sel and Path(sel).is_file() and not self.miller_view.is_preview_dismissed:
+     self.preview_path(sel)
+   else:
+    self.preview_path(prev_path)
+
+ def _sync_view_mode_pills(self):
+  """Updates the Columns | List segmented pill styling and preview toggle button."""
+  active_miller = self._is_miller_active()
+  can_columns = (getattr(self, 'mode', 'folder') == 'folder' and getattr(self, 'view_mode', 'files') == 'files')
+  btn_c = getattr(self, '_view_btn_columns', None)
+  btn_l = getattr(self, '_view_btn_list', None)
+  if btn_c and btn_c.winfo_exists() and btn_l and btn_l.winfo_exists():
+   btn_c.configure(
+    bg=BG_SELECTED if active_miller else BG_VOID,
+    fg=ACCENT_MATRIX if active_miller else (FG_PRIMARY if can_columns else FG_MUTED),
+    font=(TERM_FONT, 8, 'bold' if active_miller else 'normal'),
+   )
+   btn_l.configure(
+    bg=BG_SELECTED if not active_miller else BG_VOID,
+    fg=ACCENT_MATRIX if not active_miller else FG_PRIMARY,
+    font=(TERM_FONT, 8, 'bold' if not active_miller else 'normal'),
+   )
+
+ def _sync_explorer_view_mode(self):
+  """Switches between MillerColumnsView and List view cleanly based on mode/view_mode/explorer_view_mode."""
+  mv = getattr(self, 'miller_view', None)
+  lv = getattr(self, 'list_view_container', None)
+  if mv is None or lv is None or not mv.winfo_exists() or not lv.winfo_exists():
+   return
+  want_miller = self._is_miller_active()
+  if want_miller:
+   lv.grid_remove()
+   mv.grid(row=0, column=0, sticky='nsew')
+  else:
+   mv.grid_remove()
+   lv.grid(row=0, column=0, sticky='nsew')
+  self._ensure_preview_host()
+  self._sync_view_mode_pills()
+
+ def set_explorer_view_mode(self, view_mode):
+  """Switch Explorer between 'columns' (Strata Miller Columns) and 'list' (Treeview)."""
+  mode = 'columns' if str(view_mode).lower() == 'columns' else 'list'
+  if mode == 'columns':
+   if getattr(self, 'view_mode', 'files') != 'files' or getattr(self, 'mode', 'folder') != 'folder':
+    self.mode = 'folder'
+    self.view_mode = 'files'
+    if hasattr(self, 'collection_button') and self.collection_button.winfo_exists():
+     self.collection_button.pack_forget()
+    self._update_top_action_bars()
+  self.explorer_view_mode = mode
+  self._sync_explorer_view_mode()
+  if self._is_miller_active():
+   self._sync_miller_to_current()
+   try:
+    self.miller_view.focus_set()
+   except tk.TclError:
+    pass
+  else:
+   if hasattr(self, 'file_tree') and self.file_tree.winfo_exists():
+    self.populate()
+    try:
+     self.file_tree.focus_set()
+    except tk.TclError:
+     pass
+  if hasattr(self, '_tabs_sync_current') and not getattr(self, '_tabs_restoring', False):
+   self._tabs_sync_current()
+
+ def _render_interactive_breadcrumb(self, target_dir=None, custom_label=None):
+  """Renders clickable breadcrumb segments in Modern mode and updates self.breadcrumb in both modes."""
+  bar = getattr(self, 'breadcrumb_bar', None)
+  has_bar = bool(bar and bar.winfo_exists())
+  if has_bar:
+   for w in list(bar.winfo_children()):
+    w.destroy()
+
+  if custom_label is not None:
+   if hasattr(self, 'breadcrumb'):
+    self.breadcrumb.set(RLM + custom_label)
+   if has_bar:
+    tk.Label(bar, text=RLM + custom_label, bg=BG_PANEL, fg=ACCENT_CYAN, font=(TERM_FONT, 9, 'bold')).pack(side='left', padx=6)
+   return
+
+  root = getattr(self, 'root', None)
+  cur = Path(target_dir) if target_dir else getattr(self, 'current', None)
+  proj = getattr(self, 'project', '') or (root.name if root else '')
+  if not root or not cur:
+   if hasattr(self, 'breadcrumb'):
+    self.breadcrumb.set(proj)
+   return
+
+  segments = [(proj, root)]
+  try:
+   rel = cur.resolve().relative_to(root.resolve())
+   acc = root.resolve()
+   for part in rel.parts:
+    acc = acc / part
+    segments.append((part, acc))
+   rel_str = tr('المجلد الرئيسي') if not rel.parts else rel.as_posix()
+   if hasattr(self, 'breadcrumb'):
+    self.breadcrumb.set((RLM if is_rtl() else '') + f'{tr("المسار:")}  {proj}  /  {rel_str}')
+  except Exception:
+   if hasattr(self, 'breadcrumb'):
+    self.breadcrumb.set(RLM + str(cur))
+
+  if not has_bar:
+   return
+
+  # Show tail segments if deeply nested so the bar never overflows
+  if len(segments) > 6:
+   display_segs = [segments[0], ('…', None)] + segments[-4:]
+  else:
+   display_segs = segments
+
+  for idx, (lbl, seg_path) in enumerate(display_segs):
+   if idx > 0:
+    tk.Label(bar, text='/', bg=BG_PANEL, fg=FG_MUTED, font=(MONO_FONT, 9)).pack(side='left', padx=2)
+   is_last = (idx == len(display_segs) - 1)
+   if seg_path is None:
+    tk.Label(bar, text=lbl, bg=BG_PANEL, fg=FG_MUTED, font=(TERM_FONT, 9)).pack(side='left', padx=2)
+   else:
+    btn = tk.Button(
+     bar,
+     text=lbl,
+     command=lambda p=seg_path: self._navigate_breadcrumb(p),
+     bg=BG_SELECTED if is_last else BG_PANEL,
+     fg=ACCENT_MATRIX if is_last else ACCENT_CYAN,
+     activebackground=BG_HOVER, activeforeground=ACCENT_MATRIX,
+     relief='flat', borderwidth=0,
+     font=(TERM_FONT, 9, 'bold' if is_last else 'normal'),
+     padx=6, pady=2, cursor='hand2',
+    )
+    btn._rasd_no_translate = True
+    btn.pack(side='left', padx=1)
+
+ def _navigate_breadcrumb(self, target_dir):
+  p = Path(target_dir)
+  if not p.is_dir():
+   return
+  self.view_mode = 'files'
+  self.mode = 'folder'
+  if self._is_miller_active():
+   self.current = p
+   if self.root and p.resolve() == self.root.resolve():
+    self.miller_view.set_root(self.root)
+   else:
+    self.miller_view.navigate_to(p)
+   self._render_interactive_breadcrumb(p)
+   if hasattr(self, '_tabs_sync_current') and not getattr(self, '_tabs_restoring', False):
+    self._tabs_sync_current()
+  else:
+   self.navigate_to(p)
+
+ def _miller_list_dir(self, dir_path):
+  """Lists directory entries for MillerColumnsView respecting Rasd's filters, favorites, and tags."""
+  dp = Path(dir_path)
+  if not dp.is_dir():
+   return []
+  try:
+   items = list(dp.iterdir())
+  except OSError:
+   return []
+
+  fav_set = set()
+  tags_map = {}
+  folder_tags_map = {}
+  linked_set = set()
+  try:
+   import relation_store
+   linked_set.update(relation_store.all_linked_paths(getattr(self, 'project', None)))
+  except Exception:
+   pass
+  try:
+   with connect() as c:
+    for r in c.execute('SELECT path FROM favorites WHERE project=?', (self.project,)).fetchall():
+     if r[0]:
+      fav_set.add(os.path.normcase(str(Path(r[0]).resolve())))
+    prefix = (str(dp.resolve()).rstrip('\\/') + os.sep).lower()
+    for r in c.execute('SELECT path, tag FROM tags WHERE lower(path) LIKE ?', (prefix + '%',)).fetchall():
+     if r[0]:
+      k = os.path.normcase(str(Path(r[0]).resolve()))
+      tags_map.setdefault(k, []).append(r[1])
+    for r in c.execute('SELECT path, tag FROM folder_tags WHERE project=?', (self.project,)).fetchall():
+     if r[0]:
+      folder_tags_map.setdefault(r[0], []).append(r[1])
+    for r in c.execute('SELECT path1, path2 FROM file_links').fetchall():
+     for raw_p in (r[0], r[1]):
+      if raw_p:
+       try:
+        linked_set.add(os.path.normcase(str(Path(raw_p).resolve())))
+       except OSError:
+        pass
+  except Exception:
+   pass
+
+  active_group = getattr(self, 'folder_group', 'الكل')
+  tag_var = getattr(self, 'tag_filter_var', None)
+  active_tag = tag_var.get() if tag_var else 'الكل'
+
+  entries = []
+  root_res = self.root.resolve() if getattr(self, 'root', None) else None
+  for p in items:
+   try:
+    if p.name.startswith('.') or is_task_internal_artifact(p):
+     continue
+    st = p.stat()
+    is_dir = p.is_dir()
+   except OSError:
+    continue
+
+   norm_p = os.path.normcase(str(p.resolve()))
+   item_tags = list(tags_map.get(norm_p, []))
+   if is_dir and root_res is not None:
+    try:
+     rel = p.resolve().relative_to(root_res).as_posix()
+     for ft in folder_tags_map.get(rel, []):
+      if ft not in item_tags:
+       item_tags.append(ft)
+    except ValueError:
+     pass
+
+   if not is_dir and active_group != 'الكل' and classify(p.suffix.lower()) != active_group:
+    continue
+   if active_tag != 'الكل':
+    if active_tag.casefold() not in [t.casefold() for t in item_tags]:
+     continue
+
+   entries.append(MillerEntry(
+    path=p.resolve(),
+    name=p.name,
+    is_dir=is_dir,
+    size=0 if is_dir else int(st.st_size),
+    mtime=float(st.st_mtime),
+    ext='' if is_dir else p.suffix.lower(),
+    is_favorite=(norm_p in fav_set),
+    tags=tuple(item_tags),
+    badge=('🔗' if norm_p in linked_set else ''),
+   ))
+  return entries
+
+ def _miller_on_preview_file(self, path):
+  if hasattr(self, 'preview_path'):
+   self.preview_path(path)
+
+ def _miller_on_hide_preview(self):
+  if hasattr(self, 'pause_preview_media'):
+   self.pause_preview_media()
+  if hasattr(self, 'clear_preview_display'):
+   self.clear_preview_display()
+
+ def _miller_on_pause_media(self):
+  if hasattr(self, 'pause_preview_media'):
+   self.pause_preview_media()
+
+ def _miller_on_open_file(self, path):
+  p = Path(path)
+  if p.is_file():
+   self.open_file(p)
+
+ def _miller_on_context_menu(self, event, path, is_dir, col_idx):
+  if hasattr(self, 'context_menu_for_path'):
+   self.context_menu_for_path(event, path, is_dir=is_dir, col_idx=col_idx)
+
+ def _miller_on_selection_changed(self, path, is_dir, col_idx):
+  self._miller_selected_path = Path(path) if path else None
+  self._miller_selected_col = col_idx
+  mv = getattr(self, 'miller_view', None)
+  cur_dir = mv.get_current_dir() if (mv and mv.winfo_exists()) else getattr(self, 'root', None)
+  dir_changed = False
+  if cur_dir and Path(cur_dir).is_dir():
+   resolved_cur = Path(cur_dir).resolve()
+   prev_cur = getattr(self, '_last_miller_filter_dir', None)
+   if prev_cur is None or prev_cur != resolved_cur:
+    self._last_miller_filter_dir = resolved_cur
+    dir_changed = True
+   self.current = Path(cur_dir)
+  self._render_interactive_breadcrumb(self.current)
+  if dir_changed and getattr(self, 'mode', 'folder') == 'folder' and getattr(self, 'view_mode', 'files') == 'files':
+   self._schedule_miller_filter_bar_sync()
+  self._update_miller_selection_bar()
+  if hasattr(self, 'status'):
+   sel_paths = mv.get_selected_paths() if (mv and mv.winfo_exists() and hasattr(mv, 'get_selected_paths')) else []
+   if len(sel_paths) > 1:
+    self.status.set(RLM + f'تم تحديد {len(sel_paths):,} عنصر')
+   elif path:
+    p = Path(path)
+    kind = tr('مجلد') if is_dir else (p.suffix.lower() or tr('ملف'))
+    self.status.set(RLM + f'{p.name}  ·  {kind}')
+   elif mv and mv.winfo_exists() and 0 <= col_idx < len(mv.columns):
+    cnt = len(mv.columns[col_idx].get_visible_entries())
+    self.status.set(RLM + f'الإجمالي: {cnt:,} عنصر')
+  if hasattr(self, '_tabs_capture_active') and not getattr(self, '_tabs_restoring', False):
+   self._tabs_capture_active()
+   if hasattr(self, '_tabs_render'):
+    self._tabs_render()
+
+ def _schedule_miller_filter_bar_sync(self):
+  old_after = getattr(self, '_miller_filter_bar_after', None)
+  if old_after is not None:
+   try:
+    self.after_cancel(old_after)
+   except tk.TclError:
+    pass
+  try:
+   self._miller_filter_bar_after = self.after(50, self._run_miller_filter_bar_sync)
+  except tk.TclError:
+   self._run_miller_filter_bar_sync()
+
+ def _run_miller_filter_bar_sync(self):
+  self._miller_filter_bar_after = None
+  if hasattr(self, 'explorer_page') and self.explorer_page.winfo_exists():
+   self.rebuild_folder_tabs()
+
+ def _update_miller_selection_bar(self):
+  bar = getattr(self, 'selection_bar', None)
+  label = getattr(self, 'selection_label', None)
+  if not bar or not bar.winfo_exists() or not label:
+   return
+  if not self._is_miller_active():
+   return
+  mv = getattr(self, 'miller_view', None)
+  paths = mv.get_selected_paths() if (mv and mv.winfo_exists() and hasattr(mv, 'get_selected_paths')) else []
+  if not paths:
+   bar.grid_remove()
+   return
+  dirs = [p for p in paths if p.is_dir()]
+  files = [p for p in paths if p.is_file()]
+  n = len(paths)
+  if dirs and not files:
+   label.configure(text=RLM + f'تم تحديد {len(dirs):,} مجلد')
+  elif files and not dirs:
+   label.configure(text=RLM + f'تم تحديد {len(files):,} ملف')
+  else:
+   label.configure(text=RLM + f'تم تحديد {n:,} عنصر ({len(dirs)} مجلد، {len(files)} ملف)')
+  for b in (bar._btn_print, bar._btn_folder_spec, bar._btn_remove_spec, bar._btn_file_tag, bar._btn_fav, bar._btn_copy, bar._btn_clear_tags):
+   b.pack_forget()
+  printable_files = [p for p in files if pe.is_printable_file(p)]
+  if printable_files:
+   bar._btn_print.configure(text=RLM + (f'🖨 طباعة سريعة ({len(printable_files)})' if len(printable_files) > 1 else '🖨 طباعة سريعة'))
+   bar._btn_print.pack(side='right', padx=3, pady=4)
+  if dirs:
+   bar._btn_folder_spec.pack(side='right', padx=3, pady=4)
+  if files or dirs:
+   bar._btn_file_tag.pack(side='right', padx=3, pady=4)
+  bar._btn_fav.pack(side='right', padx=3, pady=4)
+  bar._btn_copy.pack(side='right', padx=3, pady=4)
+  if files or dirs:
+   bar._btn_clear_tags.pack(side='right', padx=3, pady=4)
+  bar.grid()
+
+ def _miller_on_root_changed(self, root_path):
+  self._render_interactive_breadcrumb(root_path)
+
+ def _miller_on_column_width_changed(self, new_width):
+  if hasattr(self, 'set_miller_setting'):
+   try:
+    self.set_miller_setting('miller_column_width', int(new_width), apply=False)
+   except Exception:
+    pass
+
+ def _miller_on_preview_resized(self, width=None, height=None):
+  if hasattr(self, 'schedule_preview_refit'):
+   self.schedule_preview_refit(width=width, height=height)
+
+ def update_nav_buttons(self):
+  """Updates classic nav buttons when present; safe no-op in Modern mode."""
+  buttons = getattr(self, 'nav_buttons', None) or ()
+  if len(buttons) == 4:
+   can_back = bool(getattr(self, 'backstack', None))
+   can_fwd = bool(getattr(self, 'forwardstack', None))
+   can_up = False
+   try:
+    if getattr(self, 'current', None) and getattr(self, 'root', None):
+     can_up = Path(self.current).resolve() != Path(self.root).resolve()
+   except Exception:
+    can_up = False
+   states = ('normal' if can_back else 'disabled', 'normal' if can_fwd else 'disabled', 'normal' if can_up else 'disabled', 'normal')
+   for btn, st in zip(buttons, states):
+    try:
+     if btn and btn.winfo_exists():
+      btn.configure(state=st)
+    except tk.TclError:
+     pass
+   return
+  for btn in buttons:
+   try:
+    if btn and btn.winfo_exists():
+     btn.configure(state='normal')
+   except tk.TclError:
+    pass
+
+ def _sync_miller_to_current(self):
+  mv = getattr(self, 'miller_view', None)
+  if mv is None or not mv.winfo_exists() or not getattr(self, 'root', None):
+   return
+  root = Path(self.root).resolve()
+  cur = Path(getattr(self, 'current', None) or root).resolve()
+  if mv.root_path is None or mv.root_path.resolve() != root:
+   mv.set_root(root)
+  if cur != root:
+   try:
+    cur.relative_to(root)
+    if mv.get_current_dir() is None or mv.get_current_dir().resolve() != cur:
+     mv.navigate_to(cur)
+   except ValueError:
+    mv.set_root(root)
+  self._render_interactive_breadcrumb(cur)
+
+ def _refresh_miller_columns(self):
+  mv = getattr(self, 'miller_view', None)
+  if mv is None or not mv.winfo_exists():
+   return
+  for idx in range(len(mv.columns)):
+   try:
+    mv.refresh_column(idx)
+   except Exception:
+    pass
+
+ def _on_miller_settings_applied(self, cfg):
+  self._sync_view_mode_pills()
+
+ def build_explorer(self):
+  with connect() as c:
+   c.execute('CREATE TABLE IF NOT EXISTS file_links(project TEXT, path1 TEXT, path2 TEXT, PRIMARY KEY(path1, path2))')
+   c.execute('CREATE TABLE IF NOT EXISTS recycle_bin(id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT, original_path TEXT, bin_path TEXT, deleted_at TEXT)')
+   c.execute('CREATE TABLE IF NOT EXISTS folder_specialty_catalog(project TEXT, tag TEXT, created TEXT, PRIMARY KEY(project, tag))')
+   c.execute('INSERT OR IGNORE INTO folder_specialty_catalog(project, tag, created) SELECT DISTINCT project, tag, created FROM folder_tags WHERE project=?', (self.project,))
+
+  self.clear()
+  h = self.header(self.project, show_search=True)
+  ttk.Button(h, text=RLM+'← المشاريع', command=self.show_home).pack(side='right', padx=10, pady=12)
+
+  if self._is_classic_explorer():
+   self._build_classic_explorer()
+   return
+
+  self.explorer_page = tk.Frame(self, bg=BG_VOID)
+  self.explorer_page.pack(fill='both', expand=True, padx=8, pady=(4, 6))
+  self.query = tk.StringVar()
+  self.mode = getattr(self, 'mode', 'folder') or 'folder'
+  self.explorer_view_mode = getattr(self, 'explorer_view_mode', 'columns') or 'columns'
+  self.project_group = getattr(self, 'project_group', 'الكل')
+  self.folder_group = getattr(self, 'folder_group', 'الكل')
+  self.local_group = 'محتويات هذا المجلد'
+  self.preview_photo = None
+  self.view_mode = 'files'
+  self._last_related_target = None
+  self._miller_selected_path = None
+  self._miller_selected_col = 0
+  # Removed docked workspace_rail — Workspace menu lives in Win+Space Quick Workspace overlay
+  self.workspace_rail = None
+  self.rail_tags = None
+  self.rail_nav_buttons = {}
+
+  self.explorer_page.grid_columnconfigure(0, weight=1)
+  self.explorer_page.grid_rowconfigure(3, weight=1)
+
+  # Hidden compatibility alias so legacy references to self.center still resolve
+  self.center = self.explorer_page
+  self.project_tabs_bar = tk.Frame(self.explorer_page, bg=BG_VOID)
+  self.project_nb = ttk.Notebook(self.project_tabs_bar)
+  self.project_nb.bind('<<NotebookTabChanged>>', self.project_tab_changed)
+
+  # === Row 0: Sleek Compact Strata Explorer Toolbar ===
+  toolbar = tk.Frame(self.explorer_page, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
+  toolbar._rasd_natural_order = True
+  toolbar.grid(row=0, column=0, sticky='ew', pady=(0, 3))
+  self.explorer_toolbar = toolbar
+
+  # Left side: Interactive Breadcrumb (4 nav buttons removed in v0.46 polish)
+  self.nav_buttons = []
+  self.breadcrumb = tk.StringVar()
+  self.breadcrumb_bar = tk.Frame(toolbar, bg=BG_PANEL)
+  self.breadcrumb_bar._rasd_no_side_mirror = True
+  self.breadcrumb_bar.pack(side='left', fill='x', expand=True, padx=(8, 6), pady=3)
+  self.breadcrumb_label = tk.Label(self.explorer_page, textvariable=self.breadcrumb, bg=BG_PANEL, fg=ACCENT_CYAN)
+
+  # Right side: Quick Actions + Preview Toggle + View-Mode Pill + Quick Workspace
+  right_tools = tk.Frame(toolbar, bg=BG_PANEL)
+  right_tools._rasd_no_side_mirror = True
+  right_tools.pack(side='right', padx=(4, 6), pady=4)
+
+  # Quick Workspace button (replaces docked sidebar)
+  self.workspace_overlay_btn = tk.Button(
+   right_tools,
+   text='⌘ Workspace · Win+Space',
+   command=lambda: self.open_quick_palette() if hasattr(self, 'open_quick_palette') else None,
+   bg=BG_HEADER, fg=ACCENT_CYAN, activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX,
+   relief='solid', borderwidth=1, font=(MONO_FONT, 8, 'bold'), padx=8, pady=3, cursor='hand2',
+  )
+  self.workspace_overlay_btn._rasd_no_translate = True
+  self.workspace_overlay_btn.pack(side='right', padx=(4, 0))
+
+  # Active View-Mode Segmented Pill (Columns | List)
+  view_pill = tk.Frame(right_tools, bg=BG_VOID, highlightbackground=BORDER_DIM, highlightthickness=1)
+  view_pill._rasd_no_side_mirror = True
+  view_pill.pack(side='right', padx=(4, 4))
+  self._view_btn_columns = tk.Button(
+   view_pill, text='Columns',
+   command=lambda: self.set_explorer_view_mode('columns'),
+   bg=BG_SELECTED, fg=ACCENT_MATRIX, activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX,
+   relief='flat', borderwidth=0, font=(TERM_FONT, 8, 'bold'), padx=9, pady=3, cursor='hand2',
+  )
+  self._view_btn_columns._rasd_no_translate = True
+  self._view_btn_columns.pack(side='left')
+  tk.Frame(view_pill, bg=BORDER_DIM, width=1).pack(side='left', fill='y')
+  self._view_btn_list = tk.Button(
+   view_pill, text='List',
+   command=lambda: self.set_explorer_view_mode('list'),
+   bg=BG_VOID, fg=FG_PRIMARY, activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX,
+   relief='flat', borderwidth=0, font=(TERM_FONT, 8), padx=9, pady=3, cursor='hand2',
+  )
+  self._view_btn_list._rasd_no_translate = True
+  self._view_btn_list.pack(side='left')
+
+  # Preview Panel toggle button
+  self.preview_toggle_button = tk.Button(
+   right_tools, text='◧ Preview',
+   command=self.toggle_preview_panel,
+   bg=BG_VOID, fg=FG_PRIMARY, activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX,
+   relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=3, cursor='hand2',
+  )
+  self.preview_toggle_button._rasd_no_translate = True
+  self.preview_toggle_button.pack(side='right', padx=(2, 2))
+
+  # Quick actions: New Folder, Add File, Search
+  for txt, cmd in (
+   ('⌕', self.show_search_page),
+   ('+ File', self.add_files_to_current),
+   ('+ Folder', self.create_new_folder),
+  ):
+   qb = tk.Button(
+    right_tools, text=txt, command=cmd,
+    bg=BG_VOID, fg=FG_PRIMARY, activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX,
+    relief='solid', borderwidth=1, font=(TERM_FONT, 8), padx=7, pady=3, cursor='hand2',
+   )
+   qb._rasd_no_translate = True
+   qb.pack(side='right', padx=(2, 0))
+
+  # === Row 1: Compact Type Filter & Scope Bar ===
+  self.filter_bar = tk.Frame(self.explorer_page, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
+  self.filter_bar._rasd_natural_order = True
+  self.filter_bar.grid(row=1, column=0, sticky='ew', pady=(0, 3))
+  self.filter_bar.grid_columnconfigure(1, weight=1)
+
+  self._scope_seg_frame = tk.Frame(self.filter_bar, bg=BG_VOID, highlightbackground=BORDER_DIM, highlightthickness=1)
+  self._scope_seg_frame._rasd_natural_order = True
+  self._scope_seg_frame.grid(row=0, column=2, sticky='e', padx=(6, 8), pady=3)
+  self._scope_btn_folder = tk.Button(
+   self._scope_seg_frame, text=RLM+'المجلد الحالي',
+   command=lambda: self._set_scope_mode('folder'),
+   bg=BG_SELECTED if self.mode == 'folder' else BG_VOID,
+   fg=ACCENT_MATRIX if self.mode == 'folder' else FG_MUTED,
+   activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX,
+   relief='flat', borderwidth=0, font=(TERM_FONT, 8, 'bold' if self.mode == 'folder' else 'normal'),
+   padx=10, pady=3, cursor='hand2',
+  )
+  self._scope_btn_folder.pack(side='right')
+  tk.Frame(self._scope_seg_frame, bg=BORDER_DIM, width=1).pack(side='right', fill='y')
+  self._scope_btn_project = tk.Button(
+   self._scope_seg_frame, text=RLM+'المشروع بالكامل',
+   command=lambda: self._set_scope_mode('project'),
+   bg=BG_SELECTED if self.mode == 'project' else BG_VOID,
+   fg=ACCENT_MATRIX if self.mode == 'project' else FG_MUTED,
+   activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX,
+   relief='flat', borderwidth=0, font=(TERM_FONT, 8, 'bold' if self.mode == 'project' else 'normal'),
+   padx=10, pady=3, cursor='hand2',
+  )
+  self._scope_btn_project.pack(side='right')
+
+  self.project_filter_canvas = tk.Canvas(self.filter_bar, bg=BG_PANEL, height=32, highlightthickness=0)
+  self.project_filter_canvas.grid(row=0, column=1, sticky='ew', padx=(4, 4), pady=2)
+  self.project_filter_canvas._no_global_scroll = True
+  self.type_filter_controls = tk.Frame(self.project_filter_canvas, bg=BG_PANEL)
+  self.type_filter_controls._rasd_natural_order = True
+  self.project_filter_window = self.project_filter_canvas.create_window((0, 0), window=self.type_filter_controls, anchor='nw')
+
+  def _on_filter_configure(event=None):
+   if not self.project_filter_canvas.winfo_exists(): return
+   bbox = self.project_filter_canvas.bbox('all')
+   if bbox:
+    self.project_filter_canvas.configure(scrollregion=(0, 0, max(bbox[2], self.project_filter_canvas.winfo_width()), 32))
+  self.type_filter_controls.bind('<Configure>', _on_filter_configure)
+
+  def _scroll_filter_bar(event):
+   if not self.project_filter_canvas.winfo_exists(): return 'break'
+   if self.type_filter_controls.winfo_reqwidth() > self.project_filter_canvas.winfo_width() + 4:
+    self.project_filter_canvas.xview_scroll(int(-event.delta / 120), 'units')
+   return 'break'
+
+  self.project_filter_canvas.bind('<MouseWheel>', _scroll_filter_bar)
+  self.project_filter_canvas.bind('<Shift-MouseWheel>', _scroll_filter_bar)
+  self._scroll_filter_bar_fn = _scroll_filter_bar
+
+  right_meta = tk.Frame(self.filter_bar, bg=BG_PANEL)
+  right_meta._rasd_natural_order = True
+  right_meta.grid(row=0, column=0, sticky='w', padx=(8, 4), pady=3)
+  self._more_types_menu = tk.Menu(right_meta, tearoff=0, bg=BG_PANEL, fg=FG_PRIMARY, activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX, font=(TERM_FONT, 9), borderwidth=1, relief='solid')
+  self._more_types_btn = tk.Button(
+   right_meta, text=(RLM if is_rtl() else '') + tr('أخرى ▾'),
+   command=self._popup_more_types_menu,
+   bg=BG_VOID, fg=FG_MUTED, activebackground=BG_SELECTED, activeforeground=ACCENT_CYAN,
+   relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=2, cursor='hand2',
+  )
+  self._more_types_btn.pack(side='left', padx=(0, 8))
+  self.filter_context = tk.Label(right_meta, text='', bg=BG_PANEL, fg=ACCENT_CYAN, font=(TERM_FONT, 9, 'bold'))
+  self.filter_context.pack(side='left', padx=2)
+
+  # Hidden compatibility widgets for legacy folder_filter references
+  self.folder_filter_bar = tk.Frame(self.explorer_page, bg=BG_VOID)
+  self.folder_menu_var = tk.StringVar(value='الكل')
+  self.folder_menu_items = {}
+  self.folder_type_menu = tk.Menu(self.folder_filter_bar, tearoff=0, bg=BG_PANEL, fg=FG_PRIMARY, activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX, font=(TERM_FONT, 9), borderwidth=1, relief='solid')
+  self.folder_type_button = ttk.Menubutton(self.folder_filter_bar, textvariable=self.folder_menu_var, menu=self.folder_type_menu, style='Office.TMenubutton', direction='above')
+  self.folder_type_filter_controls = None
+  self.folder_filter_context = tk.Label(self.folder_filter_bar, text=RLM+'المجلد الحالي', bg=BG_VOID, fg=FG_MUTED, font=(TERM_FONT, 9, 'bold'))
+
+  # === Row 2: Tag / Specialty / Activity Filter Bar ===
+  actions = tk.Frame(self.explorer_page, bg=BG_VOID)
+  actions.grid(row=2, column=0, sticky='ew', pady=(0, 3))
+  self.rail_toggle_button = self.workspace_overlay_btn  # safe compatibility alias
+
+  self.tag_filter_frame = tk.Frame(actions, bg=BG_VOID)
+  self.tag_filter_frame._rasd_natural_order = True
+  self.tag_filter_frame.pack(side='left', fill='x', expand=True, padx=2)
+  tk.Label(self.tag_filter_frame, text=RLM+'الوسوم:', bg=BG_VOID, fg=FG_MUTED, font=(TERM_FONT, 9, 'bold')).pack(side='left', padx=(4, 4))
+  self.tag_filter_var = tk.StringVar(value=getattr(self, '_restore_tag_filter', 'الكل'))
+  self.tag_filter_box = ttk.Combobox(self.tag_filter_frame, textvariable=self.tag_filter_var, values=('الكل',), state='readonly', width=14, justify='right', style='Office.TCombobox')
+  self.tag_filter_box.bind('<<ComboboxSelected>>', self.tag_filter_changed)
+
+  self._tag_pills_canvas = tk.Canvas(self.tag_filter_frame, bg=BG_VOID, height=26, highlightthickness=0, borderwidth=0)
+  self._tag_pills_canvas._no_global_scroll = True
+  self._tag_pills_canvas.pack(side='left', fill='x', expand=True, padx=(0, 4))
+  self._tag_pills_inner = tk.Frame(self._tag_pills_canvas, bg=BG_VOID)
+  self._tag_pills_inner._rasd_natural_order = True
+  self._tag_pills_canvas.create_window((0, 0), window=self._tag_pills_inner, anchor='nw')
+  self._tag_pills_inner.bind('<Configure>', lambda _e: self._tag_pills_canvas.configure(scrollregion=(0, 0, max(self._tag_pills_inner.winfo_reqwidth(), self._tag_pills_canvas.winfo_width()), 26)) if self._tag_pills_canvas.winfo_exists() else None)
+  self._tag_pills_canvas.bind('<MouseWheel>', lambda e: (self._tag_pills_canvas.xview_scroll(-1 if e.delta > 0 else 1, 'units'), 'break')[1])
+
+  self.tag_manager_button = tk.Button(
+   self.tag_filter_frame, text=RLM+'⚙ إدارة', command=self.manage_file_tags,
+   bg=BG_PANEL, fg=ACCENT_CYAN, activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX,
+   relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=2, cursor='hand2',
+  )
+  self.tag_manager_button.pack(side='left', padx=(2, 2))
+  self._reset_filters_btn = tk.Button(
+   self.tag_filter_frame, text=RLM+'× مسح الفلاتر', command=self.reset_explorer_filters,
+   bg=BG_PANEL, fg=ACCENT_DANGER, activebackground=BG_HOVER, activeforeground=ACCENT_DANGER,
+   relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=2, cursor='hand2',
+  )
+
+  self.add_to_specialty_btn = tk.Button(
+   actions, text=RLM+'📁 + إضافة مجلد لهذا التخصص',
+   command=lambda: self.edit_folder_specialties(preselect_tag=getattr(self, 'specialty_filter', None)),
+   bg=BG_HEADER, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX, activeforeground=BG_VOID,
+   relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=10, pady=4, cursor='hand2',
+  )
+
+  self.changes_filter_frame = tk.Frame(actions, bg=BG_VOID)
+  self.changes_filter_frame._rasd_natural_order = True
+  self.activity_date_mode = getattr(self, 'activity_date_mode', 'all')
+  self.activity_custom_date = getattr(self, 'activity_custom_date', tk.StringVar(value=''))
+  tk.Label(self.changes_filter_frame, text=RLM+'تاريخ النشاط:', bg=BG_VOID, fg=FG_MUTED, font=(TERM_FONT, 9, 'bold')).pack(side='left', padx=(5, 4))
+  self.activity_filter_btns = {}
+  for lbl, m in [('الكل', 'all'), ('اليوم', 'today'), ('أمس', 'yesterday')]:
+   b = tk.Button(self.changes_filter_frame, text=RLM+lbl, command=lambda mode=m: self.set_activity_date_filter(mode), bg=BG_SELECTED if self.activity_date_mode == m else BG_PANEL, fg=ACCENT_MATRIX if self.activity_date_mode == m else FG_MUTED, relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=3, cursor='hand2')
+   b.pack(side='left', padx=2)
+   self.activity_filter_btns[m] = b
+  self.activity_cal_btn = tk.Button(self.changes_filter_frame, text=RLM+'🗓 اختر يوم...', command=self.pick_activity_date, bg=BG_PANEL, fg=FG_PRIMARY, relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=3, cursor='hand2')
+  self.activity_cal_btn.pack(side='left', padx=2)
+  self.activity_Filter_btns_cal = self.activity_cal_btn
+  self.activity_days_var = tk.StringVar(value='كل الأيام المسجلة')
+  self.activity_days_box = ttk.Combobox(self.changes_filter_frame, textvariable=self.activity_days_var, values=('كل الأيام المسجلة',), state='readonly', width=15, justify='center', style='Office.TCombobox')
+  self.activity_days_box.pack(side='left', padx=4)
+  self.activity_days_box.bind('<<ComboboxSelected>>', self.on_activity_day_combo)
+  tk.Button(self.changes_filter_frame, text=RLM+'🗑 مسح السجل المعروض', command=self.clear_displayed_activity_log, bg=BG_PANEL, fg=ACCENT_DANGER, activebackground=BG_HOVER, relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=3, cursor='hand2').pack(side='left', padx=4)
+
+  self.collection_button = ttk.Button(actions, text=RLM+'عرض الملفات', command=self.show_files_collection)
+
+  # === Row 3: Main Explorer Viewport (Strata Miller Columns + List View) ===
+  self.explorer_body = tk.Frame(self.explorer_page, bg=BG_VOID)
+  self.explorer_body.grid(row=3, column=0, sticky='nsew')
+  self.explorer_body.grid_rowconfigure(0, weight=1)
+  self.explorer_body.grid_columnconfigure(0, weight=1)
+
+  # 3A. Strata Miller Columns View (default for 'folder' + 'files' mode)
+  mcfg = self.get_miller_settings() if hasattr(self, 'get_miller_settings') else {}
+  init_root = Path(self.root).resolve() if getattr(self, 'root', None) else None
+  miller_kwargs = dict(
+   root_path=init_root,
+   sidebar_width=0,
+   default_column_width=int(mcfg.get('miller_column_width', 300)),
+   preview_reserved=bool(mcfg.get('miller_preview_reserved', True)),
+   folder_peeking=bool(mcfg.get('miller_folder_peeking', False)),
+   reduced_motion=bool(mcfg.get('miller_reduced_motion', False)),
+   list_dir_cb=self._miller_list_dir,
+   on_preview_file=self._miller_on_preview_file,
+   on_hide_preview=self._miller_on_hide_preview,
+   on_pause_media=self._miller_on_pause_media,
+   on_open_file=self._miller_on_open_file,
+   on_context_menu=self._miller_on_context_menu,
+   on_selection_changed=self._miller_on_selection_changed,
+   on_root_changed=self._miller_on_root_changed,
+   on_column_width_changed=self._miller_on_column_width_changed,
+  )
+  try:
+   import inspect
+   if 'on_preview_resized' in inspect.signature(MillerColumnsView.__init__).parameters:
+    miller_kwargs['on_preview_resized'] = self._miller_on_preview_resized
+  except Exception:
+   pass
+  self.miller_view = MillerColumnsView(self.explorer_body, **miller_kwargs)
+  if not getattr(self.miller_view, 'on_preview_resized', None):
+   self.miller_view.on_preview_resized = self._miller_on_preview_resized
+
+  # 3B. List View Container (used for List toggle, Project scope, & flat collections)
+  self.list_view_container = tk.Frame(self.explorer_body, bg=BG_VOID)
+  self.list_view_container.grid_rowconfigure(0, weight=1)
+  self.list_view_container.grid_columnconfigure(0, weight=1)
+  self.list_view_container.grid_columnconfigure(1, weight=0, minsize=360)
+
+  self.file_list_frame = tk.Frame(self.list_view_container, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
+  self.file_list_frame.grid(row=0, column=0, sticky='nsew')
+  self.file_list_frame.grid_rowconfigure(0, weight=1)
+  self.file_list_frame.grid_columnconfigure(0, weight=1)
+  self.file_tree = self.make_list(self.file_list_frame)
+  self.file_tree.grid(row=0, column=0, sticky='nsew')
+  self.file_tree_ybar = ttk.Scrollbar(self.file_list_frame, orient='vertical', command=self.file_tree.yview)
+  self.file_tree_ybar.grid(row=0, column=1, sticky='ns')
+  self.file_tree_xbar = ttk.Scrollbar(self.file_list_frame, orient='horizontal', command=self.file_tree.xview)
+  self.file_tree_xbar.grid(row=1, column=0, sticky='ew')
+  self.file_tree.configure(yscrollcommand=self.file_tree_ybar.set, xscrollcommand=self.file_tree_xbar.set)
+
+  self.list_preview_host = tk.Frame(self.list_view_container, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1, width=360)
+  self.list_preview_host.grid(row=0, column=1, sticky='nsew', padx=(6, 0))
+  self.list_preview_host.grid_propagate(False)
+
+  # === Row 4 & 5: Selection Bar + Status & Scan Progress ===
+  self.selection_bar, self.selection_label = self.make_selection_bar(self.explorer_page)
+  self.selection_bar.grid(row=4, column=0, sticky='ew', pady=(4, 0))
+  self.selection_bar.grid_remove()
+
+  status_row = tk.Frame(self.explorer_page, bg=BG_HEADER)
+  status_row.grid(row=5, column=0, sticky='ew', pady=(4, 0))
+  self.status = tk.StringVar(value=RLM+'جاهز')
+  tk.Label(status_row, textvariable=self.status, anchor='e', bg=BG_HEADER, fg=ACCENT_MATRIX, font=(TERM_FONT, 9, 'bold'), padx=8, pady=2).pack(side='right')
+  self.scan_summary = tk.StringVar(value='')
+  tk.Label(status_row, textvariable=self.scan_summary, anchor='w', bg=BG_HEADER, fg=FG_MUTED, font=(TERM_FONT, 8), padx=8).pack(side='left')
+  self.scan_progress = ttk.Progressbar(self.explorer_page, mode='indeterminate', length=180)
+  self.scan_progress.grid(row=6, column=0, sticky='ew', pady=(2, 0))
+  self.scan_progress.grid_remove()
+
+  self._bind_explorer_shortcuts()
+  self._sync_explorer_view_mode()
+  self.refresh_tag_filters()
+  self.rebuild_project_tabs()
+  self.rebuild_folder_tabs()
+  self.refresh_directory()
+  if self._is_miller_active():
+   self.after(100, lambda: self.miller_view.focus_set() if hasattr(self, 'miller_view') and self.miller_view.winfo_exists() else None)
+  else:
+   self.after(100, lambda: self.file_tree.focus_set() if hasattr(self, 'file_tree') and self.file_tree.winfo_exists() else None)
+
+ def _build_classic_explorer(self):
+  """Classic v0.45 Explorer layout: left Preview + center List + classic nav buttons + docked WORKSPACE rail."""
+  self.explorer_page = tk.Frame(self, bg=BG_VOID)
+  self.explorer_page.pack(fill='both', expand=True, padx=8, pady=8)
+  self.query = tk.StringVar()
+  self.mode = getattr(self, 'mode', 'folder') or 'folder'
+  self.project_group = getattr(self, 'project_group', 'الكل')
+  self.folder_group = getattr(self, 'folder_group', 'الكل')
+  self.local_group = 'محتويات هذا المجلد'
+  self.preview_photo = None
+  self.view_mode = 'files'
+  self._last_related_target = None
+  self._miller_selected_path = None
+  self._miller_selected_col = 0
+  self.miller_view = None
+  self.list_view_container = None
+  self.breadcrumb_bar = None
+
+  self.explorer_page.grid_rowconfigure(0, weight=1)
+  self.explorer_page.grid_columnconfigure(0, weight=0, minsize=350)
+  self.explorer_page.grid_columnconfigure(1, weight=1)
+  self.explorer_page.grid_columnconfigure(2, weight=0, minsize=188)
+
+  # === Left Preview Buffer ===
+  self.list_preview_host = tk.Frame(self.explorer_page, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1, width=350)
+  self.list_preview_host.grid(row=0, column=0, sticky='nsew', padx=(0, 6))
+  self.list_preview_host.grid_propagate(False)
+  self._build_preview_pane(self.list_preview_host)
+
+  # === Center Grid ===
+  self.center = tk.Frame(self.explorer_page, bg=BG_VOID)
+  self.center.grid(row=0, column=1, sticky='nsew')
+  self.center.grid_rowconfigure(5, weight=1)
+  self.center.grid_columnconfigure(0, weight=1)
+
+  self.project_tabs_bar = tk.Frame(self.center, bg=BG_VOID)
+  self.project_nb = ttk.Notebook(self.project_tabs_bar)
+  self.project_nb.bind('<<NotebookTabChanged>>', self.project_tab_changed)
+
+  self.filter_bar = tk.Frame(self.center, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
+  self.filter_bar.grid(row=1, column=0, sticky='ew', pady=(0, 3))
   self.filter_bar._rasd_natural_order = True
   self.filter_bar.grid_columnconfigure(1, weight=1)
 
-  # مبدّل النطاق المتصل (المجلد الحالي | المشروع بالكامل)
   self._scope_seg_frame = tk.Frame(self.filter_bar, bg=BG_VOID, highlightbackground=BORDER_DIM, highlightthickness=1)
   self._scope_seg_frame._rasd_natural_order = True
   self._scope_seg_frame.grid(row=0, column=2, sticky='e', padx=(6, 8), pady=4)
   self._scope_btn_folder = tk.Button(
    self._scope_seg_frame, text=RLM+'المجلد الحالي',
    command=lambda: self._set_scope_mode('folder'),
-   bg=BG_SELECTED if self.mode=='folder' else BG_VOID,
-   fg=ACCENT_MATRIX if self.mode=='folder' else FG_MUTED,
+   bg=BG_SELECTED if self.mode == 'folder' else BG_VOID,
+   fg=ACCENT_MATRIX if self.mode == 'folder' else FG_MUTED,
    activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX,
-   relief='flat', borderwidth=0, font=(TERM_FONT, 8, 'bold' if self.mode=='folder' else 'normal'),
+   relief='flat', borderwidth=0, font=(TERM_FONT, 8, 'bold' if self.mode == 'folder' else 'normal'),
    padx=10, pady=4, cursor='hand2',
   )
   self._scope_btn_folder.pack(side='right')
@@ -110,19 +995,20 @@ class ExplorerMixin(ExplorerActivityMixin):
   self._scope_btn_project = tk.Button(
    self._scope_seg_frame, text=RLM+'المشروع بالكامل',
    command=lambda: self._set_scope_mode('project'),
-   bg=BG_SELECTED if self.mode=='project' else BG_VOID,
-   fg=ACCENT_MATRIX if self.mode=='project' else FG_MUTED,
+   bg=BG_SELECTED if self.mode == 'project' else BG_VOID,
+   fg=ACCENT_MATRIX if self.mode == 'project' else FG_MUTED,
    activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX,
-   relief='flat', borderwidth=0, font=(TERM_FONT, 8, 'bold' if self.mode=='project' else 'normal'),
+   relief='flat', borderwidth=0, font=(TERM_FONT, 8, 'bold' if self.mode == 'project' else 'normal'),
    padx=10, pady=4, cursor='hand2',
   )
   self._scope_btn_project.pack(side='right')
 
-  self.project_filter_canvas=tk.Canvas(self.filter_bar,bg=BG_PANEL,height=34,highlightthickness=0);self.project_filter_canvas.grid(row=0,column=1,sticky='ew',padx=(4,4),pady=2)
+  self.project_filter_canvas = tk.Canvas(self.filter_bar, bg=BG_PANEL, height=34, highlightthickness=0)
+  self.project_filter_canvas.grid(row=0, column=1, sticky='ew', padx=(4, 4), pady=2)
   self.project_filter_canvas._no_global_scroll = True
-  self.type_filter_controls=tk.Frame(self.project_filter_canvas,bg=BG_PANEL)
+  self.type_filter_controls = tk.Frame(self.project_filter_canvas, bg=BG_PANEL)
   self.type_filter_controls._rasd_natural_order = True
-  self.project_filter_window=self.project_filter_canvas.create_window((0,0),window=self.type_filter_controls,anchor='nw')
+  self.project_filter_window = self.project_filter_canvas.create_window((0, 0), window=self.type_filter_controls, anchor='nw')
 
   def _on_filter_configure(event=None):
    if not self.project_filter_canvas.winfo_exists(): return
@@ -134,14 +1020,13 @@ class ExplorerMixin(ExplorerActivityMixin):
   def _scroll_filter_bar(event):
    if not self.project_filter_canvas.winfo_exists(): return 'break'
    if self.type_filter_controls.winfo_reqwidth() > self.project_filter_canvas.winfo_width() + 4:
-    self.project_filter_canvas.xview_scroll(int(-event.delta/120), 'units')
+    self.project_filter_canvas.xview_scroll(int(-event.delta / 120), 'units')
    return 'break'
 
   self.project_filter_canvas.bind('<MouseWheel>', _scroll_filter_bar)
   self.project_filter_canvas.bind('<Shift-MouseWheel>', _scroll_filter_bar)
   self._scroll_filter_bar_fn = _scroll_filter_bar
 
-  # قائمة الأنواع الثانوية (أخرى ▾) + عداد الملفات
   right_meta = tk.Frame(self.filter_bar, bg=BG_PANEL)
   right_meta._rasd_natural_order = True
   right_meta.grid(row=0, column=0, sticky='w', padx=(8, 4), pady=4)
@@ -153,33 +1038,41 @@ class ExplorerMixin(ExplorerActivityMixin):
    relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=3, cursor='hand2',
   )
   self._more_types_btn.pack(side='left', padx=(0, 8))
-  self.filter_context=tk.Label(right_meta,text='',bg=BG_PANEL,fg=ACCENT_CYAN,font=(TERM_FONT,9,'bold'))
-  self.filter_context.pack(side='left',padx=2)
+  self.filter_context = tk.Label(right_meta, text='', bg=BG_PANEL, fg=ACCENT_CYAN, font=(TERM_FONT, 9, 'bold'))
+  self.filter_context.pack(side='left', padx=2)
 
-  # إبقاء المراجع القديمة مخفية للتوافق مع أي دوال أخرى
-  self.folder_filter_bar=tk.Frame(self.center,bg=BG_VOID)
-  self.folder_menu_var=tk.StringVar(value='الكل');self.folder_menu_items={};self.folder_type_menu=tk.Menu(self.folder_filter_bar,tearoff=0,bg=BG_PANEL,fg=FG_PRIMARY,activebackground=BG_SELECTED,activeforeground=ACCENT_MATRIX,font=(TERM_FONT,9),borderwidth=1,relief='solid');self.folder_type_button=ttk.Menubutton(self.folder_filter_bar,textvariable=self.folder_menu_var,menu=self.folder_type_menu,style='Office.TMenubutton',direction='above');self.folder_type_filter_controls=None
-  self.folder_filter_context=tk.Label(self.folder_filter_bar,text=RLM+'المجلد الحالي',bg=BG_VOID,fg=FG_MUTED,font=(TERM_FONT,9,'bold'))
+  self.folder_filter_bar = tk.Frame(self.center, bg=BG_VOID)
+  self.folder_menu_var = tk.StringVar(value='الكل')
+  self.folder_menu_items = {}
+  self.folder_type_menu = tk.Menu(self.folder_filter_bar, tearoff=0, bg=BG_PANEL, fg=FG_PRIMARY, activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX, font=(TERM_FONT, 9), borderwidth=1, relief='solid')
+  self.folder_type_button = ttk.Menubutton(self.folder_filter_bar, textvariable=self.folder_menu_var, menu=self.folder_type_menu, style='Office.TMenubutton', direction='above')
+  self.folder_type_filter_controls = None
+  self.folder_filter_context = tk.Label(self.folder_filter_bar, text=RLM+'المجلد الحالي', bg=BG_VOID, fg=FG_MUTED, font=(TERM_FONT, 9, 'bold'))
 
-  bar=tk.Frame(self.center,bg=BG_PANEL,highlightbackground=BORDER_DIM,highlightthickness=1);bar.grid(row=3,column=0,sticky='ew',pady=(4,4))
-  # شريط التنقل: الأزرار دائمًا على اليسار بنفس الترتيب (← → ↑ ↻) في العربية
-  # والإنجليزية، والمسار يمتد بعدها. عكس الجهة هنا كان يعكس ترتيب الأزرار
-  # ويقصّها عند التحويل للإنجليزية.
-  nav=tk.Frame(bar,bg=BG_PANEL);nav._rasd_no_side_mirror=True
-  nav.pack(side='left',padx=(4,4),pady=4)
-  self.nav_buttons=[]
-  for symbol,command,padx in (('←',self.go_back,1),('→',self.go_forward,1),('↑',self.go_up,1),('↻',self.rescan,1)):
-   btn=ttk.Button(nav,text=symbol,command=command,width=2);btn._rasd_no_side_mirror=True
-   btn.pack(side='left',padx=padx);self.nav_buttons.append(btn)
-  self.breadcrumb=tk.StringVar()
-  self.breadcrumb_label=tk.Label(bar,textvariable=self.breadcrumb,bg=BG_PANEL,fg=ACCENT_CYAN,font=(TERM_FONT,10,'bold'),anchor='e')
-  self.breadcrumb_label._rasd_no_side_mirror=True
-  self.breadcrumb_label.pack(side='left',fill='x',expand=True,padx=10)
-  
-  actions=tk.Frame(self.center,bg=BG_VOID);actions.grid(row=4,column=0,sticky='ew',pady=(0,5))
-  self.preview_toggle_button=ttk.Button(actions,text=RLM+'◧ إظهار المعاينة',command=self.toggle_preview_panel)
-  self.rail_toggle_button=ttk.Button(actions,text=RLM+'☰ القائمة',command=self.toggle_workspace_rail)
-  
+  # Classic Navigation Bar (← → ↑ ↻ + Breadcrumb)
+  bar = tk.Frame(self.center, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
+  bar.grid(row=3, column=0, sticky='ew', pady=(4, 4))
+  self.explorer_toolbar = bar
+  nav = tk.Frame(bar, bg=BG_PANEL)
+  nav._rasd_no_side_mirror = True
+  nav.pack(side='left', padx=(4, 4), pady=4)
+  self.nav_buttons = []
+  for symbol, command, padx in (('←', self.go_back, 1), ('→', self.go_forward, 1), ('↑', self.go_up, 1), ('↻', self.rescan, 1)):
+   btn = ttk.Button(nav, text=symbol, command=command, width=2)
+   btn._rasd_no_side_mirror = True
+   btn.pack(side='left', padx=padx)
+   self.nav_buttons.append(btn)
+  self.breadcrumb = tk.StringVar()
+  self.breadcrumb_label = tk.Label(bar, textvariable=self.breadcrumb, bg=BG_PANEL, fg=ACCENT_CYAN, font=(TERM_FONT, 10, 'bold'), anchor='e')
+  self.breadcrumb_label._rasd_no_side_mirror = True
+  self.breadcrumb_label.pack(side='left', fill='x', expand=True, padx=10)
+
+  # Actions & Tag Filter Bar
+  actions = tk.Frame(self.center, bg=BG_VOID)
+  actions.grid(row=4, column=0, sticky='ew', pady=(0, 5))
+  self.preview_toggle_button = ttk.Button(actions, text=RLM+'◧ إظهار المعاينة', command=self.toggle_preview_panel)
+  self.rail_toggle_button = ttk.Button(actions, text=RLM+'☰ القائمة', command=self.toggle_workspace_rail)
+
   self.tag_filter_frame = tk.Frame(actions, bg=BG_VOID)
   self.tag_filter_frame._rasd_natural_order = True
   self.tag_filter_frame.pack(side='left', fill='x', expand=True, padx=2)
@@ -208,8 +1101,13 @@ class ExplorerMixin(ExplorerActivityMixin):
    bg=BG_PANEL, fg=ACCENT_DANGER, activebackground=BG_HOVER, activeforeground=ACCENT_DANGER,
    relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=2, cursor='hand2',
   )
-  
-  self.add_to_specialty_btn = tk.Button(actions, text=RLM+'📁 + إضافة مجلد لهذا التخصص', command=lambda: self.edit_folder_specialties(preselect_tag=getattr(self, 'specialty_filter', None)), bg=BG_HEADER, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX, activeforeground=BG_VOID, relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=10, pady=5, cursor='hand2')
+
+  self.add_to_specialty_btn = tk.Button(
+   actions, text=RLM+'📁 + إضافة مجلد لهذا التخصص',
+   command=lambda: self.edit_folder_specialties(preselect_tag=getattr(self, 'specialty_filter', None)),
+   bg=BG_HEADER, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX, activeforeground=BG_VOID,
+   relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=10, pady=5, cursor='hand2',
+  )
 
   self.changes_filter_frame = tk.Frame(actions, bg=BG_VOID)
   self.changes_filter_frame._rasd_natural_order = True
@@ -218,7 +1116,7 @@ class ExplorerMixin(ExplorerActivityMixin):
   tk.Label(self.changes_filter_frame, text=RLM+'تاريخ النشاط:', bg=BG_VOID, fg=FG_MUTED, font=(TERM_FONT, 9, 'bold')).pack(side='left', padx=(5, 4))
   self.activity_filter_btns = {}
   for lbl, m in [('الكل', 'all'), ('اليوم', 'today'), ('أمس', 'yesterday')]:
-   b = tk.Button(self.changes_filter_frame, text=RLM+lbl, command=lambda mode=m: self.set_activity_date_filter(mode), bg=BG_SELECTED if self.activity_date_mode==m else BG_PANEL, fg=ACCENT_MATRIX if self.activity_date_mode==m else FG_MUTED, relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=4, cursor='hand2')
+   b = tk.Button(self.changes_filter_frame, text=RLM+lbl, command=lambda mode=m: self.set_activity_date_filter(mode), bg=BG_SELECTED if self.activity_date_mode == m else BG_PANEL, fg=ACCENT_MATRIX if self.activity_date_mode == m else FG_MUTED, relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=4, cursor='hand2')
    b.pack(side='left', padx=2)
    self.activity_filter_btns[m] = b
   self.activity_cal_btn = tk.Button(self.changes_filter_frame, text=RLM+'🗓 اختر يوم...', command=self.pick_activity_date, bg=BG_PANEL, fg=FG_PRIMARY, relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=4, cursor='hand2')
@@ -230,62 +1128,89 @@ class ExplorerMixin(ExplorerActivityMixin):
   self.activity_days_box.bind('<<ComboboxSelected>>', self.on_activity_day_combo)
   tk.Button(self.changes_filter_frame, text=RLM+'🗑 مسح السجل المعروض', command=self.clear_displayed_activity_log, bg=BG_PANEL, fg=ACCENT_DANGER, activebackground=BG_HOVER, relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=8, pady=4, cursor='hand2').pack(side='left', padx=4)
 
-  self.collection_button=ttk.Button(actions,text=RLM+'عرض الملفات',command=self.show_files_collection)
-  
-  self.file_list_frame=tk.Frame(self.center,bg=BG_PANEL,highlightbackground=BORDER_DIM,highlightthickness=1);self.file_list_frame.grid(row=5,column=0,sticky='nsew');self.file_list_frame.grid_rowconfigure(0,weight=1);self.file_list_frame.grid_columnconfigure(0,weight=1)
-  self.file_tree=self.make_list(self.file_list_frame);self.file_tree.grid(row=0,column=0,sticky='nsew')
-  self.file_tree_ybar=ttk.Scrollbar(self.file_list_frame,orient='vertical',command=self.file_tree.yview);self.file_tree_ybar.grid(row=0,column=1,sticky='ns');self.file_tree_xbar=ttk.Scrollbar(self.file_list_frame,orient='horizontal',command=self.file_tree.xview);self.file_tree_xbar.grid(row=1,column=0,sticky='ew');self.file_tree.configure(yscrollcommand=self.file_tree_ybar.set,xscrollcommand=self.file_tree_xbar.set)
-  
-  self.selection_bar,self.selection_label=self.make_selection_bar(self.center);self.selection_bar.grid(row=6,column=0,sticky='ew',pady=(4,0));self.selection_bar.grid_remove()
-  self.status=tk.StringVar(value=RLM+'جاهز');tk.Label(self.center,textvariable=self.status,anchor='e',bg=BG_HEADER,fg=ACCENT_MATRIX,font=(TERM_FONT,9,'bold'),padx=8,pady=2).grid(row=7,column=0,sticky='ew',pady=(4,0))
-  self.scan_progress=ttk.Progressbar(self.center,mode='indeterminate',length=180);self.scan_progress.grid(row=8,column=0,sticky='ew',pady=(2,0));self.scan_progress.grid_remove()
-  self.scan_summary=tk.StringVar(value='');tk.Label(self.center,textvariable=self.scan_summary,anchor='e',bg=BG_VOID,fg=FG_MUTED,font=(TERM_FONT,8)).grid(row=9,column=0,sticky='ew',pady=(1,0))
-  
-  # === القائمة الجانبية اليمنى (Navigation Rail) ===
-  rail=tk.Frame(self.explorer_page,bg=BG_VOID,highlightbackground=BORDER_DIM,highlightthickness=1,width=188);rail.grid(row=0,column=2,sticky='nsew',padx=(6,0));rail.grid_propagate(False)
+  self.collection_button = ttk.Button(actions, text=RLM+'عرض الملفات', command=self.show_files_collection)
+
+  # Classic Center File List
+  self.file_list_frame = tk.Frame(self.center, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
+  self.file_list_frame.grid(row=5, column=0, sticky='nsew')
+  self.file_list_frame.grid_rowconfigure(0, weight=1)
+  self.file_list_frame.grid_columnconfigure(0, weight=1)
+  self.file_tree = self.make_list(self.file_list_frame)
+  self.file_tree.grid(row=0, column=0, sticky='nsew')
+  self.file_tree_ybar = ttk.Scrollbar(self.file_list_frame, orient='vertical', command=self.file_tree.yview)
+  self.file_tree_ybar.grid(row=0, column=1, sticky='ns')
+  self.file_tree_xbar = ttk.Scrollbar(self.file_list_frame, orient='horizontal', command=self.file_tree.xview)
+  self.file_tree_xbar.grid(row=1, column=0, sticky='ew')
+  self.file_tree.configure(yscrollcommand=self.file_tree_ybar.set, xscrollcommand=self.file_tree_xbar.set)
+
+  self.selection_bar, self.selection_label = self.make_selection_bar(self.center)
+  self.selection_bar.grid(row=6, column=0, sticky='ew', pady=(4, 0))
+  self.selection_bar.grid_remove()
+  self.status = tk.StringVar(value=RLM+'جاهز')
+  tk.Label(self.center, textvariable=self.status, anchor='e', bg=BG_HEADER, fg=ACCENT_MATRIX, font=(TERM_FONT, 9, 'bold'), padx=8, pady=2).grid(row=7, column=0, sticky='ew', pady=(4, 0))
+  self.scan_progress = ttk.Progressbar(self.center, mode='indeterminate', length=180)
+  self.scan_progress.grid(row=8, column=0, sticky='ew', pady=(2, 0))
+  self.scan_progress.grid_remove()
+  self.scan_summary = tk.StringVar(value='')
+  tk.Label(self.center, textvariable=self.scan_summary, anchor='e', bg=BG_VOID, fg=FG_MUTED, font=(TERM_FONT, 8)).grid(row=9, column=0, sticky='ew', pady=(1, 0))
+
+  # === Right Docked Navigation Rail (// WORKSPACE) ===
+  rail = tk.Frame(self.explorer_page, bg=BG_VOID, highlightbackground=BORDER_DIM, highlightthickness=1, width=188)
+  rail.grid(row=0, column=2, sticky='nsew', padx=(6, 0))
+  rail.grid_propagate(False)
   self.workspace_rail = rail
   rail_hdr = tk.Frame(rail, bg=BG_VOID)
   rail_hdr.pack(fill='x', padx=8, pady=(10, 2))
   self.rail_close_btn = ttk.Button(rail_hdr, text='×', width=3, command=self.toggle_workspace_rail)
   self.rail_close_btn.pack(side='left', padx=(0, 2))
   tk.Label(rail_hdr, text='// WORKSPACE', bg=BG_VOID, fg=FG_MUTED, font=(MONO_FONT, 8, 'bold')).pack(side='right', padx=4)
-  tk.Label(rail,text=RLM+self.project,bg=BG_VOID,fg=ACCENT_CYAN,font=(TERM_FONT,11,'bold'),anchor='e',wraplength=170).pack(anchor='e',fill='x',padx=12,pady=(0,12))
-  self.rail_nav_buttons={}
-  def rail_button(label,command,active=False,key=None):
-   key=key or label
-   b=tk.Button(rail,text=RLM+label,command=command,anchor='e',bg=BG_SELECTED if active else BG_VOID,fg=ACCENT_MATRIX if active else FG_PRIMARY,activebackground=BG_HOVER,activeforeground=ACCENT_MATRIX,relief='flat',font=(TERM_FONT,9,'bold' if active else 'normal'),padx=12,pady=7,cursor='hand2',borderwidth=0)
-   b.pack(fill='x',padx=6,pady=1);self.rail_nav_buttons[key]=b;return b
-  tk.Label(rail,text=RLM+'التصفح',bg=BG_VOID,fg=FG_MUTED,font=(TERM_FONT,8,'bold')).pack(anchor='e',padx=12,pady=(2,3))
-  rail_button('ملفات المجلدات',self.show_folder_mode,active=self.mode=='folder',key='folder')
-  rail_button('ملفات المشروع',lambda:self.select_project_scope(),active=self.mode=='project',key='project')
-  tk.Label(rail,text=RLM+'الوصول السريع',bg=BG_VOID,fg=FG_MUTED,font=(TERM_FONT,8,'bold')).pack(anchor='e',padx=12,pady=(12,3))
-  rail_button('★  المفضلة',lambda:self.show_collection('favorites'),key='favorites')
-  rail_button('◷  آخر ما فتحته',lambda:self.show_collection('opened'),key='opened')
-  rail_button('＋  أضيف حديثًا',lambda:self.show_collection('added'),key='added')
-  rail_button('↻  سجل التغييرات',lambda:self.show_collection('changes'),key='changes')
-  b_cal = rail_button('▦  تقويم Google',lambda:self.show_google_hub('calendar'),key='calendar')
+  tk.Label(rail, text=RLM+self.project, bg=BG_VOID, fg=ACCENT_CYAN, font=(TERM_FONT, 11, 'bold'), anchor='e', wraplength=170).pack(anchor='e', fill='x', padx=12, pady=(0, 12))
+  self.rail_nav_buttons = {}
+
+  def rail_button(label, command, active=False, key=None):
+   key = key or label
+   b = tk.Button(rail, text=RLM+label, command=command, anchor='e', bg=BG_SELECTED if active else BG_VOID, fg=ACCENT_MATRIX if active else FG_PRIMARY, activebackground=BG_HOVER, activeforeground=ACCENT_MATRIX, relief='flat', font=(TERM_FONT, 9, 'bold' if active else 'normal'), padx=12, pady=7, cursor='hand2', borderwidth=0)
+   b.pack(fill='x', padx=6, pady=1)
+   self.rail_nav_buttons[key] = b
+   return b
+
+  tk.Label(rail, text=RLM+'التصفح', bg=BG_VOID, fg=FG_MUTED, font=(TERM_FONT, 8, 'bold')).pack(anchor='e', padx=12, pady=(2, 3))
+  rail_button('ملفات المجلدات', self.show_folder_mode, active=self.mode == 'folder', key='folder')
+  rail_button('ملفات المشروع', lambda: self.select_project_scope(), active=self.mode == 'project', key='project')
+  tk.Label(rail, text=RLM+'الوصول السريع', bg=BG_VOID, fg=FG_MUTED, font=(TERM_FONT, 8, 'bold')).pack(anchor='e', padx=12, pady=(12, 3))
+  rail_button('★  المفضلة', lambda: self.show_collection('favorites'), key='favorites')
+  rail_button('◷  آخر ما فتحته', lambda: self.show_collection('opened'), key='opened')
+  rail_button('＋  أضيف حديثًا', lambda: self.show_collection('added'), key='added')
+  rail_button('↻  سجل التغييرات', lambda: self.show_collection('changes'), key='changes')
+  b_cal = rail_button('▦  تقويم Google', lambda: self.show_google_hub('calendar'), key='calendar')
   b_cal.bind('<Button-2>', lambda _e: (self.open_google_in_new_tab('calendar'), 'break')[1] if hasattr(self, 'open_google_in_new_tab') else None)
   b_cal.bind('<Control-Button-1>', lambda _e: (self.open_google_in_new_tab('calendar'), 'break')[1] if hasattr(self, 'open_google_in_new_tab') else None)
-  b_keep = rail_button('📝  ملاحظات Keep',lambda:self.show_google_hub('keep'),key='keep')
+  b_keep = rail_button('📝  ملاحظات Keep', lambda: self.show_google_hub('keep'), key='keep')
   b_keep.bind('<Button-2>', lambda _e: (self.open_google_in_new_tab('keep'), 'break')[1] if hasattr(self, 'open_google_in_new_tab') else None)
   b_keep.bind('<Control-Button-1>', lambda _e: (self.open_google_in_new_tab('keep'), 'break')[1] if hasattr(self, 'open_google_in_new_tab') else None)
-  rail_button('🕸  شجرة الملفات المرتبطة',lambda:self.show_relations_view(self.project),key='relations')
-  rail_button('🌐  شجرة الملفات كلها',lambda:self.show_relations_view(self.project, show_all=True),key='all_relations')
-  rail_button('🗑  سلة المهملات',lambda:self.show_collection('recycle_bin'),key='recycle_bin')
-  
-  spec_head=tk.Frame(rail,bg=BG_VOID);spec_head.pack(fill='x',padx=10,pady=(12,3))
-  tk.Label(spec_head,text=RLM+'التخصصات',bg=BG_VOID,fg=FG_MUTED,font=(TERM_FONT,8,'bold')).pack(side='right')
-  tk.Button(spec_head,text='＋',command=lambda:self.edit_folder_specialties(),bg=BG_HEADER,fg=ACCENT_MATRIX,activebackground=ACCENT_MATRIX,activeforeground=BG_VOID,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=6,pady=0,cursor='hand2').pack(side='left')
-  
-  self.rail_tags=tk.Frame(rail,bg=BG_VOID);self.rail_tags.pack(fill='x');self.refresh_tag_filters()
-  tk.Frame(rail,bg=BORDER_DIM,height=1).pack(fill='x',padx=10,pady=10)
-  rail_button('فتح مجلد المشروع',lambda:os.startfile(str(self.root)),key='open_root')
-  self.export_project_btn=rail_button('نسخة من المشروع',self._export_current_project,key='export_project')
-  
+  rail_button('🕸  شجرة الملفات المرتبطة', lambda: self.show_relations_view(self.project), key='relations')
+  rail_button('🌐  شجرة الملفات كلها', lambda: self.show_relations_view(self.project, show_all=True), key='all_relations')
+  rail_button('🗑  سلة المهملات', lambda: self.show_collection('recycle_bin'), key='recycle_bin')
+
+  spec_head = tk.Frame(rail, bg=BG_VOID)
+  spec_head.pack(fill='x', padx=10, pady=(12, 3))
+  tk.Label(spec_head, text=RLM+'التخصصات', bg=BG_VOID, fg=FG_MUTED, font=(TERM_FONT, 8, 'bold')).pack(side='right')
+  tk.Button(spec_head, text='＋', command=lambda: self.edit_folder_specialties(), bg=BG_HEADER, fg=ACCENT_MATRIX, activebackground=ACCENT_MATRIX, activeforeground=BG_VOID, relief='solid', borderwidth=1, font=(TERM_FONT, 8, 'bold'), padx=6, pady=0, cursor='hand2').pack(side='left')
+
+  self.rail_tags = tk.Frame(rail, bg=BG_VOID)
+  self.rail_tags.pack(fill='x')
+  self.refresh_tag_filters()
+  tk.Frame(rail, bg=BORDER_DIM, height=1).pack(fill='x', padx=10, pady=10)
+  rail_button('فتح مجلد المشروع', lambda: os.startfile(str(self.root)), key='open_root')
+  self.export_project_btn = rail_button('نسخة من المشروع', self._export_current_project, key='export_project')
+
   self._bind_explorer_shortcuts()
   if str(get_app_setting('workspace_rail_collapsed', '0')) == '1':
    self.toggle_workspace_rail(save=False)
-  self.rebuild_project_tabs();self.rebuild_folder_tabs();self.refresh_directory()
+  self.rebuild_project_tabs()
+  self.rebuild_folder_tabs()
+  self.refresh_directory()
+  self.update_nav_buttons()
   self.after(100, lambda: self.file_tree.focus_set() if hasattr(self, 'file_tree') and self.file_tree.winfo_exists() else None)
 
  def _update_top_action_bars(self):
@@ -320,15 +1245,24 @@ class ExplorerMixin(ExplorerActivityMixin):
   kc = getattr(event, 'keycode', 0)
   ks = getattr(event, 'keysym', '').lower()
   tree = self.current_selection_tree()
-  
+  in_miller = self._is_miller_active() and not (hasattr(self, 'search_page') and self.search_page.winfo_exists() and self.search_page.winfo_ismapped())
+  miller_sel = self.miller_view.get_selected_path() if in_miller else None
+
   if kc == 65 or ks == 'a':
-   self.select_all_visible(tree)
+   if not in_miller:
+    self.select_all_visible(tree)
    return 'break'
   elif kc == 67 or ks == 'c':
-   self.copy_files_to_clipboard(tree, is_cut=False)
+   if in_miller and miller_sel:
+    self.copy_files_to_clipboard(is_cut=False, explicit_paths=[miller_sel])
+   else:
+    self.copy_files_to_clipboard(tree, is_cut=False)
    return 'break'
   elif kc == 88 or ks == 'x':
-   self.copy_files_to_clipboard(tree, is_cut=True)
+   if in_miller and miller_sel:
+    self.copy_files_to_clipboard(is_cut=True, explicit_paths=[miller_sel])
+   else:
+    self.copy_files_to_clipboard(tree, is_cut=True)
    return 'break'
   elif kc == 86 or ks == 'v':
    self.paste_files()
@@ -337,24 +1271,56 @@ class ExplorerMixin(ExplorerActivityMixin):
    self.show_search_page()
    return 'break'
   elif kc == 79 or ks == 'o':
-   if tree: self.activate(tree)
+   if in_miller and miller_sel:
+    if Path(miller_sel).is_dir():
+     self.miller_view.navigate_to(miller_sel)
+    else:
+     self.open_file(Path(miller_sel))
+   elif tree:
+    self.activate(tree)
    return 'break'
   elif kc == 80 or ks == 'p':
-   self.open_quick_print(tree=tree)
+   if in_miller and miller_sel and Path(miller_sel).is_file():
+    self.open_quick_print(paths=[Path(miller_sel)])
+   else:
+    self.open_quick_print(tree=tree)
    return 'break'
+
+ def _handle_backspace_shortcut(self):
+  if self._is_miller_active() and not (hasattr(self, 'search_page') and self.search_page.winfo_exists() and self.search_page.winfo_ismapped()):
+   if self.miller_view.get_focused_column_index() > 0:
+    self.miller_view.handle_key_action('left')
+    return
+  self.go_back()
+
+ def _handle_rename_shortcut(self):
+  if self._is_miller_active() and not (hasattr(self, 'search_page') and self.search_page.winfo_exists() and self.search_page.winfo_ismapped()):
+   sel = self.miller_view.get_selected_path()
+   col_idx = self.miller_view.get_focused_column_index()
+   if sel is not None:
+    self.rename_selected_path(explicit_path=sel, miller_col_idx=col_idx)
+   return
+  self.rename_selected_path(self.current_selection_tree())
 
  def _bind_explorer_shortcuts(self):
   self.bind_all('<Control-KeyPress>', self._on_global_ctrl_key)
   self.bind_all('<Delete>', lambda e: (self._handle_delete_shortcut(self.current_selection_tree()), 'break') if self._in_explorer_context() and not self._is_typing_in_input(e) else None)
-  self.bind_all('<BackSpace>', lambda e: (self.go_back(), 'break') if self._in_explorer_context() and not self._is_typing_in_input(e) else None)
+  self.bind_all('<BackSpace>', lambda e: (self._handle_backspace_shortcut(), 'break') if self._in_explorer_context() and not self._is_typing_in_input(e) else None)
   self.bind_all('<Alt-Left>', lambda e: (self.go_back(), 'break') if self._in_explorer_context() else None)
   self.bind_all('<Alt-Right>', lambda e: (self.go_forward(), 'break') if self._in_explorer_context() else None)
   self.bind_all('<Alt-Up>', lambda e: (self.go_up(), 'break') if self._in_explorer_context() else None)
   self.bind_all('<F5>', lambda e: (self.rescan(), 'break') if self._in_explorer_context() else None)
-  self.bind_all('<F2>', lambda e: (self.rename_selected_path(self.current_selection_tree()), 'break') if self._in_explorer_context() and not self._is_typing_in_input(e) else None)
+  self.bind_all('<F2>', lambda e: (self._handle_rename_shortcut(), 'break') if self._in_explorer_context() and not self._is_typing_in_input(e) else None)
   self.bind_all('<Escape>', lambda e: (self._handle_escape_shortcut(), 'break') if self._in_explorer_context() else None)
 
  def _handle_delete_shortcut(self, tree=None):
+  in_search = hasattr(self, 'search_page') and self.search_page.winfo_exists() and self.search_page.winfo_ismapped()
+  if not in_search and self._is_miller_active():
+   sel = self.miller_view.get_selected_path()
+   col_idx = self.miller_view.get_focused_column_index()
+   if sel is not None:
+    self.delete_selected_paths(explicit_paths=[sel], miller_col_idx=col_idx)
+   return
   tree = tree or self.current_selection_tree()
   if not tree or not tree.winfo_exists(): return
   if getattr(self, 'view_mode', '') == 'recycle_bin':
@@ -368,6 +1334,9 @@ class ExplorerMixin(ExplorerActivityMixin):
  def _handle_escape_shortcut(self):
   if hasattr(self, 'search_page') and self.search_page.winfo_exists() and self.search_page.winfo_ismapped():
    self.hide_search_page()
+   return
+  if self._is_miller_active():
+   self.miller_view.handle_key_action('escape')
    return
   tree = self.current_selection_tree()
   if tree and tree.winfo_exists() and tree.selection():
@@ -384,62 +1353,126 @@ class ExplorerMixin(ExplorerActivityMixin):
    self._sync_export_flow(initial_project=self.project)
 
  def toggle_preview_panel(self):
-  searching=hasattr(self,'search_page') and self.search_page.winfo_exists() and self.search_page.winfo_ismapped()
-  area=self.search_preview_area if searching else self.preview_area
-  page=self.search_page if searching else self.explorer_page
-  button=self.search_preview_toggle if searching else self.preview_toggle_button
-  visible=area.winfo_manager()!=''
+  searching = hasattr(self, 'search_page') and self.search_page.winfo_exists() and self.search_page.winfo_ismapped()
+  if searching:
+   area = self.search_preview_area
+   page = self.search_page
+   button = self.search_preview_toggle
+   visible = area.winfo_manager() != ''
+   if visible:
+    area.grid_remove()
+    page.grid_columnconfigure(0, minsize=0, weight=0)
+    button.configure(text=RLM+'◧ إظهار المعاينة')
+   else:
+    area.grid()
+    page.grid_columnconfigure(0, minsize=350, weight=0)
+    button.configure(text=RLM+'◧ إخفاء المعاينة')
+   return
+
+  if self._is_classic_explorer():
+   host = getattr(self, 'list_preview_host', None)
+   page = getattr(self, 'explorer_page', None)
+   button = getattr(self, 'preview_toggle_button', None)
+   if host is None or page is None or not host.winfo_exists():
+    return
+   visible = host.winfo_manager() != ''
+   if visible:
+    if hasattr(self, 'pause_preview_media'):
+     self.pause_preview_media()
+    host.grid_remove()
+    page.grid_columnconfigure(0, minsize=0, weight=0)
+    if button and button.winfo_exists():
+     button.configure(text=RLM+'◧ إظهار المعاينة')
+     button.pack(side='right', padx=(3, 0))
+   else:
+    rail = getattr(self, 'workspace_rail', None)
+    rail_hidden = bool(rail and rail.winfo_exists() and rail.winfo_manager() == '')
+    pw = 430 if rail_hidden else 350
+    try:
+     host.configure(width=pw)
+    except tk.TclError:
+     pass
+    host.grid(row=0, column=0, sticky='nsew', padx=(0, 6))
+    page.grid_columnconfigure(0, minsize=pw, weight=0)
+    if button and button.winfo_exists():
+     button.configure(text=RLM+'◧ إخفاء المعاينة')
+     button.pack_forget()
+    self.after_idle(lambda: self.paint_preview() if getattr(self, 'preview_base', None) else None)
+   return
+
+  if self._is_miller_active():
+   self.miller_view.toggle_preview()
+   self._sync_view_mode_pills()
+   return
+
+  host = getattr(self, 'list_preview_host', None)
+  cont = getattr(self, 'list_view_container', None)
+  if host is None or cont is None or not host.winfo_exists():
+   return
+  visible = host.winfo_manager() != ''
   if visible:
-   area.grid_remove();page.grid_columnconfigure(0,minsize=0,weight=0);button.configure(text=RLM+'◧ إظهار المعاينة');button.pack(side='right',padx=(3,0)) if not searching else None
+   if hasattr(self, 'pause_preview_media'):
+    self.pause_preview_media()
+   host.grid_remove()
+   cont.grid_columnconfigure(1, minsize=0, weight=0)
   else:
-   rail_hidden = (not searching) and hasattr(self, 'workspace_rail') and (self.workspace_rail.winfo_manager() == '')
-   pw = 430 if rail_hidden else 350
-   if not searching:
-    try: area.configure(width=pw)
-    except tk.TclError: pass
-   area.grid();page.grid_columnconfigure(0,minsize=pw,weight=0);button.configure(text=RLM+'◧ إخفاء المعاينة');button.pack_forget() if not searching else None
-  self.after_idle(lambda:self.paint_preview() if getattr(self,'preview_base',None) and not searching else None)
+   host.grid(row=0, column=1, sticky='nsew', padx=(6, 0))
+   cont.grid_columnconfigure(1, minsize=360, weight=0)
+   self.after_idle(lambda: self.paint_preview() if getattr(self, 'preview_base', None) else None)
 
  def toggle_workspace_rail(self, save=True):
-  """يُخفي أو يُظهر القائمة الجانبية اليمنى (WORKSPACE) لتوسيع مساحة المعاينة والملفات."""
-  if not hasattr(self, 'workspace_rail') or not self.workspace_rail.winfo_exists():
+  """Toggles docked WORKSPACE rail in Classic mode, or opens Win+Space Quick Workspace in Modern mode."""
+  if self._is_classic_explorer():
+   rail = getattr(self, 'workspace_rail', None)
+   page = getattr(self, 'explorer_page', None)
+   if rail is None or page is None or not rail.winfo_exists():
+    return
+   btn = getattr(self, 'rail_toggle_button', None)
+   host = getattr(self, 'list_preview_host', None)
+   visible = rail.winfo_manager() != ''
+   preview_visible = bool(host and host.winfo_exists() and host.winfo_manager() != '')
+   if visible:
+    rail.grid_remove()
+    page.grid_columnconfigure(2, minsize=0, weight=0)
+    if preview_visible:
+     try:
+      host.configure(width=430)
+     except tk.TclError:
+      pass
+     page.grid_columnconfigure(0, minsize=430, weight=0)
+    if btn is not None and btn.winfo_exists():
+     btn.pack(side='right', padx=(3, 0))
+    if save:
+     try:
+      set_app_setting('workspace_rail_collapsed', '1')
+     except Exception:
+      pass
+   else:
+    rail.grid(row=0, column=2, sticky='nsew', padx=(6, 0))
+    page.grid_columnconfigure(2, minsize=188, weight=0)
+    if preview_visible:
+     try:
+      host.configure(width=350)
+     except tk.TclError:
+      pass
+     page.grid_columnconfigure(0, minsize=350, weight=0)
+    if btn is not None and btn.winfo_exists():
+     btn.pack_forget()
+    if save:
+     try:
+      set_app_setting('workspace_rail_collapsed', '0')
+     except Exception:
+      pass
+   self.after_idle(lambda: self.paint_preview() if getattr(self, 'preview_base', None) else None)
    return
-  rail = self.workspace_rail
-  page = self.explorer_page
-  btn = getattr(self, 'rail_toggle_button', None)
-  visible = rail.winfo_manager() != ''
-  preview_visible = hasattr(self, 'preview_area') and self.preview_area.winfo_exists() and self.preview_area.winfo_manager() != ''
-  if visible:
-   rail.grid_remove()
-   page.grid_columnconfigure(2, minsize=0, weight=0)
-   if preview_visible:
-    try: self.preview_area.configure(width=430)
-    except tk.TclError: pass
-    page.grid_columnconfigure(0, minsize=430, weight=0)
-   if btn is not None:
-    btn.pack(side='right', padx=(3, 0))
-   if save:
-    try: set_app_setting('workspace_rail_collapsed', '1')
-    except Exception: pass
-  else:
-   rail.grid()
-   page.grid_columnconfigure(2, minsize=188, weight=0)
-   if preview_visible:
-    try: self.preview_area.configure(width=350)
-    except tk.TclError: pass
-    page.grid_columnconfigure(0, minsize=350, weight=0)
-   if btn is not None:
-    btn.pack_forget()
-   if save:
-    try: set_app_setting('workspace_rail_collapsed', '0')
-    except Exception: pass
-  self.after_idle(lambda: self.paint_preview() if getattr(self, 'preview_base', None) else None)
+  if hasattr(self, 'open_quick_palette'):
+   self.open_quick_palette()
 
  def make_selection_bar(self,parent):
   bar=tk.Frame(parent,bg=BG_HEADER,highlightbackground=ACCENT_MATRIX,highlightthickness=1)
   label=tk.Label(bar,text='',bg=BG_HEADER,fg=ACCENT_MATRIX,font=(TERM_FONT,9,'bold'));label.pack(side='right',padx=12,pady=8)
   
-  btn_print = tk.Button(bar,text=RLM+'🖨 طباعة سريعة',command=lambda:self.open_quick_print(tree=self.current_selection_tree()),bg=BG_SELECTED,fg=ACCENT_MATRIX,activebackground=ACCENT_MATRIX,activeforeground=BG_VOID,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=10,pady=4,cursor='hand2')
+  btn_print = tk.Button(bar,text=RLM+'🖨 طباعة سريعة',command=lambda:self.open_quick_print(paths=self.selected_paths()) if self._is_miller_active() else self.open_quick_print(tree=self.current_selection_tree()),bg=BG_SELECTED,fg=ACCENT_MATRIX,activebackground=ACCENT_MATRIX,activeforeground=BG_VOID,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=10,pady=4,cursor='hand2')
   btn_folder_spec = tk.Button(bar,text=RLM+'📁 تخصيص المجلد',command=lambda:self.edit_folder_specialties(self.current_selection_tree()),bg=BG_PANEL,fg=ACCENT_CYAN,activebackground=BG_SELECTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=4,cursor='hand2')
   btn_remove_spec = tk.Button(bar,text=RLM+'× إزالة من التخصص',command=lambda:self.remove_selected_from_current_specialty(self.current_selection_tree()),bg=BG_PANEL,fg=ACCENT_DANGER,activebackground=BG_HOVER,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=4,cursor='hand2')
   btn_file_tag = tk.Button(bar,text=RLM+'🏷 الوسوم',command=self.edit_tags,bg=BG_PANEL,fg=ACCENT_MATRIX,activebackground=BG_SELECTED,relief='solid',borderwidth=1,font=(TERM_FONT,8,'bold'),padx=8,pady=4,cursor='hand2')
@@ -462,7 +1495,7 @@ class ExplorerMixin(ExplorerActivityMixin):
 
  def select_project_scope(self):
   if not self.current:return
-  self.mode='project';self.view_mode='files';self.collection_button.pack_forget();self._update_top_action_bars();self.rebuild_folder_tabs(preferred=self.project_group);self.save_view_state();self.populate();self.update_rail_selection()
+  self.mode='project';self.view_mode='files';self.collection_button.pack_forget();self._update_top_action_bars();self._sync_explorer_view_mode();self.rebuild_folder_tabs(preferred=self.project_group);self.save_view_state();self.populate();self.update_rail_selection()
 
  def type_color(self,label):
   defaults={
@@ -726,6 +1759,8 @@ class ExplorerMixin(ExplorerActivityMixin):
   self.rebuild_folder_tabs()
   self.save_view_state()
   self.populate()
+  if self._is_miller_active():
+   self._refresh_miller_columns()
 
  def rebuild_folder_tabs(self,preferred=None):
   if not hasattr(self,'type_filter_controls') or not self.current:return
@@ -734,7 +1769,7 @@ class ExplorerMixin(ExplorerActivityMixin):
    else:self.project_group=preferred
   for w in self.type_filter_controls.winfo_children():w.destroy()
   with connect() as c:rows=c.execute('select rel,ext from files where project=?',(self.project,)).fetchall()
-  folder_rel='' if self.current.resolve()==self.root.resolve() else self.current.relative_to(self.root).as_posix().rstrip('/')+'/';local_rows=[r for r in rows if r['rel'].startswith(folder_rel)]
+  folder_rel='' if self.current.resolve()==self.root.resolve() else self.current.resolve().relative_to(self.root.resolve()).as_posix().rstrip('/')+'/';local_rows=[r for r in rows if r['rel'].startswith(folder_rel)]
   def type_counts(source):
    counts={}
    for row in source:
@@ -839,12 +1874,13 @@ class ExplorerMixin(ExplorerActivityMixin):
   tab=self.project_nb.tab(self.project_nb.select(),'text')
   new_mode='folder' if tab=='تصفح المجلدات' else 'project'
   if self.mode==new_mode:return
-  self.mode=new_mode;self.view_mode='files';self.collection_button.pack_forget();self._update_top_action_bars()
+  self.mode=new_mode;self.view_mode='files';self.collection_button.pack_forget();self._update_top_action_bars();self._sync_explorer_view_mode()
   self.save_view_state();self.rebuild_folder_tabs();self.populate();self.update_rail_selection()
+  if self._is_miller_active():self._sync_miller_to_current()
   self.log_activity('تغيير نطاق العرض','عرض '+('ملفات المجلد' if new_mode=='folder' else 'كل ملفات المشروع'),path=self.current)
 
  def type_filter_changed(self,scope,selected):
-  self.view_mode='files';self.collection_button.pack_forget();self.mode=scope;self._update_top_action_bars()
+  self.view_mode='files';self.collection_button.pack_forget();self.mode=scope;self._update_top_action_bars();self._sync_explorer_view_mode()
   if hasattr(self,'project_nb'):
    target='تصفح المجلدات' if scope=='folder' else 'المشروع بالكامل'
    for tab in self.project_nb.tabs():
@@ -852,6 +1888,7 @@ class ExplorerMixin(ExplorerActivityMixin):
   if scope=='folder':self.folder_group=selected
   else:self.project_group=selected
   self.rebuild_folder_tabs();self.save_view_state();self.populate();self.update_rail_selection()
+  if self._is_miller_active():self._refresh_miller_columns()
   self.log_activity('تغيير فلتر النوع',f'{"المجلد الحالي" if scope=="folder" else "المشروع بالكامل"} · {selected}',path=self.current)
 
  def discipline_changed(self,e=None):
@@ -965,12 +2002,12 @@ class ExplorerMixin(ExplorerActivityMixin):
    self.schedule_preview_selected(tree)
 
  def show_collection(self,kind):
-  self.save_view_state();self.view_mode=kind;self.collection_button.pack(side='right',padx=3);self._update_top_action_bars();self.populate()
+  self.save_view_state();self.view_mode=kind;self.collection_button.pack(side='right',padx=3);self._update_top_action_bars();self._sync_explorer_view_mode();self.populate()
   labels={'favorites':'المفضلة','opened':'آخر ما فتحته','added':'أضيف حديثًا','changes':'سجل التغييرات', 'recycle_bin': 'سلة المهملات'}
-  label=labels.get(kind,kind);self.breadcrumb.set(RLM+f'القسم: {self.project}  /  {label}');self.update_rail_selection();self.log_activity('فتح قسم',label)
+  label=labels.get(kind,kind);self._render_interactive_breadcrumb(custom_label=f'القسم: {self.project}  /  {label}');self.update_rail_selection();self.log_activity('فتح قسم',label)
 
  def show_files_collection(self):
-  self.view_mode='files';self.collection_button.pack_forget();self._update_top_action_bars();self.refresh_directory();self.update_rail_selection()
+  self.view_mode='files';self.collection_button.pack_forget();self._update_top_action_bars();self._sync_explorer_view_mode();self.refresh_directory();self.update_rail_selection()
 
  def toggle_favorite(self,path=None):
   paths=([path] if isinstance(path,(str,Path)) else list(path)) if path else self.selected_paths()
@@ -988,6 +2025,8 @@ class ExplorerMixin(ExplorerActivityMixin):
   if removed:self.log_activity('إزالة من المفضلة','إزالة: '+', '.join(p.name for p in removed),path=removed[0] if len(removed)==1 else None)
   self.status.set(RLM+f'تم تحديث المفضلة لـ {len(paths):,} عنصر')
   self.populate()
+  if hasattr(self, '_is_miller_active') and self._is_miller_active():
+   self._refresh_miller_columns()
   if hasattr(self,'search_page') and self.search_page.winfo_exists() and self.search_page.winfo_ismapped():
    self.render_search_results()
 
@@ -1236,6 +2275,9 @@ class ExplorerMixin(ExplorerActivityMixin):
    self.update_rail_selection()
   except Exception:pass
 
+ def highlight_rail_nav(self):
+  self.update_rail_selection()
+
  def update_rail_selection(self):
   buttons=getattr(self,'rail_nav_buttons',{})
   if not buttons:return
@@ -1251,19 +2293,23 @@ class ExplorerMixin(ExplorerActivityMixin):
    except tk.TclError:pass
 
  def show_specialty(self,tag):
-  self.view_mode='specialty';self.specialty_filter=tag;self.collection_button.pack(side='right',padx=3);self._update_top_action_bars();self.populate();self.breadcrumb.set(RLM+f'التخصصات: {self.project}  /  {tag}');self.update_rail_selection();self.log_activity('عرض تخصص',tag)
+  self.view_mode='specialty';self.specialty_filter=tag;self.collection_button.pack(side='right',padx=3);self._update_top_action_bars();self._sync_explorer_view_mode();self.populate();self._render_interactive_breadcrumb(custom_label=f'التخصصات: {self.project}  /  {tag}');self.update_rail_selection();self.log_activity('عرض تخصص',tag)
 
  def apply_tag_filter(self,value):
   if hasattr(self,'tag_filter_var'):
    self.tag_filter_var.set(value)
    self.save_view_state()
    self.populate()
+   if hasattr(self,'tag_filter_box') and self.tag_filter_box.winfo_exists():
+    self._render_quick_tag_pills(list(self.tag_filter_box.cget('values')))
    self._sync_reset_filters_btn()
+   if self._is_miller_active():self._refresh_miller_columns()
 
  def tag_filter_changed(self,e=None):
   self.save_view_state()
   self.populate()
   self._sync_reset_filters_btn()
+  if self._is_miller_active():self._refresh_miller_columns()
   value=self.tag_filter_var.get() if hasattr(self,'tag_filter_var') else 'الكل'
   self.log_activity('تغيير فلتر الهاشتاج',value,path=self.current)
 
@@ -1285,23 +2331,24 @@ class ExplorerMixin(ExplorerActivityMixin):
 
  def refresh_directory(self):
   if not self.current:return
-  try:
-   rel_str = tr('المجلد الرئيسي') if self.current==self.root else self.current.relative_to(self.root).as_posix()
-   self.breadcrumb.set((RLM if is_rtl() else '')+f'{tr("المسار:")}  {self.project}  /  {rel_str}')
-  except ValueError:self.breadcrumb.set(RLM+str(self.current))
-  self.view_mode='files';self.collection_button.pack_forget();self._update_top_action_bars()
+  self._render_interactive_breadcrumb(self.current)
+  self.view_mode='files';self.collection_button.pack_forget();self._update_top_action_bars();self._sync_explorer_view_mode()
   preferred=self.project_group if self.mode=='project' else self.folder_group
   self.rebuild_folder_tabs(preferred=preferred)
   if hasattr(self,'project_nb'):
    for tab in self.project_nb.tabs():
     if self.project_nb.tab(tab,'text')==('تصفح المجلدات' if self.mode=='folder' else 'المشروع بالكامل'):self.project_nb.select(tab);break
   self.save_view_state();self.populate();self.update_rail_selection()
+  if self._is_miller_active():
+   self._sync_miller_to_current()
   if hasattr(self,'_tabs_sync_current') and not getattr(self,'_tabs_restoring',False):
    self._tabs_sync_current()
 
  def show_folder_mode(self,from_tab=False):
-  self.mode='folder';self.view_mode='files';self.folder_group='الكل';self.collection_button.pack_forget();self._update_top_action_bars();self.rebuild_folder_tabs(preferred='الكل')
+  self.mode='folder';self.view_mode='files';self.folder_group='الكل';self.collection_button.pack_forget();self._update_top_action_bars();self._sync_explorer_view_mode();self.rebuild_folder_tabs(preferred='الكل')
   if not from_tab and hasattr(self,'project_nb'):
    for tab in self.project_nb.tabs():
     if self.project_nb.tab(tab,'text')=='تصفح المجلدات':self.project_nb.select(tab);break
   self.populate();self.update_rail_selection()
+  if self._is_miller_active():
+   self._sync_miller_to_current()

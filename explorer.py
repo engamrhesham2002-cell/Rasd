@@ -535,6 +535,15 @@ class ExplorerMixin(ExplorerActivityMixin):
   if hasattr(self, 'schedule_preview_refit'):
    self.schedule_preview_refit(width=width, height=height)
 
+ def _miller_on_space_action(self):
+  """When previewing a video in Miller Columns, Space toggles play/pause instead of dismissing."""
+  if getattr(self, 'video_preview_active', False) and hasattr(self, 'toggle_video_play'):
+   mv = getattr(self, 'miller_view', None)
+   if mv is not None and not getattr(mv, 'is_preview_dismissed', False):
+    self.toggle_video_play()
+    return True
+  return False
+
  def update_nav_buttons(self):
   """Updates classic nav buttons when present; safe no-op in Modern mode."""
   buttons = getattr(self, 'nav_buttons', None) or ()
@@ -875,6 +884,7 @@ class ExplorerMixin(ExplorerActivityMixin):
    on_selection_changed=self._miller_on_selection_changed,
    on_root_changed=self._miller_on_root_changed,
    on_column_width_changed=self._miller_on_column_width_changed,
+   on_space_action=self._miller_on_space_action,
   )
   try:
    import inspect

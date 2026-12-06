@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 from common import *
@@ -101,8 +102,14 @@ class _VlcLib:
             dll.libvlc_audio_get_mute.restype = c_i
             dll.libvlc_media_player_release.argtypes = [c_vp]
 
-            args = (c_cp * 4)(b'--no-video-title-show', b'--quiet', b'--no-xlib', b'--avcodec-hw=any')
-            inst = dll.libvlc_new(4, args)
+            args = (c_cp * 5)(
+                b'--no-video-title-show',
+                b'--quiet',
+                b'--no-xlib',
+                b'--avcodec-hw=none',
+                b'--no-osd',
+            )
+            inst = dll.libvlc_new(5, args)
             if inst:
                 self.dll = dll
                 self.instance = inst
@@ -150,6 +157,28 @@ def extract_video_poster_cached(video_path):
     return None
 
 
+def _release_vlc_player_async(vlc, mp):
+    """Mute immediately and stop/release a libvlc media_player off the Tk UI thread."""
+    if not vlc or not mp:
+        return
+    try:
+        vlc.dll.libvlc_audio_set_mute(mp, 1)
+    except Exception:
+        pass
+
+    def _worker():
+        try:
+            vlc.dll.libvlc_media_player_stop(mp)
+        except Exception:
+            pass
+        try:
+            vlc.dll.libvlc_media_player_release(mp)
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, daemon=True, name='rasd-vlc-stop').start()
+
+
 class VideoPlayerMixin:
     """مشغل فيديو مدمج داخل منطقة المعاينة الجانبية مع وضع ملء الشاشة الكامل."""
 
@@ -163,11 +192,10 @@ class VideoPlayerMixin:
             self._video_poll_job = None
         vlc = _get_vlc()
         mp = getattr(self, '_vlc_player', None)
+        self._vlc_player = None
+        self._video_paused = False
         if vlc and mp:
-            try:
-                vlc.dll.libvlc_media_player_stop(mp)
-            except Exception:
-                pass
+            _release_vlc_player_async(vlc, mp)
 
     def hide_video_preview(self):
         self.video_preview_active = False
@@ -220,6 +248,9 @@ class VideoPlayerMixin:
         self.video_surface = tk.Frame(frame, bg='#000000', cursor='hand2')
         self.video_surface.grid(row=1, column=0, sticky='nsew')
         self.video_surface.bind('<Double-Button-1>', lambda _e: self.open_video_fullscreen())
+        self.video_surface.bind('<Button-1>', lambda _e: self.video_surface.focus_set())
+        self.video_surface.bind('<space>', lambda _e: (self.toggle_video_play(), 'break')[1])
+        frame.bind('<space>', lambda _e: (self.toggle_video_play(), 'break')[1])
 
         # شريط التحكم السفلي (تشغيل/إيقاف + Seek + وقت + صوت + سرعة)
         ctrl = tk.Frame(frame, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
@@ -296,12 +327,19 @@ class VideoPlayerMixin:
         playing = bool(vlc.dll.libvlc_media_player_is_playing(mp))
         if playing:
             vlc.dll.libvlc_media_player_set_pause(mp, 1)
-            self.video_play_btn.configure(text='▶')
+            self._video_paused = True
+            if hasattr(self, 'video_play_btn') and self.video_play_btn.winfo_exists():
+                self.video_play_btn.configure(text='▶')
             if getattr(self, '_fs_play_btn', None) and self._fs_play_btn.winfo_exists():
                 self._fs_play_btn.configure(text='▶')
         else:
-            vlc.dll.libvlc_media_player_play(mp)
-            self.video_play_btn.configure(text='⏸')
+            if getattr(self, '_video_paused', False):
+                vlc.dll.libvlc_media_player_set_pause(mp, 0)
+            else:
+                vlc.dll.libvlc_media_player_play(mp)
+            self._video_paused = False
+            if hasattr(self, 'video_play_btn') and self.video_play_btn.winfo_exists():
+                self.video_play_btn.configure(text='⏸')
             if getattr(self, '_fs_play_btn', None) and self._fs_play_btn.winfo_exists():
                 self._fs_play_btn.configure(text='⏸')
 
@@ -393,12 +431,13 @@ class VideoPlayerMixin:
             self.video_surface.update_idletasks()
             for child in self.video_surface.winfo_children():
                 child.destroy()
-            mp = getattr(self, '_vlc_player', None)
-            if not mp:
-                mp = vlc.dll.libvlc_media_player_new(vlc.instance)
-                self._vlc_player = mp
-            else:
-                vlc.dll.libvlc_media_player_stop(mp)
+            old_mp = getattr(self, '_vlc_player', None)
+            self._vlc_player = None
+            self._video_paused = False
+            if old_mp:
+                _release_vlc_player_async(vlc, old_mp)
+            mp = vlc.dll.libvlc_media_player_new(vlc.instance)
+            self._vlc_player = mp
             media = vlc.dll.libvlc_media_new_path(vlc.instance, str(p.resolve()).encode('utf-8'))
             if media:
                 vlc.dll.libvlc_media_player_set_media(mp, media)
@@ -495,11 +534,9 @@ class VideoPlayerMixin:
         self._fs_mute_btn.pack(side='left', padx=4, pady=6)
 
         def _exit_fs(_e=None):
-            mp = getattr(self, '_vlc_player', None)
-            if vlc and mp and hasattr(self, 'video_surface') and self.video_surface.winfo_exists():
-                self.video_surface.update_idletasks()
-                vlc.dll.libvlc_media_player_set_hwnd(mp, ctypes.c_void_p(self.video_surface.winfo_id()))
             self._video_fullscreen_win = None
+            if hasattr(self, 'video_surface') and self.video_surface.winfo_exists():
+                self._rebind_vlc_hwnd(self.video_surface)
             try:
                 fs.destroy()
             except tk.TclError:
@@ -511,14 +548,74 @@ class VideoPlayerMixin:
             font=(TERM_FONT, 9, 'bold'), padx=12, pady=4, cursor='hand2',
         ).pack(side='right', padx=10, pady=6)
 
-        fs.bind('<Escape>', _exit_fs)
-        fs.bind('<F11>', _exit_fs)
-        fs.bind('<space>', lambda _e: self.toggle_video_play())
-        fs_surface.bind('<Double-Button-1>', _exit_fs)
+        fs.bind('<Escape>', lambda _e: (_exit_fs(), 'break')[1])
+        fs.bind('<F11>', lambda _e: (_exit_fs(), 'break')[1])
+        fs.bind('<space>', lambda _e: (self.toggle_video_play(), 'break')[1])
+        fs_surface.bind('<Double-Button-1>', lambda _e: (_exit_fs(), 'break')[1])
         fs.protocol('WM_DELETE_WINDOW', _exit_fs)
 
         fs.update_idletasks()
-        mp = getattr(self, '_vlc_player', None)
-        if mp:
-            vlc.dll.libvlc_media_player_set_hwnd(mp, ctypes.c_void_p(fs_surface.winfo_id()))
+        self._rebind_vlc_hwnd(fs_surface)
         fs.focus_force()
+
+    def _rebind_vlc_hwnd(self, target_widget):
+        """Re-attach VLC playback to a new HWND cleanly at the current timestamp (avoids black screen)."""
+        vlc = _get_vlc()
+        p = getattr(self, '_video_current_path', None)
+        if not vlc or not p or not Path(p).is_file():
+            return
+        try:
+            if not target_widget.winfo_exists():
+                return
+            target_widget.update_idletasks()
+            hwnd = target_widget.winfo_id()
+        except tk.TclError:
+            return
+
+        old_mp = getattr(self, '_vlc_player', None)
+        cur_time = 0
+        was_playing = True
+        if old_mp:
+            try:
+                cur_time = int(vlc.dll.libvlc_media_player_get_time(old_mp) or 0)
+            except Exception:
+                cur_time = 0
+            try:
+                was_playing = bool(vlc.dll.libvlc_media_player_is_playing(old_mp)) and not getattr(self, '_video_paused', False)
+            except Exception:
+                was_playing = True
+            self._vlc_player = None
+            _release_vlc_player_async(vlc, old_mp)
+
+        mp = vlc.dll.libvlc_media_player_new(vlc.instance)
+        self._vlc_player = mp
+        media = vlc.dll.libvlc_media_new_path(vlc.instance, str(Path(p).resolve()).encode('utf-8'))
+        if media:
+            vlc.dll.libvlc_media_player_set_media(mp, media)
+            vlc.dll.libvlc_media_release(media)
+        vlc.dll.libvlc_media_player_set_hwnd(mp, ctypes.c_void_p(hwnd))
+        vlc.dll.libvlc_audio_set_mute(mp, 1 if getattr(self, '_video_muted', False) else 0)
+        vlc.dll.libvlc_media_player_set_rate(mp, float(getattr(self, '_video_rate', 1.0)))
+        vlc.dll.libvlc_media_player_play(mp)
+        if cur_time > 0:
+            try:
+                vlc.dll.libvlc_media_player_set_time(mp, cur_time)
+            except Exception:
+                pass
+        if not was_playing:
+            self._video_paused = True
+
+            def _pause_after_frame():
+                cur_mp = getattr(self, '_vlc_player', None)
+                if cur_mp is mp:
+                    try:
+                        vlc.dll.libvlc_media_player_set_pause(mp, 1)
+                    except Exception:
+                        pass
+
+            try:
+                target_widget.after(140, _pause_after_frame)
+            except tk.TclError:
+                pass
+        else:
+            self._video_paused = False

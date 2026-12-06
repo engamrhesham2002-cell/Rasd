@@ -203,9 +203,12 @@ def compute_sliding_window_scroll(
     f_left, f_w = positions[f_idx]
     f_right = f_left + f_w
 
-    rightmost_idx = (f_idx + 1) if (focused_is_folder and f_idx + 1 < len(column_widths)) else f_idx
+    # Cap navigated columns in the Columns Viewport to `max_visible_columns` (default 3)
+    # so clicking the leftmost visible column makes it the 3rd (last) navigated column
+    # and reveals the 2 parent columns behind it, while the child column (if folder)
+    # occupies the Right Pane slot with zero horizontal jitter.
     if max_visible_columns > 0:
-        first_visible_idx = max(0, rightmost_idx - (int(max_visible_columns) - 1))
+        first_visible_idx = max(0, f_idx - (int(max_visible_columns) - 1))
         scroll_x = positions[first_visible_idx][0]
     else:
         scroll_x = max(0, int(current_scroll_x))

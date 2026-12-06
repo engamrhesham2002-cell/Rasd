@@ -349,9 +349,9 @@ class TestSection8Scenarios:
         assert view.columns[1].dir_path.name == 'Beta'
         assert view.get_column_screen_x(1) == col1_x_before
 
-        # Descend 4 levels deep so col 0 slides out, then click Beta in col 0 -> restores col 0 on left
-        view.navigate_to(sample_tree / 'Alpha' / 'L2_Sub' / 'L3_Sub')
-        assert len(view.columns) == 4
+        # Descend deep so col 0 slides out, then click Beta in col 0 -> restores col 0 on left
+        view.navigate_to(sample_tree / 'Alpha' / 'L2_Sub' / 'L3_Sub' / 'L4_Folder')
+        assert len(view.columns) == 5
         assert view.get_layout_snapshot().columns[0].visible_width == 0
         view._on_column_row_click(0, beta_idx)
         assert len(view.columns) == 2
@@ -576,27 +576,37 @@ class TestV46PolishFeatures:
         assert view.get_selected_entry().name == 'L2_Sub'
         assert view.get_visible_column_indices() == [0, 1, 2]
 
-        # Enter L2_Sub -> selects L3_Sub (folder 3, 4th depth): col 0 hides completely!
+        # Enter L2_Sub -> selects L3_Sub (folder 3, f_idx=2): navigated cols [0, 1, 2] + child 3 in Right Pane
         view.handle_key_action('right')
         assert view.get_selected_entry().name == 'L3_Sub'
         assert len(view.columns) == 4
-        assert view.get_visible_column_indices() == [1, 2, 3]
-        assert view.get_layout_snapshot().columns[0].visible_width == 0
+        assert view.focused_col == 2
+        assert view.get_visible_column_indices()[:3] == [0, 1, 2]
 
-        # Enter L3_Sub -> selects L4_Folder (5th depth): col 0 & col 1 hide completely!
+        # Enter L3_Sub -> selects L4_Folder (f_idx=3): col 0 hides completely! Navigated cols [1, 2, 3]
         view.handle_key_action('right')
         assert view.get_selected_entry().name == 'L4_Folder'
         assert len(view.columns) == 5
+        assert view.focused_col == 3
+        assert view.get_visible_column_indices()[:3] == [1, 2, 3]
+        assert view.get_layout_snapshot().columns[0].visible_width == 0
+
+        # Enter L4_Folder (f_idx=4) -> col 0 & col 1 hide; navigated cols [2, 3, 4]
+        view.handle_key_action('right')
+        assert view.focused_col == 4
         assert view.get_visible_column_indices() == [2, 3, 4]
         assert view.get_layout_snapshot().columns[0].visible_width == 0
         assert view.get_layout_snapshot().columns[1].visible_width == 0
 
-        # Navigate back with Left -> hidden col 1 smoothly reappears, still <= 3 visible
-        view.handle_key_action('left')
+        # Click the 1st (leftmost) visible column (col 2) -> col 2 becomes the 3rd/last navigated column
+        # and BOTH parent columns behind it (col 0 and col 1) reappear!
+        view.focus_column(2, auto_scroll=True)
         assert view.focused_col == 2
-        assert view.get_visible_column_indices() == [1, 2, 3]
+        assert view.get_visible_column_indices()[:3] == [0, 1, 2]
+        assert view.get_layout_snapshot().columns[0].visible_width > 0
+        assert view.get_layout_snapshot().columns[1].visible_width > 0
 
-        # Navigate back with Left again -> hidden col 0 smoothly reappears, still <= 3 visible
+        # Navigate back with Left -> col 1 focused, [0, 1, 2] visible
         view.handle_key_action('left')
         assert view.focused_col == 1
         assert view.get_visible_column_indices() == [0, 1, 2]

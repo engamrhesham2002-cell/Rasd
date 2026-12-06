@@ -546,8 +546,11 @@ class MillerColumn(tk.Frame):
             font=(_term_font(), 9, 'bold'),
             anchor='w',
             padx=8,
+            cursor='hand2',
         )
         self.title_label.pack(side='left', fill='x', expand=True)
+        self.header_frame.bind('<Button-1>', lambda _e: self.owner.focus_column(self.col_index, auto_scroll=True))
+        self.title_label.bind('<Button-1>', lambda _e: self.owner.focus_column(self.col_index, auto_scroll=True))
 
         self.count_label = tk.Label(
             self.header_frame,
@@ -1301,6 +1304,7 @@ class MillerColumnsView(tk.Frame):
         on_root_changed: Optional[Callable[[Path], None]] = None,
         on_column_width_changed: Optional[Callable[[int], None]] = None,
         on_preview_resized: Optional[Callable[[int, int], None]] = None,
+        on_space_action: Optional[Callable[[], bool]] = None,
         max_visible_columns: int = MAX_VISIBLE_COLUMNS,
     ):
         self._palette = _current_palette()
@@ -1317,6 +1321,7 @@ class MillerColumnsView(tk.Frame):
         self.on_root_changed = on_root_changed
         self.on_column_width_changed = on_column_width_changed
         self.on_preview_resized = on_preview_resized
+        self.on_space_action = on_space_action
 
         # Settings & State
         self.sidebar_width = max(0, int(sidebar_width))
@@ -1846,15 +1851,11 @@ class MillerColumnsView(tk.Frame):
             self._close_columns_after(child_idx, animate=animate)
             # Swap child column IN PLACE
             existing.set_directory(folder_path, entries, is_peek=False)
-            if animate and not self.reduced_motion:
-                self._start_open_anim(child_idx, slide_px=0)  # fade in place, no horizontal slide
         else:
             # Open brand new trailing child column
             new_col = self._create_column(child_idx, folder_path, width=self.default_column_width)
             new_col.load_entries(entries)
             self.columns.append(new_col)
-            if animate and not self.reduced_motion:
-                self._start_open_anim(child_idx, slide_px=-18)
 
     def _close_columns_after(self, keep_through_idx: int, animate: bool = True) -> None:
         if keep_through_idx >= len(self.columns) - 1:
@@ -2119,6 +2120,12 @@ class MillerColumnsView(tk.Frame):
         elif action == 'left':
             self._ascend_to_parent()
         elif action == 'space':
+            if self.on_space_action is not None:
+                try:
+                    if self.on_space_action():
+                        return 'break'
+                except Exception:
+                    pass
             self.toggle_preview()
         elif action == 'escape':
             col = self.columns[self.focused_col]
@@ -2263,15 +2270,31 @@ class MillerColumnsView(tk.Frame):
         self._apply_layout_snapshot(snap)
         return snap
 
+    @staticmethod
+    def _place_if_changed(widget: tk.Widget, **kw: Any) -> bool:
+        prev = getattr(widget, '_last_place_kw', None)
+        if prev == kw:
+            return False
+        widget._last_place_kw = dict(kw)
+        widget.place(**kw)
+        return True
+
+    @staticmethod
+    def _forget_if_placed(widget: tk.Widget) -> None:
+        if getattr(widget, '_last_place_kw', None) is None:
+            return
+        widget._last_place_kw = None
+        widget.place_forget()
+
     def _apply_layout_snapshot(self, snap: LayoutSnapshot) -> None:
         # Slot 1: Sidebar
         if snap.sidebar_width > 0:
-            self.sidebar_slot.place(x=0, y=0, width=snap.sidebar_width, relheight=1.0)
+            self._place_if_changed(self.sidebar_slot, x=0, y=0, width=snap.sidebar_width, relheight=1.0)
         else:
-            self.sidebar_slot.place_forget()
+            self._forget_if_placed(self.sidebar_slot)
 
         # Slot 2: Columns Viewport
-        self.viewport_frame.place(x=snap.viewport_x, y=0, width=max(0, snap.viewport_width), relheight=1.0)
+        self._place_if_changed(self.viewport_frame, x=snap.viewport_x, y=0, width=max(0, snap.viewport_width), relheight=1.0)
 
         # Place columns inside Slot 2 (coordinates relative to viewport_frame)
         self._sync_col_dividers(len(self.columns))
@@ -2286,7 +2309,7 @@ class MillerColumnsView(tk.Frame):
             if anim is not None:
                 rel_x += int(anim.get('offset_x', 0))
 
-            col.place(x=rel_x, y=0, width=col_rect.width, relheight=1.0)
+            self._place_if_changed(col, x=rel_x, y=0, width=col_rect.width, relheight=1.0)
             col.set_clipped_left(col_rect.clipped_left)
 
             # Divider between col idx and col idx+1 (for visible columns except the last)
@@ -2298,43 +2321,44 @@ class MillerColumnsView(tk.Frame):
                     and col_rect.visible_width > 0
                     and 0 <= div_x <= snap.viewport_width
                 ):
-                    hit_w.place(x=div_x - HIT_ZONE_HALF, y=0, width=HIT_ZONE_HALF * 2 + DIVIDER_WIDTH, relheight=1.0)
-                    hit_w.lift()
+                    if self._place_if_changed(hit_w, x=div_x - HIT_ZONE_HALF, y=0, width=HIT_ZONE_HALF * 2 + DIVIDER_WIDTH, relheight=1.0):
+                        hit_w.lift()
                 else:
-                    hit_w.place_forget()
+                    self._forget_if_placed(hit_w)
 
         # Place closing columns (shrinking width -> 0)
         for item in self._closing_columns:
             w_cur = max(0, int(item.get('cur_width', item['start_width'])))
             rel_x = int(item['start_x']) - snap.viewport_x
             if w_cur > 0:
-                item['widget'].place(x=rel_x, y=0, width=w_cur, relheight=1.0)
+                self._place_if_changed(item['widget'], x=rel_x, y=0, width=w_cur, relheight=1.0)
             else:
-                item['widget'].place_forget()
+                self._forget_if_placed(item['widget'])
 
         # Slot 3: Right Pane / Preview Drawer
         if snap.right_pane_width > 0:
-            self.right_pane_frame.place(x=snap.right_pane_x, y=0, width=snap.right_pane_width, relheight=1.0)
+            self._place_if_changed(self.right_pane_frame, x=snap.right_pane_x, y=0, width=snap.right_pane_width, relheight=1.0)
 
             # Split hit-zone: 6px LEFT of divider -> resizes focused column
-            self.preview_left_hit.place(x=snap.divider_x - HIT_ZONE_HALF, y=0, width=HIT_ZONE_HALF, relheight=1.0)
-            self.preview_left_hit.lift()
+            if self._place_if_changed(self.preview_left_hit, x=snap.divider_x - HIT_ZONE_HALF, y=0, width=HIT_ZONE_HALF, relheight=1.0):
+                self.preview_left_hit.lift()
 
             # Split hit-zone: 1px divider + 6px RIGHT grip inside preview -> resizes preview min width
             # Disabled when preview is hidden (dismissed or narrow-hidden)
             if snap.preview_content_visible:
-                self.preview_right_grip.place(
+                if self._place_if_changed(
+                    self.preview_right_grip,
                     x=snap.divider_x,
                     y=0,
                     width=DIVIDER_WIDTH + HIT_ZONE_HALF,
                     relheight=1.0,
-                )
-                self.preview_right_grip.lift()
+                ):
+                    self.preview_right_grip.lift()
             else:
-                self.preview_right_grip.place_forget()
+                self._forget_if_placed(self.preview_right_grip)
 
-            self.preview_divider_line.place(x=snap.divider_x, y=0, width=DIVIDER_WIDTH, relheight=1.0)
-            self.preview_divider_line.lift()
+            if self._place_if_changed(self.preview_divider_line, x=snap.divider_x, y=0, width=DIVIDER_WIDTH, relheight=1.0):
+                self.preview_divider_line.lift()
 
             if snap.preview_content_visible:
                 host_h = self._container_height()
@@ -2343,10 +2367,10 @@ class MillerColumnsView(tk.Frame):
             else:
                 self._last_preview_size = (0, 0)
         else:
-            self.right_pane_frame.place_forget()
-            self.preview_divider_line.place_forget()
-            self.preview_left_hit.place_forget()
-            self.preview_right_grip.place_forget()
+            self._forget_if_placed(self.right_pane_frame)
+            self._forget_if_placed(self.preview_divider_line)
+            self._forget_if_placed(self.preview_left_hit)
+            self._forget_if_placed(self.preview_right_grip)
             self._last_preview_size = (0, 0)
 
     def _container_height(self) -> int:
@@ -2709,22 +2733,18 @@ class MillerColumnsView(tk.Frame):
                 self.scroll_x = int(round(anim['start'] + (anim['target'] - anim['start']) * eased))
                 still_running = True
 
-        # 3. Open / swap slide + fade-in
+        # 3. Open / swap slide (no per-frame widget text recoloring to avoid Tk flicker)
         for idx in list(self._open_anims.keys()):
             anim = self._open_anims[idx]
             t = (now - anim['start_time']) / max(0.001, anim['duration'])
             if t >= 1.0:
-                if 0 <= idx < len(self.columns):
-                    self.columns[idx].refresh_row_styles(fade_ratio=1.0)
                 del self._open_anims[idx]
             else:
                 eased = ease_out_cubic(t)
                 anim['offset_x'] = int(round(anim['start_offset'] * (1.0 - eased)))
-                if 0 <= idx < len(self.columns):
-                    self.columns[idx].refresh_row_styles(fade_ratio=0.25 + 0.75 * eased)
                 still_running = True
 
-        # 4. Closing columns (narrow width to 0 + fade out)
+        # 4. Closing columns (narrow width to 0 cleanly)
         remaining_closing = []
         for item in self._closing_columns:
             t = (now - item['start_time']) / max(0.001, item['duration'])
@@ -2736,7 +2756,6 @@ class MillerColumnsView(tk.Frame):
             else:
                 eased = ease_out_cubic(t)
                 item['cur_width'] = int(round(item['start_width'] * (1.0 - eased)))
-                item['widget'].refresh_row_styles(fade_ratio=max(0.0, 1.0 - eased))
                 remaining_closing.append(item)
                 still_running = True
         self._closing_columns = remaining_closing

@@ -323,6 +323,8 @@ class PreviewMixin:
 
  def _run_preview_refit(self,width=None,height=None):
   self._preview_resize_job=None
+  if getattr(self,'video_preview_active',False):
+   return
   if getattr(self,'preview_base',None) is None:
    return
   if self._is_preview_pane_hidden_or_narrow():

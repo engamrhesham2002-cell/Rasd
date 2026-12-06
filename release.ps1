@@ -264,18 +264,28 @@ if ($repoInfo.permissions -and -not ($repoInfo.permissions.push -or $repoInfo.pe
 
 # ---------------------------------------------------------------- build app
 $rebuild = $false
+$exePath = Join-Path $DistDir 'Rasd.exe'
 if (-not $SkipBuild) {
-    if (-not (Test-Path (Join-Path $DistDir 'Rasd.exe'))) {
+    if (-not (Test-Path $exePath)) {
         Write-Warn 'dist\Rasd\Rasd.exe not found, a build is required.'
         $rebuild = $true
     } elseif ($Yes) {
-        $rebuild = $false
+        $rebuild = $true
     } else {
-        $exe = Get-Item (Join-Path $DistDir 'Rasd.exe')
+        $exe = Get-Item $exePath
+        $newerSrc = Get-ChildItem -Path $Root -File -ErrorAction SilentlyContinue |
+            Where-Object { ($_.Extension -in '.py', '.spec') -and ($_.LastWriteTime -gt $exe.LastWriteTime) } |
+            Select-Object -First 1
         Write-Host ''
         Write-Host "  Current EXE: $($exe.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))" -ForegroundColor Gray
-        $answer = Read-Host 'Rebuild the app before releasing? (y/N)'
-        if ($answer -match '^(y|yes)$') { $rebuild = $true }
+        if ($newerSrc) {
+            Write-Warn "Source file '$($newerSrc.Name)' is newer than dist\Rasd\Rasd.exe."
+            $answer = Read-Host 'Rebuild the app before releasing? (Y/n)'
+            if ($answer -notmatch '^(n|no)$') { $rebuild = $true }
+        } else {
+            $answer = Read-Host 'Rebuild the app before releasing? (y/N)'
+            if ($answer -match '^(y|yes)$') { $rebuild = $true }
+        }
     }
 }
 
@@ -288,12 +298,19 @@ if ($rebuild) {
         & python -m PyInstaller Rasd.spec --noconfirm --clean
     }
     if ($LASTEXITCODE -ne 0) { Fail 'Build failed. Check the messages above.' }
-    if (-not (Test-Path (Join-Path $DistDir 'Rasd.exe'))) { Fail 'Build finished but dist\Rasd\Rasd.exe was not created.' }
+    if (-not (Test-Path $exePath)) { Fail 'Build finished but dist\Rasd\Rasd.exe was not created.' }
     Write-Ok 'Build finished.'
 }
 
-if (-not (Test-Path (Join-Path $DistDir 'Rasd.exe'))) {
+if (-not (Test-Path $exePath)) {
     Fail 'dist\Rasd\Rasd.exe not found. Run build.bat first or remove -SkipBuild.'
+}
+if (-not $SkipBuild) {
+    $cfgItem = Get-Item (Join-Path $Root 'config.py')
+    $exeItem = Get-Item $exePath
+    if ($cfgItem.LastWriteTime -gt $exeItem.LastWriteTime) {
+        Fail "config.py ($($cfgItem.LastWriteTime)) is newer than dist\Rasd\Rasd.exe ($($exeItem.LastWriteTime)). Rebuild before releasing or pass -SkipBuild intentionally."
+    }
 }
 
 # ---------------------------------------------------------------- confirm

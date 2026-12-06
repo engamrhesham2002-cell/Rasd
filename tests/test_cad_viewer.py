@@ -476,6 +476,76 @@ class CadEngineTests(unittest.TestCase):
             self.assertFalse(f1.exists())
             self.assertTrue(f2.exists())
 
+    def test_viewer_mousewheel_zoom_and_layers_scroll(self):
+        import time as _t
+        import tkinter as tk
+        from tkinter import ttk
+        from cad_viewer import CadViewerMixin
+
+        class _Host(tk.Tk, CadViewerMixin):
+            pass
+
+        with tempfile.TemporaryDirectory() as td:
+            dxf_path = self._create_sample_dxf(Path(td) / 'ui_wheel.dxf')
+            app = _Host()
+            app.withdraw()
+            try:
+                win = app.open_cad_viewer(dxf_path)
+                win.geometry('1180x760+80+80')
+                labels, canvases, trees, buttons = [], [], [], []
+                for _ in range(120):
+                    app.update()
+                    _t.sleep(0.03)
+                    labels, canvases, trees, buttons = [], [], [], []
+                    def _walk(w):
+                        for c in w.winfo_children():
+                            if isinstance(c, tk.Canvas): canvases.append(c)
+                            elif isinstance(c, tk.Label): labels.append(c)
+                            elif isinstance(c, ttk.Treeview): trees.append(c)
+                            elif isinstance(c, tk.Button): buttons.append(c)
+                            _walk(c)
+                    _walk(win)
+                    if any('Zoom:' in str(l.cget('text')) for l in labels):
+                        break
+                canvas = canvases[0]
+                tv = trees[0]
+                app.update()
+                cx = canvas.winfo_rootx() + max(20, canvas.winfo_width() // 2)
+                cy = canvas.winfo_rooty() + max(20, canvas.winfo_height() // 2)
+                tx = tv.winfo_rootx() + max(10, tv.winfo_width() // 2)
+                ty = tv.winfo_rooty() + max(10, tv.winfo_height() // 2)
+
+                def _zoom_txt():
+                    return next(str(l.cget('text')) for l in labels if 'Zoom:' in str(l.cget('text')))
+
+                self.assertIn('Zoom: 100%', _zoom_txt())
+
+                # Scroll over layers_tv while canvas has focus -> must NOT zoom canvas
+                canvas.focus_set()
+                app.update()
+                canvas.event_generate('<MouseWheel>', delta=-120, rootx=tx, rooty=ty)
+                app.update(); _t.sleep(0.15); app.update()
+                self.assertIn('Zoom: 100%', _zoom_txt())
+
+                # Scroll over canvas -> must zoom
+                canvas.event_generate('<MouseWheel>', delta=120, rootx=cx, rooty=cy)
+                app.update(); _t.sleep(0.15); app.update()
+                self.assertNotIn('Zoom: 100%', _zoom_txt())
+                after_canvas_wheel = _zoom_txt()
+
+                # Focus on toolbar button, scroll over canvas -> must still zoom via win binding
+                buttons[0].focus_set()
+                app.update()
+                win.event_generate('<MouseWheel>', delta=120, rootx=cx, rooty=cy)
+                app.update(); _t.sleep(0.15); app.update()
+                self.assertNotEqual(_zoom_txt(), after_canvas_wheel)
+            finally:
+                try:
+                    win.destroy()
+                except Exception:
+                    pass
+                app.destroy()
+
 
 if __name__ == '__main__':
     unittest.main()

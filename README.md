@@ -5,7 +5,7 @@
 <h1 align="center">RASD — رصد</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v0.45.42-00c853?style=for-the-badge" alt="Version v0.45.42">
+  <img src="https://img.shields.io/badge/Version-v0.45.43-00c853?style=for-the-badge" alt="Version v0.45.43">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0091ea?style=for-the-badge" alt="Windows 10 / 11">
   <img src="https://img.shields.io/badge/Language-Arabic%20%2F%20English-ff9100?style=for-the-badge" alt="Arabic / English">
   <img src="https://img.shields.io/badge/Mode-Offline--First%20%26%20Free-00bfa5?style=for-the-badge" alt="Offline-First & Free">
@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="https://github.com/engamrhesham2002-cell/Rasd/releases/latest">
-    <img src="https://img.shields.io/badge/%E2%AC%87%20Download%20Latest%20(v0.45.42)-00c853?style=for-the-badge" alt="تحميل أحدث إصدار">
+    <img src="https://img.shields.io/badge/%E2%AC%87%20Download%20Latest%20(v0.45.43)-00c853?style=for-the-badge" alt="تحميل أحدث إصدار">
   </a>
 </p>
 

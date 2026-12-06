@@ -265,6 +265,9 @@ if (-not $started) {
 if (-not $started) {
     Exit-WithFailure 'The update installer could not be started.'
 }
+if ($proc -and $null -ne $proc.ExitCode -and $proc.ExitCode -ne 0) {
+    Exit-WithFailure ("The update installer exited with code {0}." -f $proc.ExitCode)
+}
 
 # Some installers return before files settle; then relaunch the app
 Start-Sleep -Milliseconds 1500

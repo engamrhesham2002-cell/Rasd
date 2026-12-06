@@ -1072,16 +1072,35 @@ class CadViewerMixin:
                           'orig_center': st['center'], 'orig_fb': list(st['fallback_pan'])}
 
         def _on_wheel(e):
+            if getattr(e, 'x_root', None) is not None and getattr(e, 'y_root', None) is not None:
+                try:
+                    target = win.winfo_containing(e.x_root, e.y_root)
+                except tk.TclError:
+                    target = None
+                if target is layers_tv:
+                    step = int(-e.delta / 120) or (-1 if e.delta > 0 else 1)
+                    try:
+                        layers_tv.yview_scroll(step, 'units')
+                    except tk.TclError:
+                        pass
+                    return 'break'
+                if target is not None and target is not canvas:
+                    return None
             factor = 1.18 if e.delta > 0 else 0.85
             st['view_scope'] = 'custom'
             st['zoom_window_extents'] = None
+            try:
+                ex = (e.x_root - canvas.winfo_rootx()) if getattr(e, 'x_root', None) is not None else e.x
+                ey = (e.y_root - canvas.winfo_rooty()) if getattr(e, 'y_root', None) is not None else e.y
+            except Exception:
+                ex, ey = e.x, e.y
             if _active_layout() is not None:
                 cw = max(64, canvas.winfo_width())
                 ch = max(64, canvas.winfo_height())
-                wx, wy = _s2w(e.x, e.y)
+                wx, wy = _s2w(ex, ey)
                 new_z = max(st['fit_zoom'] * 0.05, min(st['fit_zoom'] * 400.0, st['zoom'] * factor))
                 st['zoom'] = new_z
-                st['center'] = (wx - (e.x - cw / 2.0) / new_z, wy - (ch / 2.0 - e.y) / new_z)
+                st['center'] = (wx - (ex - cw / 2.0) / new_z, wy - (ch / 2.0 - ey) / new_z)
                 _show_instant_zoom_preview()
             else:
                 st['fallback_zoom'] = max(0.3, min(6.0, st['fallback_zoom'] * factor))
@@ -1121,8 +1140,26 @@ class CadViewerMixin:
         canvas.bind('<Double-Button-2>', lambda _e: _zoom_extents())
         canvas.bind('<B2-Motion>', _on_motion)
         canvas.bind('<ButtonRelease-2>', _on_release)
+        def _on_win_wheel(e):
+            try:
+                target = win.winfo_containing(e.x_root, e.y_root)
+            except tk.TclError:
+                target = None
+            if target is canvas or target is None:
+                return _on_wheel(e)
+            return None
+
+        def _on_canvas_enter(_e):
+            try:
+                if win.focus_get() is not lsearch_ent:
+                    canvas.focus_set()
+            except tk.TclError:
+                pass
+
         canvas.bind('<MouseWheel>', _on_wheel)
+        canvas.bind('<Enter>', _on_canvas_enter)
         canvas.bind('<Configure>', _on_configure)
+        win.bind('<MouseWheel>', _on_win_wheel)
         win.bind('<Return>', _finish_area_measure)
         win.bind('<KP_Enter>', _finish_area_measure)
         win.bind('<Escape>', lambda _e: _set_tool('pan'))
@@ -1299,4 +1336,5 @@ class CadViewerMixin:
         win.after(25, _poll_load)
         _start_async_load()
         win.focus_force()
+        canvas.focus_set()
         return win

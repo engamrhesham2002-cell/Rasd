@@ -723,3 +723,237 @@ class TestV46PolishFeatures:
         new_w, new_h = resized_events[-1]
         assert new_w > 480
         assert new_h == 760
+
+
+# ---------------------------------------------------------------------------
+# 5. Zero-Jitter Rapid Navigation (Row Widget Pooling) & Live Settings Audit
+# ---------------------------------------------------------------------------
+class TestZeroJitterAndLiveSettings:
+    def test_rapid_folder_switching_reuses_row_widget_pool_with_zero_jitter(self, tk_root, tmp_path):
+        """Rapidly switching between sibling folders (varying sizes + empty) reuses pooled row
+        widgets in-place with zero widget thrash, zero closing-column overlap, and zero X jitter.
+        """
+        root = tmp_path / 'RapidRoot'
+        root.mkdir()
+        f_small = root / '01_Small'
+        f_large = root / '02_Large'
+        f_empty = root / '03_Empty'
+        f_med = root / '04_Medium'
+        for d in (f_small, f_large, f_empty, f_med):
+            d.mkdir()
+        for i in range(3):
+            (f_small / f's_{i}.txt').write_text('s', encoding='utf-8')
+        for i in range(15):
+            (f_large / f'l_{i:02d}.txt').write_text('l', encoding='utf-8')
+        for i in range(6):
+            (f_med / f'm_{i}.txt').write_text('m', encoding='utf-8')
+        (root / 'zz_file.txt').write_text('file', encoding='utf-8')
+
+        # Use reduced_motion=False to also verify closing-column cleanup during rapid motion
+        tk_root.geometry('1200x700+0+0')
+        view = MillerColumnsView(tk_root, root_path=root, reduced_motion=False)
+        view.place(x=0, y=0, width=1200, height=700)
+        tk_root.update_idletasks()
+        tk_root.update()
+
+        # Select 01_Small -> opens child column 1
+        view.handle_key_action('down')
+        assert view.get_selected_entry().name == '01_Small'
+        assert len(view.columns) == 2
+        child_col = view.columns[1]
+        col0_x_initial = view.get_column_screen_x(0)
+        col1_x_initial = view.get_column_screen_x(1)
+        scroll_initial = view.scroll_x
+
+        # Switch to 02_Large (15 items) -> pool grows to 15
+        view.handle_key_action('down')
+        assert view.get_selected_entry().name == '02_Large'
+        assert view.columns[1] is child_col
+        assert child_col._row_pool_created == 15
+        assert child_col._active_row_count == 15
+        first_row_widget_id = id(child_col._row_widgets[0][0])
+
+        # Rapidly cycle through Empty -> Medium -> Large -> Small -> Medium 5 full rounds
+        for _ in range(5):
+            view.handle_key_action('down')  # 03_Empty (0 items)
+            assert child_col._active_row_count == 0
+            assert child_col._empty_visible is True
+            assert view.get_column_screen_x(0) == col0_x_initial
+            assert view.get_column_screen_x(1) == col1_x_initial
+            assert view.scroll_x == scroll_initial
+
+            view.handle_key_action('down')  # 04_Medium (6 items)
+            assert child_col._active_row_count == 6
+            assert child_col._empty_visible is False
+            assert view.get_column_screen_x(0) == col0_x_initial
+            assert view.get_column_screen_x(1) == col1_x_initial
+            assert view.scroll_x == scroll_initial
+
+            view.handle_key_action('up')  # 03_Empty
+            view.handle_key_action('up')  # 02_Large (15 items)
+            assert child_col._active_row_count == 15
+            assert view.get_column_screen_x(0) == col0_x_initial
+            assert view.get_column_screen_x(1) == col1_x_initial
+            assert view.scroll_x == scroll_initial
+
+            view.handle_key_action('up')  # 01_Small (3 items)
+            assert child_col._active_row_count == 3
+            assert view.get_column_screen_x(0) == col0_x_initial
+            assert view.get_column_screen_x(1) == col1_x_initial
+            assert view.scroll_x == scroll_initial
+            view.handle_key_action('down')  # back to 02_Large
+
+        # Zero widget-pool thrash: pool NEVER grew beyond max items (15) and row widget identity preserved!
+        assert child_col._row_pool_created == 15
+        assert id(child_col._row_widgets[0][0]) == first_row_widget_id
+
+        # Rapid folder -> file -> folder switches leave zero lingering _closing_columns
+        col0_names = [e.name for e in view.columns[0].get_visible_entries()]
+        file_idx = col0_names.index('zz_file.txt')
+        small_idx = col0_names.index('01_Small')
+        for _ in range(4):
+            view._on_column_row_click(0, file_idx)
+            assert len(view._closing_columns) == 0
+            assert view.get_column_screen_x(0) == col0_x_initial
+            assert view.scroll_x == scroll_initial
+            view._on_column_row_click(0, small_idx)
+            assert len(view._closing_columns) == 0
+            assert view.get_column_screen_x(0) == col0_x_initial
+            assert view.scroll_x == scroll_initial
+
+    def test_setting_preview_reserved_live(self, tk_root, sample_tree):
+        """preview_reserved toggles Right Pane reservation live for dismissed/folder/blank states."""
+        view = _make_view(tk_root, sample_tree, width=1200, preview_reserved=True)
+
+        # No file selected yet + preview_reserved=True -> Right Pane stays reserved (>= 300px)
+        assert view.get_layout_snapshot().right_pane_width >= PREVIEW_MIN_WIDTH
+
+        # Turning preview_reserved=False with no file selected immediately releases slot (0px)
+        view.apply_settings(preview_reserved=False)
+        assert view.get_layout_snapshot().right_pane_width == 0
+
+        # Selecting a file with preview_reserved=False shows preview (>= 300px)
+        col0_names = [e.name for e in view.columns[0].get_visible_entries()]
+        view._on_column_row_click(0, col0_names.index('readme.txt'))
+        assert view.get_layout_snapshot().preview_content_visible is True
+        assert view.get_layout_snapshot().right_pane_width >= PREVIEW_MIN_WIDTH
+
+        # Dismissing preview with preview_reserved=False releases Right Pane (0px)
+        view.dismiss_preview()
+        assert view.get_layout_snapshot().right_pane_width == 0
+
+        # Re-enabling preview_reserved=True while dismissed restores reserved slot (>= 300px)
+        view.apply_settings(preview_reserved=True)
+        assert view.get_layout_snapshot().right_pane_width >= PREVIEW_MIN_WIDTH
+        assert view.get_layout_snapshot().preview_content_visible is False
+
+        # Selecting a folder with preview_reserved=False also has right_pane_width == 0
+        view.apply_settings(preview_reserved=False)
+        view._on_column_row_click(0, col0_names.index('Alpha'))
+        assert view.get_layout_snapshot().right_pane_width == 0
+
+    def test_setting_folder_peeking_live(self, tk_root, sample_tree):
+        """folder_peeking=False does nothing on hover; True schedules ~280ms peek and restores on leave/disable."""
+        view = _make_view(tk_root, sample_tree, width=1200, folder_peeking=False)
+        col0 = view.columns[0]
+        col0_names = [e.name for e in col0.get_visible_entries()]
+        alpha_idx = col0_names.index('Alpha')
+        readme_idx = col0_names.index('readme.txt')
+
+        # Select readme.txt (1 column open)
+        view._on_column_row_click(0, readme_idx)
+        assert len(view.columns) == 1
+
+        # With folder_peeking=False, hovering Alpha schedules nothing and _start_folder_peek is a no-op
+        col0._on_row_enter(alpha_idx)
+        assert col0._peek_after_id is None
+        view._start_folder_peek(0, sample_tree / 'Alpha')
+        assert len(view.columns) == 1
+        col0._on_row_leave(alpha_idx)
+
+        # Enable folder_peeking=True live -> hovering Alpha schedules peek timer (~280ms)
+        view.apply_settings(folder_peeking=True)
+        assert col0.FOLDER_PEEK_DELAY_MS == 280
+        col0._on_row_enter(alpha_idx)
+        assert col0._peek_after_id is not None
+
+        # Simulate timer firing -> trailing peek column opens without committing focus/selection
+        col0._cancel_peek_timer()
+        view._start_folder_peek(0, sample_tree / 'Alpha')
+        assert len(view.columns) == 2
+        assert view.columns[1].is_peek is True
+        assert view.focused_col == 0
+        assert view.get_selected_entry().name == 'readme.txt'
+
+        # Disabling folder_peeking=False mid-peek immediately cancels timers and restores prior state
+        view.apply_settings(folder_peeking=False)
+        assert len(view.columns) == 1
+        assert view.get_selected_entry().name == 'readme.txt'
+        assert col0._peek_after_id is None
+
+    def test_setting_reduced_motion_live(self, tk_root, sample_tree):
+        """reduced_motion=True makes all scroll/width/close transitions immediate (0ms, no _anim_after_id)."""
+        tk_root.geometry('1000x700+0+0')
+        view = MillerColumnsView(tk_root, root_path=sample_tree, reduced_motion=False)
+        view.place(x=0, y=0, width=1000, height=700)
+        tk_root.update_idletasks()
+        tk_root.update()
+
+        view.navigate_to(sample_tree / 'Alpha' / 'L2_Sub' / 'L3_Sub' / 'file_a.txt')
+        # With reduced_motion=False, reveal_column starts an animated scroll timer
+        view.reveal_column(0)
+        assert view._anim_after_id is not None
+
+        # Enabling reduced_motion=True live flushes animations immediately
+        view.apply_settings(reduced_motion=True)
+        assert view._anim_after_id is None
+        assert view._scroll_anim is None
+        assert view.scroll_x == 0
+
+        # Subsequent scroll, width, autofit, and column-close transitions are all 0ms (no _anim_after_id)
+        view.set_default_column_width(350, animate=True)
+        assert view._anim_after_id is None
+        assert all(c.current_width == 350 for c in view.columns)
+
+        view.autofit_column(1)
+        assert view._anim_after_id is None
+
+        view._animate_column_widths({0: 320})
+        assert view._anim_after_id is None
+        assert view.columns[0].current_width == 320
+
+        view._close_columns_after(0, animate=True)
+        assert view._anim_after_id is None
+        assert view._closing_columns == []
+        assert len(view.columns) == 1
+
+    def test_setting_default_column_width_live_and_clamped(self, tk_root, sample_tree):
+        """apply_settings(column_width=W) immediately updates ALL open columns (clamped) and re-layouts."""
+        view = _make_view(tk_root, sample_tree, width=1200)
+        view.navigate_to(sample_tree / 'Alpha' / 'L2_Sub')
+        assert len(view.columns) == 3
+        assert [c.current_width for c in view.columns] == [300, 300, 300]
+
+        # Live update to 380px -> all 3 open columns update immediately & focused col stays visible
+        view.apply_settings(column_width=380)
+        assert view.default_column_width == 380
+        assert [c.current_width for c in view.columns] == [380, 380, 380]
+        snap = view.get_layout_snapshot()
+        assert [c.width for c in snap.columns] == [380, 380, 380]
+        assert snap.columns[view.focused_col].visible_width == 380
+
+        # Clamp lower bound (< 300 -> 300)
+        view.apply_settings(column_width=120)
+        assert view.default_column_width == STANDARD_COLUMN_WIDTH
+        assert [c.current_width for c in view.columns] == [300, 300, 300]
+
+        # Clamp upper bound (> max_width -> max_width)
+        expected_max = compute_max_column_width(1200, sidebar_width=0, preview_min_width=PREVIEW_MIN_WIDTH)
+        view.apply_settings(column_width=5000)
+        assert view.default_column_width == expected_max
+        assert [c.current_width for c in view.columns] == [expected_max, expected_max, expected_max]
+
+        # Newly opened column inherits updated default width
+        view.apply_settings(column_width=340)
+        view.handle_key_action('right')  # opens L3_Sub
+        assert all(c.current_width == 340 for c in view.columns)

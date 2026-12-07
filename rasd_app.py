@@ -25,6 +25,7 @@ from archive_browser import ArchiveBrowserMixin
 from quick_palette import QuickPaletteMixin
 from google_hub import GoogleHubMixin
 from workspace_tabs import WorkspaceTabsMixin
+from quest_hud import QuestHudMixin
 from settings_ui import SettingsMixin, load_ui_settings, load_miller_settings, load_explorer_style
 import ui_dialogs
 
@@ -50,6 +51,7 @@ class App(SecurityMixin,
     VideoPlayerMixin,
     ArchiveBrowserMixin,
     QuickPaletteMixin,
+    QuestHudMixin,
     SettingsMixin,
     tk.Tk):
  def __init__(self):
@@ -69,6 +71,8 @@ class App(SecurityMixin,
   self._build_tabbar()
   if hasattr(self, '_build_bookmarks_bar'):
    self._build_bookmarks_bar()
+  if hasattr(self, '_build_quest_hud_bar'):
+   self._build_quest_hud_bar()
   self.title('Rasd | مدير ملفات المشاريع')
   self.geometry('720x600')
   self.minsize(720,600)
@@ -111,7 +115,12 @@ class App(SecurityMixin,
   self.bind_all('<Map>', self._on_widget_map, add='+')
   self.after(10, self._apply_frameless_terminal_window)
   self.show_welcome()
-  try: self.after(400, self._install_win_space_hook)
+  def _init_workspace_shortcut():
+   if hasattr(self, 'apply_workspace_shortcut'):
+    self.apply_workspace_shortcut()
+   elif hasattr(self, '_install_win_space_hook'):
+    self._install_win_space_hook()
+  try: self.after(400, _init_workspace_shortcut)
   except Exception: pass
   self.after(4000, self._start_preview_prewarmer)
   self._poll_after_id=self.after(150,self.poll_queue)
@@ -222,8 +231,14 @@ class App(SecurityMixin,
   btn_min.pack(side='right', padx=3, pady=4)
   self._titlebar_min_btn = btn_min
 
+  ws_sc = ''
+  try:
+   ws_sc = str(get_app_setting('workspace_shortcut', '') or '').strip()
+  except Exception:
+   ws_sc = ''
+  ws_sc = ws_sc or 'Win+Space'
   btn_cmd = tk.Button(
-   bar, text='[⌘ Workspace · Win+Space]', command=self.open_quick_palette,
+   bar, text=f'[⌘ Workspace · {ws_sc}]', command=self.open_quick_palette,
    bg='#091D15', fg=ACCENT_CYAN, activebackground=ACCENT_CYAN, activeforeground=BG_VOID,
    relief='solid', borderwidth=1, font=(MONO_FONT, 8, 'bold'), padx=7, pady=1, cursor='hand2'
   )
@@ -358,7 +373,10 @@ class App(SecurityMixin,
   if hasattr(self, '_hide_google_hub_windows'):
    try: self._hide_google_hub_windows()
    except Exception: pass
-  keep = {id(getattr(self, '_titlebar', None)), id(getattr(self, '_tabbar', None)), id(getattr(self, '_bookmarks_bar', None)), id(getattr(self, '_settings_dialog', None))}
+  if hasattr(self, '_close_quest_log_popup'):
+   try: self._close_quest_log_popup()
+   except Exception: pass
+  keep = {id(getattr(self, '_titlebar', None)), id(getattr(self, '_tabbar', None)), id(getattr(self, '_bookmarks_bar', None)), id(getattr(self, '_quest_hud_bar', None)), id(getattr(self, '_settings_dialog', None))}
   for w in self.winfo_children():
    if id(w) not in keep:
     w.destroy()
@@ -396,6 +414,11 @@ class App(SecurityMixin,
        self._bookmarks_set_visible(vis)
        if vis and hasattr(self, '_bookmarks_render'):
         self._bookmarks_render()
+      except Exception:
+       pass
+     if hasattr(self, '_quest_hud_on_screen_change'):
+      try:
+       self._quest_hud_on_screen_change(name)
       except Exception:
        pass
      return res
@@ -441,6 +464,9 @@ class App(SecurityMixin,
    except Exception: pass
   if hasattr(self, '_bookmarks_restyle'):
    try: self._bookmarks_restyle()
+   except Exception: pass
+  if hasattr(self, '_quest_hud_restyle'):
+   try: self._quest_hud_restyle()
    except Exception: pass
 
  def _rebuild_titlebar(self):

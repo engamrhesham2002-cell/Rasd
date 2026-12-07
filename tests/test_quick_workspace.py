@@ -14,6 +14,7 @@ if str(TESTS_DIR) not in sys.path:
 
 from _testhome import HOME as TEST_HOME  # noqa: E402, F401
 import i18n
+import quick_palette
 import rasd_app
 import settings_ui
 import storage
@@ -113,7 +114,15 @@ class TestQuickWorkspaceAndMillerSettings(unittest.TestCase):
         with storage.connect() as c:
             for k in settings_ui.MILLER_DEFAULTS:
                 c.execute('DELETE FROM app_settings WHERE key=?', (k,))
+            for k in (
+                quick_palette.SETTING_PALETTE_CONFIG,
+                quick_palette.SETTING_WORKSPACE_SHORTCUT,
+                settings_ui.SETTING_USER_DISPLAY_NAME,
+                settings_ui.SETTING_GCAL_ICS_URL,
+            ):
+                c.execute('DELETE FROM app_settings WHERE key=?', (k,))
         self.app.cfg = settings_ui.load_miller_settings()
+        self.app.apply_workspace_shortcut(quick_palette.DEFAULT_WORKSPACE_SHORTCUT)
 
     def tearDown(self):
         try:
@@ -316,6 +325,145 @@ class TestQuickWorkspaceAndMillerSettings(unittest.TestCase):
         self.assertTrue(hasattr(self.app, '_miller_setting_vars'))
         for key in settings_ui.MILLER_DEFAULTS:
             self.assertIn(key, self.app._miller_setting_vars)
+
+        # Typing a valid width in the Spinbox immediately applies and persists
+        self.app._miller_setting_vars['miller_column_width'].set('420')
+        self.app._miller_width_spin.event_generate('<KeyRelease>')
+        self.app.update_idletasks()
+        self.assertEqual(self.app.cfg['miller_column_width'], 420)
+        persisted = json.loads(self.cfg_file.read_text(encoding='utf-8'))
+        self.assertEqual(persisted['miller_column_width'], 420)
+
+    def test_workspace_tab_prefs_control_workspace_sections(self):
+        # All 4 new Quick Workspace sections enabled by default
+        sec_ids = [s['id'] for s in self.app.build_workspace_menu_sections()]
+        self.assertEqual(sec_ids, ['browse', 'quick_access', 'specialties', 'project_actions'])
+
+        # Open 2nd Settings tab and verify new checkboxes exist
+        self.app.open_settings(initial_tab='launcher')
+        self.app.update_idletasks()
+        vars_map = getattr(self.app, '_launcher_setting_vars', {})
+        for key in (
+            'show_browse',
+            'show_quick_access',
+            'show_specialties',
+            'show_project_actions',
+            'show_projects',
+            'open_project_in_new_tab',
+            'show_system',
+        ):
+            self.assertIn(key, vars_map)
+
+        # Disable browse & project_actions via saved config and confirm sections update
+        cfg = quick_palette.load_quick_palette_config()
+        cfg['show_browse'] = False
+        cfg['show_project_actions'] = False
+        quick_palette.save_quick_palette_config(cfg)
+        sec_ids_after = [s['id'] for s in self.app.build_workspace_menu_sections()]
+        self.assertEqual(sec_ids_after, ['quick_access', 'specialties'])
+
+        # Legacy keys remain backwards-compatible in saved config
+        reloaded = quick_palette.load_quick_palette_config()
+        for legacy_key in ('win_space_enabled', 'show_tabs', 'show_navigation', 'show_google', 'show_current_project', 'show_view'):
+            self.assertIn(legacy_key, reloaded)
+
+    def test_normalize_shortcut_and_tk_sequence(self):
+        self.assertEqual(quick_palette.normalize_shortcut('win+space'), 'Win+Space')
+        self.assertEqual(quick_palette.normalize_shortcut('  ctrl + shift + w '), 'Ctrl+Shift+W')
+        self.assertEqual(quick_palette.normalize_shortcut('alt+space'), 'Alt+Space')
+        self.assertEqual(quick_palette.normalize_shortcut('f2'), 'F2')
+        self.assertEqual(quick_palette.normalize_shortcut('<Control-k>'), 'Ctrl+K')
+        # Invalid bare keys / modifier-only / Escape fall back to default
+        self.assertEqual(quick_palette.normalize_shortcut('a'), 'Win+Space')
+        self.assertEqual(quick_palette.normalize_shortcut('Ctrl'), 'Win+Space')
+        self.assertEqual(quick_palette.normalize_shortcut('Escape'), 'Win+Space')
+
+        self.assertIsNone(quick_palette.shortcut_to_tk_sequence('Win+Space'))
+        self.assertEqual(quick_palette.shortcut_to_tk_sequence('Ctrl+Space'), '<Control-space>')
+        self.assertEqual(quick_palette.shortcut_to_tk_sequence('Alt+Space'), '<Alt-space>')
+        self.assertEqual(quick_palette.shortcut_to_tk_sequence('Ctrl+Shift+W'), '<Control-Shift-W>')
+        self.assertEqual(quick_palette.shortcut_to_tk_sequence('F2'), '<F2>')
+
+    def test_keybinding_recorder_capture_save_apply_and_reset(self):
+        self.app.open_settings(initial_tab='launcher')
+        self.app.update_idletasks()
+        self.assertIn('Win+Space', self.app._shortcut_badge_lbl.cget('text'))
+
+        # Enter capture mode
+        self.app._shortcut_edit_btn.invoke()
+        self.assertTrue(self.app._capturing_workspace_shortcut)
+
+        # Pressing Escape cancels capture without modifying shortcut
+        esc_ev = type('Ev', (), {'keysym': 'Escape', 'state': 0, 'win_mod': False, 'widget': None})()
+        self.app._on_shortcut_capture_keypress(esc_ev)
+        self.assertFalse(self.app._capturing_workspace_shortcut)
+        self.assertEqual(quick_palette.load_workspace_shortcut(), 'Win+Space')
+
+        # Re-enter capture mode, press modifier-only (stays capturing), then Ctrl+Shift+W
+        self.app._shortcut_edit_btn.invoke()
+        self.assertTrue(self.app._capturing_workspace_shortcut)
+        mod_ev = type('Ev', (), {'keysym': 'Control_L', 'state': 0x0004, 'win_mod': False, 'widget': None})()
+        self.app._on_shortcut_capture_keypress(mod_ev)
+        self.assertTrue(self.app._capturing_workspace_shortcut)
+
+        combo_ev = type('Ev', (), {'keysym': 'w', 'state': 0x0004 | 0x0001, 'win_mod': False, 'widget': None})()
+        self.app._on_shortcut_capture_keypress(combo_ev)
+        self.assertFalse(self.app._capturing_workspace_shortcut)
+        self.assertEqual(quick_palette.load_workspace_shortcut(), 'Ctrl+Shift+W')
+        self.assertEqual(self.app.cfg.get('workspace_shortcut'), 'Ctrl+Shift+W')
+        self.assertFalse(self.app._win_shortcut_enabled)
+        self.assertIn('<Control-Shift-W>', self.app._custom_ws_tk_bindings)
+        self.assertEqual(self.app._titlebar_cmd_btn.cget('text'), '[⌘ Workspace · Ctrl+Shift+W]')
+        self.assertIn('Ctrl+Shift+W', self.app._shortcut_badge_lbl.cget('text'))
+
+        persisted = json.loads(self.cfg_file.read_text(encoding='utf-8'))
+        self.assertEqual(persisted.get('workspace_shortcut'), 'Ctrl+Shift+W')
+
+        # Switching to F2 cleanly unbinds previous <Control-Shift-W> and binds <F2>
+        self.app.apply_workspace_shortcut('F2')
+        self.assertEqual(self.app._custom_ws_tk_bindings, ['<F2>'])
+        self.assertEqual(self.app._titlebar_cmd_btn.cget('text'), '[⌘ Workspace · F2]')
+
+        # Clicking Reset restores Win+Space and re-enables Win hook combo
+        self.app._shortcut_reset_btn.invoke()
+        self.assertEqual(quick_palette.load_workspace_shortcut(), 'Win+Space')
+        self.assertTrue(self.app._win_shortcut_enabled)
+        self.assertEqual(self.app._custom_ws_tk_bindings, [])
+        self.assertEqual(self.app._titlebar_cmd_btn.cget('text'), '[⌘ Workspace · Win+Space]')
+        self.assertIn('Win+Space', self.app._shortcut_badge_lbl.cget('text'))
+
+    def test_user_profile_and_gcal_ics_settings_persist_and_refresh_hud(self):
+        hud_refreshes = []
+        self.app.refresh_quest_hud = lambda: hud_refreshes.append('refreshed')
+        try:
+            self.app.set_user_display_name('عمرو هشام')
+            self.app.set_google_calendar_ics_url('https://calendar.google.com/calendar/ical/demo/basic.ics')
+            self.assertEqual(settings_ui.load_user_display_name(), 'عمرو هشام')
+            self.assertEqual(
+                settings_ui.load_google_calendar_ics_url(),
+                'https://calendar.google.com/calendar/ical/demo/basic.ics',
+            )
+            self.assertEqual(len(hud_refreshes), 2)
+            persisted = json.loads(self.cfg_file.read_text(encoding='utf-8'))
+            self.assertEqual(persisted['user_display_name'], 'عمرو هشام')
+            self.assertEqual(
+                persisted['google_calendar_ics_url'],
+                'https://calendar.google.com/calendar/ical/demo/basic.ics',
+            )
+
+            # Verify Settings UI loads them into the profile/quest card
+            self.app.open_settings(initial_tab='general')
+            self.app.update_idletasks()
+            self.assertEqual(self.app._user_name_var.get(), 'عمرو هشام')
+            self.assertEqual(
+                self.app._gcal_ics_var.get(),
+                'https://calendar.google.com/calendar/ical/demo/basic.ics',
+            )
+            self.app._quest_refresh_btn.invoke()
+            self.assertEqual(len(hud_refreshes), 3)
+        finally:
+            if 'refresh_quest_hud' in self.app.__dict__:
+                del self.app.__dict__['refresh_quest_hud']
 
     def test_app_clear_stops_video_playback_safely(self):
         calls = []

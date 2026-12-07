@@ -11,18 +11,281 @@ from theme import mix
 
 
 SETTING_PALETTE_CONFIG = 'quick_palette_config_v1'
+SETTING_WORKSPACE_SHORTCUT = 'workspace_shortcut'
+DEFAULT_WORKSPACE_SHORTCUT = 'Win+Space'
 
 QUICK_PALETTE_DEFAULTS = {
     'win_space_enabled': True,
     'open_project_in_new_tab': False,
+    # Quick Workspace Menu sections (v0.46.3)
+    'show_browse': True,
+    'show_quick_access': True,
+    'show_specialties': True,
+    'show_project_actions': True,
+    # Global search & system commands
     'show_projects': True,
+    'show_system': True,
+    # Backwards-compatible legacy keys
     'show_tabs': True,
     'show_navigation': True,
     'show_google': True,
     'show_current_project': True,
     'show_view': True,
-    'show_system': True,
 }
+
+_MOD_ORDER = ('Ctrl', 'Alt', 'Shift', 'Win')
+_MOD_ALIASES = {
+    'ctrl': 'Ctrl',
+    'control': 'Ctrl',
+    'control_l': 'Ctrl',
+    'control_r': 'Ctrl',
+    'alt': 'Alt',
+    'alt_l': 'Alt',
+    'alt_r': 'Alt',
+    'option': 'Alt',
+    'shift': 'Shift',
+    'shift_l': 'Shift',
+    'shift_r': 'Shift',
+    'win': 'Win',
+    'windows': 'Win',
+    'super': 'Win',
+    'super_l': 'Win',
+    'super_r': 'Win',
+    'win_l': 'Win',
+    'win_r': 'Win',
+    'meta': 'Win',
+    'meta_l': 'Win',
+    'meta_r': 'Win',
+    'cmd': 'Win',
+    'command': 'Win',
+}
+_KEY_ALIASES = {
+    'space': 'Space',
+    ' ': 'Space',
+    'tab': 'Tab',
+    'return': 'Return',
+    'enter': 'Return',
+    'kp_enter': 'Return',
+    'backspace': 'BackSpace',
+    'delete': 'Delete',
+    'insert': 'Insert',
+    'home': 'Home',
+    'end': 'End',
+    'prior': 'Prior',
+    'pageup': 'Prior',
+    'page_up': 'Prior',
+    'next': 'Next',
+    'pagedown': 'Next',
+    'page_down': 'Next',
+    'up': 'Up',
+    'down': 'Down',
+    'left': 'Left',
+    'right': 'Right',
+    'grave': 'grave',
+    'quoteleft': 'grave',
+    '`': 'grave',
+    'minus': 'minus',
+    '-': 'minus',
+    'equal': 'equal',
+    '=': 'equal',
+    'bracketleft': 'bracketleft',
+    '[': 'bracketleft',
+    'bracketright': 'bracketright',
+    ']': 'bracketright',
+    'slash': 'slash',
+    '/': 'slash',
+    'backslash': 'backslash',
+    '\\': 'backslash',
+    'comma': 'comma',
+    ',': 'comma',
+    'period': 'period',
+    '.': 'period',
+    'semicolon': 'semicolon',
+    ';': 'semicolon',
+    'apostrophe': 'apostrophe',
+    "'": 'apostrophe',
+}
+_FUNCTION_KEYS = {f'f{i}': f'F{i}' for i in range(1, 13)}
+_VK_MAP = {
+    'Space': 0x20,
+    'Tab': 0x09,
+    'Return': 0x0D,
+    'BackSpace': 0x08,
+    'Delete': 0x2E,
+    'Insert': 0x2D,
+    'Home': 0x24,
+    'End': 0x23,
+    'Prior': 0x21,
+    'Next': 0x22,
+    'Left': 0x25,
+    'Up': 0x26,
+    'Right': 0x27,
+    'Down': 0x28,
+    'grave': 0xC0,
+    'minus': 0xBD,
+    'equal': 0xBB,
+    'bracketleft': 0xDB,
+    'bracketright': 0xDD,
+    'slash': 0xBF,
+    'backslash': 0xDC,
+    'comma': 0xBC,
+    'period': 0xBE,
+    'semicolon': 0xBA,
+    'apostrophe': 0xDE,
+}
+for _i in range(1, 13):
+    _VK_MAP[f'F{_i}'] = 0x70 + (_i - 1)
+
+
+def _read_qp_config_json():
+    cfg_path = getattr(storage, 'CONFIG_FILE', None)
+    if not cfg_path:
+        return {}
+    try:
+        if cfg_path.is_file():
+            data = json.loads(cfg_path.read_text(encoding='utf-8'))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _write_qp_config_json(data):
+    cfg_path = getattr(storage, 'CONFIG_FILE', None)
+    if not cfg_path:
+        return False
+    try:
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+        return True
+    except Exception:
+        return False
+
+
+def _parse_shortcut_parts(spec):
+    """Parses a shortcut string into (ordered_mods_tuple, canonical_key) or None if invalid."""
+    if not spec:
+        return None
+    s = str(spec).strip()
+    if not s:
+        return None
+    if s.startswith('<') and s.endswith('>'):
+        s = s[1:-1].strip()
+    # Split on '+' or '-' (preserving '-' as key if standalone or trailing)
+    if '+' in s:
+        raw_parts = [p.strip() for p in s.split('+') if p.strip()]
+    elif '-' in s and len(s) > 1:
+        raw_parts = [p.strip() for p in s.split('-') if p.strip()]
+    else:
+        raw_parts = [s]
+
+    mods = set()
+    key = None
+    for part in raw_parts:
+        low = part.lower()
+        if low.startswith('key-'):
+            low = low[4:]
+            part = part[4:]
+        if low in _MOD_ALIASES:
+            mods.add(_MOD_ALIASES[low])
+            continue
+        if low in ('escape', 'esc'):
+            return None
+        if low in _FUNCTION_KEYS:
+            key = _FUNCTION_KEYS[low]
+        elif low in _KEY_ALIASES:
+            key = _KEY_ALIASES[low]
+        elif len(part) == 1 and part.isascii() and part.isalnum():
+            key = part.upper()
+        else:
+            return None
+
+    if not key:
+        return None
+    is_fn_key = key in _FUNCTION_KEYS.values()
+    if not mods and not is_fn_key:
+        return None
+    ordered_mods = tuple(m for m in _MOD_ORDER if m in mods)
+    return ordered_mods, key
+
+
+def normalize_shortcut(spec):
+    """Normalizes a keyboard shortcut spec (e.g. 'ctrl+shift+w' -> 'Ctrl+Shift+W')."""
+    parsed = _parse_shortcut_parts(spec)
+    if not parsed:
+        return DEFAULT_WORKSPACE_SHORTCUT
+    mods, key = parsed
+    return '+'.join(mods + (key,))
+
+
+def shortcut_to_tk_sequence(spec):
+    """Converts a shortcut spec into a Tk bind_all sequence, or None if Win+ is used."""
+    parsed = _parse_shortcut_parts(spec)
+    if not parsed:
+        return None
+    mods, key = parsed
+    if 'Win' in mods:
+        return None
+    tk_mods = []
+    for m in mods:
+        if m == 'Ctrl':
+            tk_mods.append('Control')
+        elif m == 'Alt':
+            tk_mods.append('Alt')
+        elif m == 'Shift':
+            tk_mods.append('Shift')
+    if key == 'Space':
+        tk_key = 'space'
+    elif len(key) == 1 and key.isalpha():
+        tk_key = key.upper() if 'Shift' in mods else key.lower()
+    elif len(key) == 1 and key.isdigit():
+        tk_key = f'Key-{key}'
+    else:
+        tk_key = key
+    parts = tk_mods + [tk_key]
+    return '<' + '-'.join(parts) + '>'
+
+
+def shortcut_to_win_combo(spec):
+    """If spec uses Win+, returns (frozenset(mods), vk_code); otherwise None."""
+    parsed = _parse_shortcut_parts(spec)
+    if not parsed:
+        return None
+    mods, key = parsed
+    if 'Win' not in mods:
+        return None
+    if len(key) == 1 and key.isascii() and key.isalnum():
+        vk = ord(key.upper())
+    else:
+        vk = _VK_MAP.get(key)
+    if not vk:
+        return None
+    return frozenset(mods), vk
+
+
+def load_workspace_shortcut():
+    """Loads workspace_shortcut from config.json / app_settings (default 'Win+Space')."""
+    raw = _read_qp_config_json()
+    if SETTING_WORKSPACE_SHORTCUT in raw and str(raw[SETTING_WORKSPACE_SHORTCUT] or '').strip():
+        return normalize_shortcut(raw[SETTING_WORKSPACE_SHORTCUT])
+    db_val = get_app_setting(SETTING_WORKSPACE_SHORTCUT, '')
+    if db_val and str(db_val).strip():
+        return normalize_shortcut(db_val)
+    return DEFAULT_WORKSPACE_SHORTCUT
+
+
+def save_workspace_shortcut(shortcut):
+    """Persists normalized workspace_shortcut to config.json and app_settings."""
+    val = normalize_shortcut(shortcut)
+    raw = _read_qp_config_json()
+    raw[SETTING_WORKSPACE_SHORTCUT] = val
+    _write_qp_config_json(raw)
+    try:
+        set_app_setting(SETTING_WORKSPACE_SHORTCUT, val)
+    except Exception:
+        pass
+    return val
 
 
 def load_quick_palette_config():
@@ -406,142 +669,147 @@ class QuickPaletteMixin:
 
     def build_workspace_menu_sections(self):
         """يبني أقسام قائمة مساحة العمل (// WORKSPACE) المنقولة من الشريط الجانبي إلى Win+Space."""
+        cfg = load_quick_palette_config()
         cur_proj = getattr(self, 'project', None) or ''
         cur_root = getattr(self, 'root', None)
         in_project = bool(cur_proj and cur_root)
         sections = []
 
         if in_project:
-            browse_items = []
-            if hasattr(self, 'show_folder_mode'):
-                browse_items.append({
-                    'key': 'folder',
-                    'cat': 'التصفح',
-                    'label': tr('ملفات المجلدات'),
-                    'keywords': 'folder files browse ملفات المجلدات التصفح',
-                    'action': lambda: self._run_in_explorer(self.show_folder_mode),
-                })
-            if browse_items:
+            if cfg.get('show_browse', True):
+                browse_items = []
+                if hasattr(self, 'show_folder_mode'):
+                    browse_items.append({
+                        'key': 'folder',
+                        'cat': 'التصفح',
+                        'label': tr('ملفات المجلدات'),
+                        'keywords': 'folder files browse ملفات المجلدات التصفح',
+                        'action': lambda: self._run_in_explorer(self.show_folder_mode),
+                    })
+                if browse_items:
+                    sections.append({
+                        'id': 'browse',
+                        'title': tr('التصفح'),
+                        'items': browse_items,
+                    })
+
+            if cfg.get('show_quick_access', True):
+                quick_items = [
+                    {
+                        'key': 'favorites',
+                        'cat': 'الوصول السريع',
+                        'label': tr('★  المفضلة'),
+                        'keywords': 'favorites quick access المفضلة مفضلة',
+                        'action': lambda: self._run_in_explorer(lambda: self.show_collection('favorites')),
+                    },
+                    {
+                        'key': 'opened',
+                        'cat': 'الوصول السريع',
+                        'label': tr('◷  آخر ما فتحته'),
+                        'keywords': 'recently opened recent آخر ما فتحته مفتوحة',
+                        'action': lambda: self._run_in_explorer(lambda: self.show_collection('opened')),
+                    },
+                    {
+                        'key': 'added',
+                        'cat': 'الوصول السريع',
+                        'label': tr('＋  أضيف حديثًا'),
+                        'keywords': 'recently added recent أضيف حديثا مضافة',
+                        'action': lambda: self._run_in_explorer(lambda: self.show_collection('added')),
+                    },
+                    {
+                        'key': 'changes',
+                        'cat': 'الوصول السريع',
+                        'label': tr('↻  سجل التغييرات'),
+                        'keywords': 'change log changes activity سجل التغييرات',
+                        'action': lambda: self._run_in_explorer(lambda: self.show_collection('changes')),
+                    },
+                    {
+                        'key': 'calendar',
+                        'cat': 'الوصول السريع',
+                        'label': tr('▦  تقويم Google'),
+                        'keywords': 'google calendar tasks تقويم مواعيد مهام',
+                        'action': lambda: self.show_google_hub('calendar') if hasattr(self, 'show_google_hub') else None,
+                        'alt_action': (lambda: self.open_google_in_new_tab('calendar')) if hasattr(self, 'open_google_in_new_tab') else None,
+                    },
+                    {
+                        'key': 'keep',
+                        'cat': 'الوصول السريع',
+                        'label': tr('📝  ملاحظات Keep'),
+                        'keywords': 'google keep notes ملاحظات نوتس',
+                        'action': lambda: self.show_google_hub('keep') if hasattr(self, 'show_google_hub') else None,
+                        'alt_action': (lambda: self.open_google_in_new_tab('keep')) if hasattr(self, 'open_google_in_new_tab') else None,
+                    },
+                    {
+                        'key': 'relations',
+                        'cat': 'الوصول السريع',
+                        'label': tr('🕸  شجرة الملفات المرتبطة'),
+                        'keywords': 'related files tree شجرة الملفات المرتبطة علاقات',
+                        'action': lambda p=cur_proj: self.show_relations_view(p),
+                    },
+                    {
+                        'key': 'all_relations',
+                        'cat': 'الوصول السريع',
+                        'label': tr('🌐  شجرة الملفات كلها'),
+                        'keywords': 'all related trees شجرة الملفات كلها كل الأشجار',
+                        'action': lambda p=cur_proj: self.show_relations_view(p, show_all=True),
+                    },
+                    {
+                        'key': 'recycle_bin',
+                        'cat': 'الوصول السريع',
+                        'label': tr('🗑  سلة المهملات'),
+                        'keywords': 'recycle bin trash سلة المهملات مهملات',
+                        'action': lambda: self._run_in_explorer(lambda: self.show_collection('recycle_bin')),
+                    },
+                ]
                 sections.append({
-                    'id': 'browse',
-                    'title': tr('التصفح'),
-                    'items': browse_items,
+                    'id': 'quick_access',
+                    'title': tr('الوصول السريع'),
+                    'items': quick_items,
                 })
 
-            quick_items = [
-                {
-                    'key': 'favorites',
-                    'cat': 'الوصول السريع',
-                    'label': tr('★  المفضلة'),
-                    'keywords': 'favorites quick access المفضلة مفضلة',
-                    'action': lambda: self._run_in_explorer(lambda: self.show_collection('favorites')),
-                },
-                {
-                    'key': 'opened',
-                    'cat': 'الوصول السريع',
-                    'label': tr('◷  آخر ما فتحته'),
-                    'keywords': 'recently opened recent آخر ما فتحته مفتوحة',
-                    'action': lambda: self._run_in_explorer(lambda: self.show_collection('opened')),
-                },
-                {
-                    'key': 'added',
-                    'cat': 'الوصول السريع',
-                    'label': tr('＋  أضيف حديثًا'),
-                    'keywords': 'recently added recent أضيف حديثا مضافة',
-                    'action': lambda: self._run_in_explorer(lambda: self.show_collection('added')),
-                },
-                {
-                    'key': 'changes',
-                    'cat': 'الوصول السريع',
-                    'label': tr('↻  سجل التغييرات'),
-                    'keywords': 'change log changes activity سجل التغييرات',
-                    'action': lambda: self._run_in_explorer(lambda: self.show_collection('changes')),
-                },
-                {
-                    'key': 'calendar',
-                    'cat': 'الوصول السريع',
-                    'label': tr('▦  تقويم Google'),
-                    'keywords': 'google calendar tasks تقويم مواعيد مهام',
-                    'action': lambda: self.show_google_hub('calendar') if hasattr(self, 'show_google_hub') else None,
-                    'alt_action': (lambda: self.open_google_in_new_tab('calendar')) if hasattr(self, 'open_google_in_new_tab') else None,
-                },
-                {
-                    'key': 'keep',
-                    'cat': 'الوصول السريع',
-                    'label': tr('📝  ملاحظات Keep'),
-                    'keywords': 'google keep notes ملاحظات نوتس',
-                    'action': lambda: self.show_google_hub('keep') if hasattr(self, 'show_google_hub') else None,
-                    'alt_action': (lambda: self.open_google_in_new_tab('keep')) if hasattr(self, 'open_google_in_new_tab') else None,
-                },
-                {
-                    'key': 'relations',
-                    'cat': 'الوصول السريع',
-                    'label': tr('🕸  شجرة الملفات المرتبطة'),
-                    'keywords': 'related files tree شجرة الملفات المرتبطة علاقات',
-                    'action': lambda p=cur_proj: self.show_relations_view(p),
-                },
-                {
-                    'key': 'all_relations',
-                    'cat': 'الوصول السريع',
-                    'label': tr('🌐  شجرة الملفات كلها'),
-                    'keywords': 'all related trees شجرة الملفات كلها كل الأشجار',
-                    'action': lambda p=cur_proj: self.show_relations_view(p, show_all=True),
-                },
-                {
-                    'key': 'recycle_bin',
-                    'cat': 'الوصول السريع',
-                    'label': tr('🗑  سلة المهملات'),
-                    'keywords': 'recycle bin trash سلة المهملات مهملات',
-                    'action': lambda: self._run_in_explorer(lambda: self.show_collection('recycle_bin')),
-                },
-            ]
-            sections.append({
-                'id': 'quick_access',
-                'title': tr('الوصول السريع'),
-                'items': quick_items,
-            })
-
-            spec_items = []
-            for tag in self._get_workspace_specialties():
-                spec_items.append({
-                    'key': 'specialty:' + tag,
-                    'cat': 'التخصصات',
-                    'label': f'●  {tag}',
-                    'keywords': f'specialty specialties تخصص التخصصات {tag}',
-                    'action': lambda t=tag: self._run_in_explorer(lambda: self.show_specialty(t)),
-                    'no_translate': True,
+            if cfg.get('show_specialties', True):
+                spec_items = []
+                for tag in self._get_workspace_specialties():
+                    spec_items.append({
+                        'key': 'specialty:' + tag,
+                        'cat': 'التخصصات',
+                        'label': f'●  {tag}',
+                        'keywords': f'specialty specialties تخصص التخصصات {tag}',
+                        'action': lambda t=tag: self._run_in_explorer(lambda: self.show_specialty(t)),
+                        'no_translate': True,
+                    })
+                sections.append({
+                    'id': 'specialties',
+                    'title': tr('التخصصات'),
+                    'items': spec_items,
+                    'header_action': ('＋', lambda: self._run_in_explorer(self.edit_folder_specialties)) if hasattr(self, 'edit_folder_specialties') else None,
                 })
-            sections.append({
-                'id': 'specialties',
-                'title': tr('التخصصات'),
-                'items': spec_items,
-                'header_action': ('＋', lambda: self._run_in_explorer(self.edit_folder_specialties)) if hasattr(self, 'edit_folder_specialties') else None,
-            })
 
-            footer_items = [
-                {
-                    'key': 'open_root',
-                    'cat': 'المشروع الحالي',
-                    'label': tr('📂  فتح مجلد المشروع'),
-                    'keywords': 'open project folder explorer فتح مجلد المشروع',
-                    'action': lambda r=cur_root: os.startfile(str(r)),
-                },
-            ]
-            if hasattr(self, '_export_current_project'):
-                footer_items.append({
-                    'key': 'export_project',
-                    'cat': 'المشروع الحالي',
-                    'label': tr('📦  نسخة من المشروع'),
-                    'keywords': 'project backup export نسخة من المشروع تصدير',
-                    'action': self._export_current_project,
+            if cfg.get('show_project_actions', True):
+                footer_items = [
+                    {
+                        'key': 'open_root',
+                        'cat': 'المشروع الحالي',
+                        'label': tr('📂  فتح مجلد المشروع'),
+                        'keywords': 'open project folder explorer فتح مجلد المشروع',
+                        'action': lambda r=cur_root: os.startfile(str(r)),
+                    },
+                ]
+                if hasattr(self, '_export_current_project'):
+                    footer_items.append({
+                        'key': 'export_project',
+                        'cat': 'المشروع الحالي',
+                        'label': tr('📦  نسخة من المشروع'),
+                        'keywords': 'project backup export نسخة من المشروع تصدير',
+                        'action': self._export_current_project,
+                    })
+                sections.append({
+                    'id': 'project_actions',
+                    'title': tr('إجراءات المشروع'),
+                    'items': footer_items,
+                    'is_footer': True,
                 })
-            sections.append({
-                'id': 'project_actions',
-                'title': tr('إجراءات المشروع'),
-                'items': footer_items,
-                'is_footer': True,
-            })
-        else:
+        elif cfg.get('show_quick_access', True):
             sections.append({
                 'id': 'quick_access',
                 'title': tr('الوصول السريع'),
@@ -1030,11 +1298,86 @@ class QuickPaletteMixin:
         entry.focus_set()
         return 'break'
 
+    def get_workspace_shortcut(self):
+        sc = load_workspace_shortcut()
+        self._workspace_shortcut = sc
+        if isinstance(getattr(self, 'cfg', None), dict):
+            self.cfg[SETTING_WORKSPACE_SHORTCUT] = sc
+        return sc
+
+    def _update_workspace_shortcut_labels(self, sc):
+        label_txt = f'[⌘ Workspace · {sc}]'
+        for attr in ('_titlebar_cmd_btn', '_explorer_ws_btn', 'workspace_overlay_btn'):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                try:
+                    if btn.winfo_exists():
+                        btn.configure(text=label_txt)
+                except Exception:
+                    pass
+
+    def apply_workspace_shortcut(self, shortcut=None):
+        """يطبق اختصار فتح قائمة مساحة العمل (Win+ أو Tk bind_all) ويحدث تسميات الأزرار فورًا."""
+        if shortcut is None:
+            sc = load_workspace_shortcut()
+        else:
+            sc = save_workspace_shortcut(shortcut)
+
+        self._workspace_shortcut = sc
+        if isinstance(getattr(self, 'cfg', None), dict):
+            self.cfg[SETTING_WORKSPACE_SHORTCUT] = sc
+
+        # Unbind previously registered custom Tk bindings cleanly
+        prev_bindings = list(getattr(self, '_custom_ws_tk_bindings', None) or [])
+        for seq in prev_bindings:
+            try:
+                self.unbind_all(seq)
+            except Exception:
+                pass
+        self._custom_ws_tk_bindings = []
+
+        win_combo = shortcut_to_win_combo(sc)
+        if win_combo is not None:
+            self._win_shortcut_combo = win_combo
+            self._win_shortcut_enabled = True
+            self._active_ws_tk_sequence = None
+            try:
+                self._install_win_space_hook()
+            except Exception:
+                pass
+        else:
+            self._win_shortcut_combo = None
+            self._win_shortcut_enabled = False
+            tk_seq = shortcut_to_tk_sequence(sc)
+            self._active_ws_tk_sequence = tk_seq
+            if tk_seq:
+                seqs_to_bind = [tk_seq]
+                # Also bind opposite case for single-letter keys without Shift ambiguity
+                if len(tk_seq) >= 4 and tk_seq[-2].isalpha() and tk_seq[-3] == '-':
+                    alt_char = tk_seq[-2].swapcase()
+                    alt_seq = tk_seq[:-2] + alt_char + '>'
+                    if alt_seq not in seqs_to_bind:
+                        seqs_to_bind.append(alt_seq)
+                for seq in seqs_to_bind:
+                    try:
+                        self.bind_all(seq, self.open_quick_palette, add='+')
+                        self._custom_ws_tk_bindings.append(seq)
+                    except Exception:
+                        pass
+
+        self._update_workspace_shortcut_labels(sc)
+        return sc
+
     def _install_win_space_hook(self):
-        """يلتقط Win+Space داخل رصد ويمنع فتح قائمة ابدأ أو تبديل لغة ويندوز."""
+        """يلتقط اختصار Win+<Key> المخصص داخل رصد ويمنع فتح قائمة ابدأ أو تبديل لغة ويندوز."""
         if os.name != 'nt' or getattr(self, '_win_space_hook_thread', None) is not None:
             return
         self._win_space_hook_tid = None
+        if not hasattr(self, '_win_shortcut_combo'):
+            sc = load_workspace_shortcut()
+            combo = shortcut_to_win_combo(sc)
+            self._win_shortcut_combo = combo
+            self._win_shortcut_enabled = combo is not None
 
         def _hook_loop():
             import ctypes
@@ -1047,15 +1390,17 @@ class QuickPaletteMixin:
             WM_KEYUP = 0x0101
             WM_SYSKEYDOWN = 0x0104
             WM_SYSKEYUP = 0x0105
-            VK_SPACE = 0x20
             VK_LWIN = 0x5B
             VK_RWIN = 0x5C
+            VK_CONTROL = 0x11
+            VK_MENU = 0x12
+            VK_SHIFT = 0x10
             VK_MASK = 0xFC  # VK_NONAME: يقمع فتح قائمة ابدأ عند ترك زر Win
             KEYEVENTF_KEYUP = 0x0002
             LLKHF_INJECTED = 0x10
             GA_ROOT = 2
             my_pid = os.getpid()
-            swallowed_up = {'pending': False}
+            swallowed_up = {'pending_vk': None}
 
             class KBDLLHOOKSTRUCT(ctypes.Structure):
                 _fields_ = [
@@ -1090,24 +1435,46 @@ class QuickPaletteMixin:
                         return True
                 return False
 
+            def _mods_match(req_mods):
+                win_down = bool((user32.GetAsyncKeyState(VK_LWIN) & 0x8000) or (user32.GetAsyncKeyState(VK_RWIN) & 0x8000))
+                if not win_down:
+                    return False
+                ctrl_down = bool(user32.GetAsyncKeyState(VK_CONTROL) & 0x8000)
+                alt_down = bool(user32.GetAsyncKeyState(VK_MENU) & 0x8000)
+                shift_down = bool(user32.GetAsyncKeyState(VK_SHIFT) & 0x8000)
+                if ('Ctrl' in req_mods) != ctrl_down:
+                    return False
+                if ('Alt' in req_mods) != alt_down:
+                    return False
+                if ('Shift' in req_mods) != shift_down:
+                    return False
+                return True
+
             def _low_level_cb(nCode, wParam, lParam):
                 if nCode == 0:
                     kb = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
-                    if (kb.flags & LLKHF_INJECTED) == 0 and kb.vkCode == VK_SPACE:
-                        if wParam in (WM_KEYDOWN, WM_SYSKEYDOWN):
-                            win_down = bool((user32.GetAsyncKeyState(VK_LWIN) & 0x8000) or (user32.GetAsyncKeyState(VK_RWIN) & 0x8000))
-                            if win_down and _is_rasd_foreground() and load_quick_palette_config().get('win_space_enabled', True):
-                                swallowed_up['pending'] = True
-                                # إرسال مفتاح غير مستخدم حتى لا يفتح زر Win قائمة ابدأ عند رفعه
-                                user32.keybd_event(VK_MASK, 0, 0, 0)
-                                user32.keybd_event(VK_MASK, 0, KEYEVENTF_KEYUP, 0)
-                                try:
-                                    self.after(0, self.open_quick_palette)
-                                except Exception:
-                                    pass
-                                return 1
-                        elif wParam in (WM_KEYUP, WM_SYSKEYUP) and swallowed_up['pending']:
-                            swallowed_up['pending'] = False
+                    if (kb.flags & LLKHF_INJECTED) == 0:
+                        combo = getattr(self, '_win_shortcut_combo', None)
+                        enabled = bool(getattr(self, '_win_shortcut_enabled', False)) and not bool(getattr(self, '_capturing_workspace_shortcut', False))
+                        if enabled and combo is not None:
+                            req_mods, target_vk = combo
+                            if kb.vkCode == target_vk:
+                                if wParam in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                                    if _mods_match(req_mods) and _is_rasd_foreground() and load_quick_palette_config().get('win_space_enabled', True):
+                                        swallowed_up['pending_vk'] = target_vk
+                                        # إرسال مفتاح غير مستخدم حتى لا يفتح زر Win قائمة ابدأ عند رفعه
+                                        user32.keybd_event(VK_MASK, 0, 0, 0)
+                                        user32.keybd_event(VK_MASK, 0, KEYEVENTF_KEYUP, 0)
+                                        try:
+                                            self.after(0, self.open_quick_palette)
+                                        except Exception:
+                                            pass
+                                        return 1
+                                elif wParam in (WM_KEYUP, WM_SYSKEYUP) and swallowed_up['pending_vk'] == target_vk:
+                                    swallowed_up['pending_vk'] = None
+                                    return 1
+                        elif wParam in (WM_KEYUP, WM_SYSKEYUP) and swallowed_up['pending_vk'] is not None and kb.vkCode == swallowed_up['pending_vk']:
+                            swallowed_up['pending_vk'] = None
                             return 1
                 return user32.CallNextHookEx(hook_handle, nCode, wParam, lParam)
 

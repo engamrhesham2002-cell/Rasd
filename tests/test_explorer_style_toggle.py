@@ -116,12 +116,29 @@ class TestExplorerStyleToggle(unittest.TestCase):
         self.app.build_explorer()
         self.app.update_idletasks()
 
-        # Settings dialog exposes both Explorer Style cards
+        # Settings dialog exposes both Explorer Style cards and hides Miller card in Classic mode
         self.app.open_settings()
         self.app.update_idletasks()
         cards = getattr(self.app, '_explorer_style_cards', {})
         self.assertIn('modern', cards)
         self.assertIn('classic', cards)
+        self.assertEqual(self.app._miller_settings_card.winfo_manager(), 'pack')
+
+        # Switching to Classic immediately hides Miller Columns settings card
+        self.app.set_explorer_style('classic', apply=True)
+        self.app.update_idletasks()
+        self.assertEqual(self.app._miller_settings_card.winfo_manager(), '')
+
+        # Re-opening Settings while in Classic mode keeps Miller card hidden
+        self.app.close_settings()
+        self.app.open_settings()
+        self.app.update_idletasks()
+        self.assertEqual(self.app._miller_settings_card.winfo_manager(), '')
+
+        # Switching back to Modern immediately shows Miller Columns settings card again
+        self.app.set_explorer_style('modern', apply=True)
+        self.app.update_idletasks()
+        self.assertEqual(self.app._miller_settings_card.winfo_manager(), 'pack')
         self.app.close_settings()
 
         # Selecting a file in Miller Columns is returned by selected_paths() and opens edit_tags cleanly

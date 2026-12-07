@@ -663,15 +663,28 @@ class ExplorerMixin(ExplorerActivityMixin):
   right_tools.pack(side='right', padx=(4, 6), pady=4)
 
   # Quick Workspace button (replaces docked sidebar)
+  ws_shortcut = ''
+  if hasattr(self, 'get_workspace_shortcut'):
+   try:
+    ws_shortcut = self.get_workspace_shortcut() or ''
+   except Exception:
+    ws_shortcut = ''
+  if not ws_shortcut:
+   try:
+    ws_shortcut = str(get_app_setting('workspace_shortcut', '') or '').strip()
+   except Exception:
+    ws_shortcut = ''
+  ws_shortcut = ws_shortcut or 'Win+Space'
   self.workspace_overlay_btn = tk.Button(
    right_tools,
-   text='⌘ Workspace · Win+Space',
+   text=f'⌘ Workspace · {ws_shortcut}',
    command=lambda: self.open_quick_palette() if hasattr(self, 'open_quick_palette') else None,
    bg=BG_HEADER, fg=ACCENT_CYAN, activebackground=BG_SELECTED, activeforeground=ACCENT_MATRIX,
    relief='solid', borderwidth=1, font=(MONO_FONT, 8, 'bold'), padx=8, pady=3, cursor='hand2',
   )
   self.workspace_overlay_btn._rasd_no_translate = True
   self.workspace_overlay_btn.pack(side='right', padx=(4, 0))
+  self._explorer_ws_btn = self.workspace_overlay_btn
 
   # Active View-Mode Segmented Pill (Columns | List)
   view_pill = tk.Frame(right_tools, bg=BG_VOID, highlightbackground=BORDER_DIM, highlightthickness=1)
@@ -923,12 +936,22 @@ class ExplorerMixin(ExplorerActivityMixin):
   self.selection_bar.grid(row=4, column=0, sticky='ew', pady=(4, 0))
   self.selection_bar.grid_remove()
 
-  status_row = tk.Frame(self.explorer_page, bg=BG_HEADER)
-  status_row.grid(row=5, column=0, sticky='ew', pady=(4, 0))
   self.status = tk.StringVar(value=RLM+'جاهز')
-  tk.Label(status_row, textvariable=self.status, anchor='e', bg=BG_HEADER, fg=ACCENT_MATRIX, font=(TERM_FONT, 9, 'bold'), padx=8, pady=2).pack(side='right')
   self.scan_summary = tk.StringVar(value='')
-  tk.Label(status_row, textvariable=self.scan_summary, anchor='w', bg=BG_HEADER, fg=FG_MUTED, font=(TERM_FONT, 8), padx=8).pack(side='left')
+  if getattr(self, '_quest_hud_bar', None) is not None and hasattr(self, 'set_hud_context_status'):
+   def _mirror_explorer_status(*_args):
+    st = self.status.get().strip()
+    sc = self.scan_summary.get().strip()
+    combined = f'{st}  ·  {sc}' if (st and sc) else (st or sc)
+    self.set_hud_context_status(combined)
+   self.status.trace_add('write', _mirror_explorer_status)
+   self.scan_summary.trace_add('write', _mirror_explorer_status)
+   _mirror_explorer_status()
+  else:
+   status_row = tk.Frame(self.explorer_page, bg=BG_HEADER)
+   status_row.grid(row=5, column=0, sticky='ew', pady=(4, 0))
+   tk.Label(status_row, textvariable=self.status, anchor='e', bg=BG_HEADER, fg=ACCENT_MATRIX, font=(TERM_FONT, 9, 'bold'), padx=8, pady=2).pack(side='right')
+   tk.Label(status_row, textvariable=self.scan_summary, anchor='w', bg=BG_HEADER, fg=FG_MUTED, font=(TERM_FONT, 8), padx=8).pack(side='left')
   self.scan_progress = ttk.Progressbar(self.explorer_page, mode='indeterminate', length=180)
   self.scan_progress.grid(row=6, column=0, sticky='ew', pady=(2, 0))
   self.scan_progress.grid_remove()

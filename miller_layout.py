@@ -132,6 +132,7 @@ def compute_reserved_right_width(
     preview_reserved: bool = True,
     preview_dismissed: bool = False,
     focused_is_folder: bool = False,
+    has_selected_file: bool = True,
     divider_width: int = DIVIDER_WIDTH,
     scroll_x: int = 0,
     max_visible_columns: int = MAX_VISIBLE_COLUMNS,
@@ -139,7 +140,7 @@ def compute_reserved_right_width(
     """Compute the Right Pane slot width (before lending to a child column).
 
     Rules:
-    - If preview_reserved is False and (preview_dismissed or focused_is_folder), slot is 0.
+    - If preview_reserved is False and (preview_dismissed or focused_is_folder or not has_selected_file), slot is 0.
     - Otherwise:
       - Columns Viewport never expands beyond `max_visible_columns` (default 3) columns,
         so Right Pane always keeps generous, stable room as you navigate deeper.
@@ -152,7 +153,7 @@ def compute_reserved_right_width(
     """
     if browser_width <= 0 or not column_widths:
         return 0
-    if not preview_reserved and (preview_dismissed or focused_is_folder):
+    if not preview_reserved and (preview_dismissed or focused_is_folder or not has_selected_file):
         return 0
 
     f_idx = max(0, min(int(focused_col), len(column_widths) - 1))
@@ -348,6 +349,7 @@ def compute_layout(
         preview_reserved=preview_reserved,
         preview_dismissed=preview_dismissed,
         focused_is_folder=focused_is_folder,
+        has_selected_file=has_selected_file,
         divider_width=divider_width,
         # When auto_scroll=True, ignore stale scroll_x so the sliding window can
         # smoothly unscroll left on widen/ascend instead of staying pinned.
@@ -376,6 +378,7 @@ def compute_layout(
             preview_reserved=preview_reserved,
             preview_dismissed=preview_dismissed,
             focused_is_folder=focused_is_folder,
+            has_selected_file=has_selected_file,
             divider_width=divider_width,
             scroll_x=new_scroll_x,
             max_visible_columns=max_visible_columns,

@@ -5,7 +5,7 @@
 <h1 align="center">RASD — رصد</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v0.46.0-00c853?style=for-the-badge" alt="Version v0.46.0">
+  <img src="https://img.shields.io/badge/Version-v0.46.3-00c853?style=for-the-badge" alt="Version v0.46.3">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0091ea?style=for-the-badge" alt="Windows 10 / 11">
   <img src="https://img.shields.io/badge/Language-Arabic%20%2F%20English-ff9100?style=for-the-badge" alt="Arabic / English">
   <img src="https://img.shields.io/badge/Mode-Offline--First%20%26%20Free-00bfa5?style=for-the-badge" alt="Offline-First & Free">
@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="https://github.com/engamrhesham2002-cell/Rasd/releases/latest">
-    <img src="https://img.shields.io/badge/%E2%AC%87%20Download%20Latest%20(v0.46.0)-00c853?style=for-the-badge" alt="تحميل أحدث إصدار">
+    <img src="https://img.shields.io/badge/%E2%AC%87%20Download%20Latest%20(v0.46.3)-00c853?style=for-the-badge" alt="تحميل أحدث إصدار">
   </a>
 </p>
 
@@ -226,6 +226,12 @@
 
 <a id="updates"></a>
 ## سجل التحديثات
+
+### أبرز ما جاء في الإصدار `v0.46.3`
+- **دمج سلس بدون حدود لـ Google Calendar وGoogle Keep:** إزالة شريط عنوان المتصفح الأزرق بالكامل بدون أي تداخل مع شريط الأدوات العلوي ودعم كامل للكتابة بلوحة المفاتيح.
+- **أعمدة ميلر بدون اهتزاز (`Zero-Jitter Miller Columns`) + إعدادات حية:** تطبيق `Row Widget Pooling` لأداء فائق السلاسة، تفعيل فوري لإعدادات أعمدة ميلر، وإخفاء بطاقة ميلر تلقائيًا في وضع المستكشف الكلاسيكي.
+- **تطوير إعدادات قائمة الوصول السريع ومسجّل الاختصارات (`Game-Style Keybinding Recorder`):** واجهة محدثة لتخصيص قائمة مساحة العمل وتسجيل اختصارات الكيبورد بضغطة واحدة.
+- **الملف الشخصي + سجل المهام اليومي (`DAILY QUEST LOG`) مع مزامنة Google الذكية:** إدخال اسم المستخدم عند أول تشغيل وعرضه في الشريط السفلي، ولوحة مهام يومية بأسلوب الألعاب تدعم الوضع المحلي أو رابط `ICS` أو المزامنة الحية ثنائية الاتجاه مع **Google Calendar + Google Tasks** عبر OAuth2 مع أزرار إعداد إرشادية بنقرة واحدة.
 
 ### أبرز ما جاء في الإصدار `v0.46.0`
 - **مستكشف أعمدة ميلر الحديث (Strata Miller Columns):** تصفح بحد أقصى 3 أعمدة مرئية، لوحة معاينة يمنى ثابتة بدون اهتزاز، شريط تمرير نحيف متناسق مع الثيم، وملاءمة تلقائية لمعاينة PDF والصور عند تغيير الحجم.

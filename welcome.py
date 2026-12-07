@@ -317,6 +317,9 @@ class WelcomeMixin:
    if hasattr(self, 'check_for_updates'):
     self.after(1800, self.check_for_updates)
   self.unbind('<Return>');self.set_workspace_geometry();self.show_home()
+  if hasattr(self, 'maybe_show_user_onboarding'):
+   try: self.after(250, self.maybe_show_user_onboarding)
+   except Exception: pass
 
  def set_workspace_geometry(self):
   if hasattr(self, '_get_work_area'):

@@ -171,8 +171,80 @@ def _get_host_screen_rect(host_hwnd, width=None, height=None, screen_x=None, scr
     return int(screen_x or 0), int(screen_y or 0), fallback_w, fallback_h
 
 
-def _apply_chrome_clip_region(child_hwnd, width, height, top_crop):
-    """يقص شريط عنوان المتصفح العلوي عبر SetWindowRgn دون حجب شريط أدوات رصد."""
+def _get_chrome_frame_insets(child_hwnd):
+    """يحسب هوامش الإطار غير العميل وشريط العنوان (يسار، أعلى، يمين، أسفل) لقصها بدقة البكسل."""
+    if os.name != 'nt' or not child_hwnd:
+        return (0, 34, 0, 0)
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        dpi = 96
+        try:
+            dpi = int(user32.GetDpiForWindow(int(child_hwnd)) or 96)
+        except Exception:
+            dpi = 96
+        scale = max(1.0, dpi / 96.0)
+        fallback_top = _get_chrome_titlebar_crop(child_hwnd)
+
+        parent_rect = wintypes.RECT()
+        if not user32.GetWindowRect(int(child_hwnd), ctypes.byref(parent_rect)):
+            return (0, fallback_top, 0, 0)
+
+        found = []
+        WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        cls_buf = ctypes.create_unicode_buffer(128)
+        crect = wintypes.RECT()
+        max_side = int(round(20 * scale))
+        max_top = int(round(68 * scale))
+
+        def _child_cb(ch_hwnd, _lp):
+            try:
+                user32.GetClassNameW(ch_hwnd, cls_buf, 128)
+                if 'Chrome_RenderWidgetHostHWND' in cls_buf.value and user32.GetWindowRect(ch_hwnd, ctypes.byref(crect)):
+                    left_c = max(0, int(crect.left - parent_rect.left))
+                    top_c = int(crect.top - parent_rect.top)
+                    right_c = max(0, int(parent_rect.right - crect.right))
+                    bot_c = max(0, int(parent_rect.bottom - crect.bottom))
+                    if 20 <= top_c <= max_top and left_c <= max_side and right_c <= max_side and bot_c <= max_side:
+                        found.append((left_c, top_c, right_c, bot_c))
+            except Exception:
+                pass
+            return True
+
+        cb = WNDENUMPROC(_child_cb)
+        user32.EnumChildWindows(int(child_hwnd), cb, 0)
+        if found:
+            return min(found, key=lambda item: item[1])
+        return (0, fallback_top, 0, 0)
+    except Exception:
+        return (0, 34, 0, 0)
+
+
+def _disable_window_rounded_corners(child_hwnd):
+    """يعطّل زوايا Windows 11 الدائرية للنافذة المدمجة حتى تتطابق حوافها تمامًا مع إطار رصد."""
+    if os.name != 'nt' or not child_hwnd:
+        return False
+    try:
+        import ctypes
+
+        dwmapi = ctypes.windll.dwmapi
+        DWMWA_WINDOW_CORNER_PREFERENCE = 33
+        DWMWCP_DONOTROUND = ctypes.c_int(1)
+        dwmapi.DwmSetWindowAttribute(
+            int(child_hwnd),
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            ctypes.byref(DWMWCP_DONOTROUND),
+            ctypes.sizeof(DWMWCP_DONOTROUND),
+        )
+        return True
+    except Exception:
+        return False
+
+
+def _apply_chrome_clip_region(child_hwnd, width, height, top_crop, left_crop=0):
+    """يقص شريط عنوان المتصفح العلوي وهوامشه عبر SetWindowRgn دون حجب شريط أدوات رصد."""
     if os.name != 'nt' or not child_hwnd:
         return False
     try:
@@ -182,8 +254,9 @@ def _apply_chrome_clip_region(child_hwnd, width, height, top_crop):
         gdi32 = ctypes.windll.gdi32
         w = max(1, int(width))
         h = max(1, int(height))
-        crop = max(0, int(top_crop))
-        rgn = gdi32.CreateRectRgn(0, crop, w, h + crop)
+        top_c = max(0, int(top_crop))
+        left_c = max(0, int(left_crop))
+        rgn = gdi32.CreateRectRgn(left_c, top_c, left_c + w, top_c + h)
         if not rgn:
             return False
         if not user32.SetWindowRgn(int(child_hwnd), rgn, True):
@@ -245,6 +318,7 @@ def _embed_hwnd_into_frame(
         WS_EX_APPWINDOW = 0x00040000
         WS_EX_TOOLWINDOW = 0x00000080
         WS_EX_NOACTIVATE = 0x08000000
+        WS_EX_NOREDIRECTIONBITMAP = 0x00200000
         SWP_NOZORDER = 0x0004
         SWP_NOACTIVATE = 0x0010
         SWP_FRAMECHANGED = 0x0020
@@ -270,10 +344,12 @@ def _embed_hwnd_into_frame(
         user32.SetWindowLongW(int(child_hwnd), GWL_STYLE, style)
 
         ex_style = user32.GetWindowLongW(int(child_hwnd), GWL_EXSTYLE)
+        has_direct_comp = bool(ex_style & WS_EX_NOREDIRECTIONBITMAP)
         ex_style = (ex_style & ~(WS_EX_APPWINDOW | WS_EX_NOACTIVATE)) | WS_EX_TOOLWINDOW
         user32.SetWindowLongW(int(child_hwnd), GWL_EXSTYLE, ex_style)
 
         _set_window_owner(int(child_hwnd), resolved_owner)
+        _disable_window_rounded_corners(int(child_hwnd))
 
         rx, ry, w, h = _get_host_screen_rect(
             host_hwnd,
@@ -282,16 +358,39 @@ def _embed_hwnd_into_frame(
             screen_x=screen_x,
             screen_y=screen_y,
         )
-        # Clear any stale SetWindowRgn and place strictly inside google_host (y >= ry)
-        # so Chromium's DWM surface never overlaps Rasd's top toolbar (Calendar/Keep/Search).
-        try:
-            user32.SetWindowRgn(int(child_hwnd), 0, True)
-        except Exception:
-            pass
         swp_flags = SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW
         if not activate:
             swp_flags |= SWP_NOACTIVATE
-        user32.SetWindowPos(int(child_hwnd), 0, rx, ry, w, h, swp_flags)
+
+        # عند تعطيل DirectComposition (--disable-direct-composition --disable-gpu-compositing)
+        # يختفي WS_EX_NOREDIRECTIONBITMAP ويطبّق Windows 11 قص SetWindowRgn بدقة البكسل
+        # بصريًا وللنقر بالماوس، فيختفي شريط العنوان الأزرق (- □ ×) نهائيًا دون حجب شريط رصد.
+        clipped = False
+        if not has_direct_comp:
+            left_c, top_c, right_c, bot_c = _get_chrome_frame_insets(int(child_hwnd))
+            if top_c > 0:
+                user32.SetWindowPos(
+                    int(child_hwnd),
+                    0,
+                    rx - left_c,
+                    ry - top_c,
+                    w + left_c + right_c,
+                    h + top_c + bot_c,
+                    swp_flags,
+                )
+                clipped = _apply_chrome_clip_region(
+                    int(child_hwnd),
+                    w,
+                    h,
+                    top_c,
+                    left_crop=left_c,
+                )
+        if not clipped:
+            try:
+                user32.SetWindowRgn(int(child_hwnd), 0, True)
+            except Exception:
+                pass
+            user32.SetWindowPos(int(child_hwnd), 0, rx, ry, w, h, swp_flags)
         if activate:
             _focus_google_hub_window(child_hwnd)
         return True
@@ -541,6 +640,10 @@ class GoogleHubMixin:
                 str(browser),
                 f'--user-data-dir={profile_dir}',
                 '--new-window',
+                '--no-first-run',
+                '--disable-background-mode',
+                '--disable-direct-composition',
+                '--disable-gpu-compositing',
                 f'--app={url}',
                 f'--window-size={init_w},{init_h}',
             ]
@@ -581,6 +684,10 @@ class GoogleHubMixin:
                 hwnds[tab_key] = int(new_hwnd)
                 host.update_idletasks()
                 self._sync_active_google_hub_window(activate=True)
+                try:
+                    self.after(280, lambda: self._sync_active_google_hub_window(activate=False))
+                except Exception:
+                    pass
                 if lbl and lbl.winfo_exists():
                     lbl.configure(text='')
 

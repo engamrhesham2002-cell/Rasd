@@ -348,6 +348,8 @@ class SlimScrollbar(tk.Canvas):
             l = max(f, min(1.0, float(last)))
         except (TypeError, ValueError):
             return
+        if f == self._first and l == self._last:
+            return
         self._first = f
         self._last = l
         self._redraw()
@@ -486,6 +488,7 @@ class MillerColumn(tk.Frame):
     """A single vertical directory column inside the Miller Columns Viewport."""
 
     ROW_HEIGHT = 28
+    FOLDER_PEEK_DELAY_MS = 280
 
     def __init__(
         self,
@@ -521,8 +524,13 @@ class MillerColumn(tk.Frame):
         self.sort_desc: bool = False
         self.folders_first: bool = True
 
-        # Row widget pool (rendered inside a scrollable Canvas for smooth scrolling & click fidelity)
+        # Row widget pool (reused in-place via .configure() for zero-flicker folder swaps)
         self._row_widgets: List[Tuple[tk.Frame, tk.Label, tk.Label, tk.Label]] = []
+        self._active_row_count: int = 0
+        self._row_pool_created: int = 0
+        self._empty_frame: Optional[tk.Frame] = None
+        self._empty_label: Optional[tk.Label] = None
+        self._empty_visible: bool = False
         self._peek_after_id: Optional[str] = None
         self._reveal_btn: Optional[tk.Button] = None
 
@@ -710,11 +718,17 @@ class MillerColumn(tk.Frame):
     ) -> None:
         self.dir_path = Path(dir_path)
         self.filter_text = ''
+        self._hovered_index = None
         if self.filter_open:
             self.close_filter_bar(refocus=False)
         self.selected_index = None
         self.selected_path = None
         self.load_entries(entries, preserve_selection=preserve_selection, is_peek=is_peek)
+        try:
+            self.canvas.yview_moveto(0.0)
+            self.vbar.set(*self.canvas.yview())
+        except tk.TclError:
+            pass
 
     def _apply_filter_and_sort(self, preserve_selection: Optional[Path] = None) -> None:
         q = self.filter_text.strip().lower()
@@ -766,21 +780,13 @@ class MillerColumn(tk.Frame):
         shown = len(self._visible_entries)
         self.count_label.configure(text=f'{shown}/{total}' if self.filter_text.strip() else str(total))
 
-    def _rebuild_rows(self) -> None:
-        for frame, _, _, _ in self._row_widgets:
-            try:
-                frame.destroy()
-            except tk.TclError:
-                pass
-        self._row_widgets.clear()
-
-        pal = self.owner._palette
-        if not self._visible_entries:
+    def _ensure_empty_widget(self) -> Tuple[tk.Frame, tk.Label]:
+        if self._empty_frame is None or self._empty_label is None:
+            pal = self.owner._palette
             empty_frame = tk.Frame(self.rows_frame, bg=pal['BG_PANEL'], height=36)
-            empty_frame.pack(fill='x', expand=True)
             empty_lbl = tk.Label(
                 empty_frame,
-                text='No matches' if self.filter_text.strip() else 'Empty folder',
+                text='Empty folder',
                 bg=pal['BG_PANEL'],
                 fg=pal['FG_MUTED'],
                 font=(_term_font(), 9, 'italic'),
@@ -788,128 +794,231 @@ class MillerColumn(tk.Frame):
                 pady=12,
             )
             empty_lbl.pack(fill='x')
+            empty_frame.bind('<Button-1>', self._on_blank_click)
             empty_lbl.bind('<Button-1>', self._on_blank_click)
-            self._row_widgets.append((empty_frame, empty_lbl, empty_lbl, empty_lbl))
-            return
+            self._empty_frame = empty_frame
+            self._empty_label = empty_lbl
+        return self._empty_frame, self._empty_label
 
-        for idx, entry in enumerate(self._visible_entries):
-            row = tk.Frame(self.rows_frame, bg=pal['BG_PANEL'], height=self.ROW_HEIGHT, cursor='hand2')
-            row.pack(fill='x')
-            row.pack_propagate(False)
+    def _create_pooled_row(self, idx: int) -> Tuple[tk.Frame, tk.Label, tk.Label, tk.Label]:
+        pal = self.owner._palette
+        row = tk.Frame(self.rows_frame, bg=pal['BG_PANEL'], height=self.ROW_HEIGHT, cursor='hand2')
+        row.pack_propagate(False)
 
-            icon_lbl = tk.Label(
-                row,
-                text=entry.display_icon,
-                bg=pal['BG_PANEL'],
-                fg=pal['ACCENT_AMBER'] if entry.is_dir else pal['ACCENT_CYAN'],
-                font=(_term_font(), 9),
-                width=2,
-                anchor='center',
-            )
-            icon_lbl.pack(side='left', padx=(6, 2))
+        icon_lbl = tk.Label(
+            row,
+            text='',
+            bg=pal['BG_PANEL'],
+            fg=pal['ACCENT_CYAN'],
+            font=(_term_font(), 9),
+            width=2,
+            anchor='center',
+        )
+        icon_lbl.pack(side='left', padx=(6, 2))
 
-            name_text = entry.name + (' ★' if entry.is_favorite else '')
-            name_lbl = tk.Label(
-                row,
-                text=name_text,
-                bg=pal['BG_PANEL'],
-                fg=pal['FG_PRIMARY'],
-                font=(_term_font(), 9),
-                anchor='w',
-            )
-            name_lbl.pack(side='left', fill='x', expand=True, padx=(0, 4))
+        name_lbl = tk.Label(
+            row,
+            text='',
+            bg=pal['BG_PANEL'],
+            fg=pal['FG_PRIMARY'],
+            font=(_term_font(), 9),
+            anchor='w',
+        )
+        name_lbl.pack(side='left', fill='x', expand=True, padx=(0, 4))
 
-            chev_text = '›' if entry.is_dir else (entry.badge or '')
-            chev_lbl = tk.Label(
-                row,
-                text=chev_text,
-                bg=pal['BG_PANEL'],
-                fg=pal['ACCENT_CYAN'] if (not entry.is_dir and entry.badge) else pal['FG_MUTED'],
-                font=(_term_font(), 10, 'bold') if entry.is_dir else (_mono_font(), 8),
-                padx=6,
-            )
-            chev_lbl.pack(side='right')
+        chev_lbl = tk.Label(
+            row,
+            text='',
+            bg=pal['BG_PANEL'],
+            fg=pal['FG_MUTED'],
+            font=(_term_font(), 10, 'bold'),
+            padx=6,
+        )
+        chev_lbl.pack(side='right')
 
-            extra_lbls = []
-            if entry.is_dir and entry.badge:
-                badge_lbl = tk.Label(
-                    row,
-                    text=entry.badge,
-                    bg=pal['BG_PANEL'],
-                    fg=pal['ACCENT_CYAN'],
-                    font=(_mono_font(), 8),
-                    padx=2,
-                )
-                badge_lbl.pack(side='right')
-                extra_lbls.append(badge_lbl)
-            if entry.tags:
-                tag_txt = f'#{entry.tags[0]}' if len(entry.tags) == 1 else f'#{entry.tags[0]} +{len(entry.tags) - 1}'
-                tag_lbl = tk.Label(
-                    row,
-                    text=tag_txt,
+        badge_lbl = tk.Label(
+            row,
+            text='',
+            bg=pal['BG_PANEL'],
+            fg=pal['ACCENT_CYAN'],
+            font=(_mono_font(), 8),
+            padx=2,
+        )
+        tag_lbl = tk.Label(
+            row,
+            text='',
+            bg=pal['BG_PANEL'],
+            fg=pal['FG_MUTED'],
+            font=(_mono_font(), 7),
+            padx=3,
+        )
+        row._badge_lbl = badge_lbl  # type: ignore[attr-defined]
+        row._tag_lbl = tag_lbl  # type: ignore[attr-defined]
+        row._badge_packed = False  # type: ignore[attr-defined]
+        row._tag_packed = False  # type: ignore[attr-defined]
+        row._extra_lbls = (badge_lbl, tag_lbl)  # type: ignore[attr-defined]
+
+        for w in (row, icon_lbl, name_lbl, chev_lbl, badge_lbl, tag_lbl):
+            w.bind('<Button-1>', lambda e, i=idx: self._on_row_click(i, e))
+            w.bind('<Double-Button-1>', lambda e, i=idx: self._on_row_double_click(i, e))
+            w.bind('<Button-3>', lambda e, i=idx: self._on_row_right_click(i, e))
+            w.bind('<Enter>', lambda e, i=idx: self._on_row_enter(i))
+            w.bind('<Leave>', lambda e, i=idx: self._on_row_leave(i))
+            w.bind('<MouseWheel>', self._on_mousewheel)
+
+        self._row_pool_created += 1
+        return (row, icon_lbl, name_lbl, chev_lbl)
+
+    def _rebuild_rows(self) -> None:
+        pal = self.owner._palette
+        prev_active = self._active_row_count
+
+        if not self._visible_entries:
+            # Hide any previously packed rows without destroying them
+            for idx in range(prev_active):
+                try:
+                    self._row_widgets[idx][0].pack_forget()
+                except tk.TclError:
+                    pass
+            self._active_row_count = 0
+            self._hovered_index = None
+
+            empty_frame, empty_lbl = self._ensure_empty_widget()
+            try:
+                empty_frame.configure(bg=pal['BG_PANEL'])
+                empty_lbl.configure(
+                    text='No matches' if self.filter_text.strip() else 'Empty folder',
                     bg=pal['BG_PANEL'],
                     fg=pal['FG_MUTED'],
-                    font=(_mono_font(), 7),
-                    padx=3,
                 )
-                tag_lbl.pack(side='right')
-                extra_lbls.append(tag_lbl)
-            row._extra_lbls = extra_lbls  # type: ignore[attr-defined]
+                if not self._empty_visible:
+                    empty_frame.pack(fill='x', expand=True)
+                    self._empty_visible = True
+            except tk.TclError:
+                pass
+            self._sync_scrollregion()
+            return
 
-            for w in (row, icon_lbl, name_lbl, chev_lbl, *extra_lbls):
-                w.bind('<Button-1>', lambda e, i=idx: self._on_row_click(i, e))
-                w.bind('<Double-Button-1>', lambda e, i=idx: self._on_row_double_click(i, e))
-                w.bind('<Button-3>', lambda e, i=idx: self._on_row_right_click(i, e))
-                w.bind('<Enter>', lambda e, i=idx: self._on_row_enter(i))
-                w.bind('<Leave>', lambda e, i=idx: self._on_row_leave(i))
-                w.bind('<MouseWheel>', self._on_mousewheel)
+        # Hide empty-folder placeholder if currently visible
+        if self._empty_visible and self._empty_frame is not None:
+            try:
+                self._empty_frame.pack_forget()
+            except tk.TclError:
+                pass
+            self._empty_visible = False
 
-            self._row_widgets.append((row, icon_lbl, name_lbl, chev_lbl))
+        needed = len(self._visible_entries)
+        if self._hovered_index is not None and self._hovered_index >= needed:
+            self._hovered_index = None
 
+        # Grow pool only if more rows are needed than ever allocated
+        while len(self._row_widgets) < needed:
+            self._row_widgets.append(self._create_pooled_row(len(self._row_widgets)))
+
+        dir_chev_font = (_term_font(), 10, 'bold')
+        file_chev_font = (_mono_font(), 8)
+
+        # Configure active pooled rows in-place (zero widget destroy/create flash!)
+        for idx, entry in enumerate(self._visible_entries):
+            row, icon_lbl, name_lbl, chev_lbl = self._row_widgets[idx]
+            name_text = entry.name + (' ★' if entry.is_favorite else '')
+            chev_text = '›' if entry.is_dir else (entry.badge or '')
+            chev_font = dir_chev_font if entry.is_dir else file_chev_font
+
+            try:
+                icon_lbl.configure(text=entry.display_icon)
+                name_lbl.configure(text=name_text)
+                chev_lbl.configure(text=chev_text, font=chev_font)
+
+                badge_lbl = getattr(row, '_badge_lbl', None)
+                if badge_lbl is not None:
+                    if entry.is_dir and entry.badge:
+                        badge_lbl.configure(text=entry.badge)
+                        if not getattr(row, '_badge_packed', False):
+                            badge_lbl.pack(side='right')
+                            row._badge_packed = True  # type: ignore[attr-defined]
+                    elif getattr(row, '_badge_packed', False):
+                        badge_lbl.pack_forget()
+                        row._badge_packed = False  # type: ignore[attr-defined]
+
+                tag_lbl = getattr(row, '_tag_lbl', None)
+                if tag_lbl is not None:
+                    if entry.tags:
+                        tag_txt = (
+                            f'#{entry.tags[0]}'
+                            if len(entry.tags) == 1
+                            else f'#{entry.tags[0]} +{len(entry.tags) - 1}'
+                        )
+                        tag_lbl.configure(text=tag_txt)
+                        if not getattr(row, '_tag_packed', False):
+                            tag_lbl.pack(side='right')
+                            row._tag_packed = True  # type: ignore[attr-defined]
+                    elif getattr(row, '_tag_packed', False):
+                        tag_lbl.pack_forget()
+                        row._tag_packed = False  # type: ignore[attr-defined]
+
+                if idx >= prev_active:
+                    row.pack(fill='x')
+            except tk.TclError:
+                pass
+
+        # Pack-forget excess pooled rows beyond needed count
+        for idx in range(needed, prev_active):
+            try:
+                self._row_widgets[idx][0].pack_forget()
+            except tk.TclError:
+                pass
+
+        self._active_row_count = needed
         self.refresh_row_styles()
         self._sync_scrollregion()
 
+    def _style_single_row(self, idx: int, fade_ratio: float = 1.0) -> None:
+        if not (0 <= idx < self._active_row_count and idx < len(self._visible_entries)):
+            return
+        pal = self.owner._palette
+        row, icon_lbl, name_lbl, chev_lbl = self._row_widgets[idx]
+        entry = self._visible_entries[idx]
+        is_sel = (idx == self.selected_index) or (idx in self.selected_indices)
+        is_hov = (idx == self._hovered_index)
+
+        if is_sel:
+            bg = pal['BG_SELECTED'] if self.is_focused_col else _mix_color(pal['BG_PANEL'], pal['BG_SELECTED'], 0.6)
+            fg = pal['ACCENT_MATRIX'] if self.is_focused_col else pal['FG_PRIMARY']
+            chev_fg = pal['ACCENT_MATRIX'] if self.is_focused_col else (pal['ACCENT_CYAN'] if (not entry.is_dir and entry.badge) else pal['FG_MUTED'])
+        elif is_hov:
+            bg = pal['BG_HOVER']
+            fg = pal['FG_PRIMARY']
+            chev_fg = pal['ACCENT_CYAN'] if (not entry.is_dir and entry.badge) else pal['FG_PRIMARY']
+        else:
+            bg = pal['BG_PANEL'] if idx % 2 == 0 else pal['BG_ALT_ROW']
+            fg = pal['FG_PRIMARY']
+            chev_fg = pal['ACCENT_CYAN'] if (not entry.is_dir and entry.badge) else pal['FG_MUTED']
+
+        if fade_ratio < 0.99:
+            fg = _mix_color(bg, fg, fade_ratio)
+            chev_fg = _mix_color(bg, chev_fg, fade_ratio)
+
+        icon_fg = pal['ACCENT_AMBER'] if entry.is_dir else pal['ACCENT_CYAN']
+        if fade_ratio < 0.99:
+            icon_fg = _mix_color(bg, icon_fg, fade_ratio)
+
+        try:
+            row.configure(bg=bg)
+            icon_lbl.configure(bg=bg, fg=icon_fg)
+            name_lbl.configure(bg=bg, fg=fg)
+            chev_lbl.configure(bg=bg, fg=chev_fg)
+            if getattr(row, '_badge_packed', False):
+                row._badge_lbl.configure(bg=bg, fg=pal['ACCENT_CYAN'])  # type: ignore[attr-defined]
+            if getattr(row, '_tag_packed', False):
+                row._tag_lbl.configure(bg=bg, fg=pal['FG_MUTED'])  # type: ignore[attr-defined]
+        except tk.TclError:
+            pass
+
     def refresh_row_styles(self, fade_ratio: float = 1.0) -> None:
         pal = self.owner._palette
-        if not self._visible_entries:
-            return
-        for idx, (row, icon_lbl, name_lbl, chev_lbl) in enumerate(self._row_widgets):
-            if idx >= len(self._visible_entries):
-                break
-            entry = self._visible_entries[idx]
-            is_sel = (idx == self.selected_index) or (idx in self.selected_indices)
-            is_hov = (idx == self._hovered_index)
-
-            if is_sel:
-                bg = pal['BG_SELECTED'] if self.is_focused_col else _mix_color(pal['BG_PANEL'], pal['BG_SELECTED'], 0.6)
-                fg = pal['ACCENT_MATRIX'] if self.is_focused_col else pal['FG_PRIMARY']
-                chev_fg = pal['ACCENT_MATRIX'] if self.is_focused_col else (pal['ACCENT_CYAN'] if (not entry.is_dir and entry.badge) else pal['FG_MUTED'])
-            elif is_hov:
-                bg = pal['BG_HOVER']
-                fg = pal['FG_PRIMARY']
-                chev_fg = pal['ACCENT_CYAN'] if (not entry.is_dir and entry.badge) else pal['FG_PRIMARY']
-            else:
-                bg = pal['BG_PANEL'] if idx % 2 == 0 else pal['BG_ALT_ROW']
-                fg = pal['FG_PRIMARY']
-                chev_fg = pal['ACCENT_CYAN'] if (not entry.is_dir and entry.badge) else pal['FG_MUTED']
-
-            if fade_ratio < 0.99:
-                fg = _mix_color(bg, fg, fade_ratio)
-                chev_fg = _mix_color(bg, chev_fg, fade_ratio)
-
-            icon_fg = pal['ACCENT_AMBER'] if entry.is_dir else pal['ACCENT_CYAN']
-            if fade_ratio < 0.99:
-                icon_fg = _mix_color(bg, icon_fg, fade_ratio)
-
-            try:
-                row.configure(bg=bg)
-                icon_lbl.configure(bg=bg, fg=icon_fg)
-                name_lbl.configure(bg=bg, fg=fg)
-                chev_lbl.configure(bg=bg, fg=chev_fg)
-                for ex in getattr(row, '_extra_lbls', ()):
-                    ex.configure(bg=bg)
-            except tk.TclError:
-                pass
+        for idx in range(self._active_row_count):
+            self._style_single_row(idx, fade_ratio=fade_ratio)
 
         # Header accent reflects focused state
         try:
@@ -930,6 +1039,9 @@ class MillerColumn(tk.Frame):
             self.list_container.configure(bg=pal['BG_PANEL'])
             self.canvas.configure(bg=pal['BG_PANEL'])
             self.rows_frame.configure(bg=pal['BG_PANEL'])
+            if self._empty_frame is not None and self._empty_label is not None:
+                self._empty_frame.configure(bg=pal['BG_PANEL'])
+                self._empty_label.configure(bg=pal['BG_PANEL'], fg=pal['FG_MUTED'])
             self.filter_bar.configure(bg=pal['BG_VOID'])
             self.filter_entry.configure(bg=pal['BG_PANEL'], fg=pal['FG_PRIMARY'], insertbackground=pal['ACCENT_MATRIX'])
             self.filter_clear_btn.configure(bg=pal['BG_VOID'], fg=pal['FG_MUTED'])
@@ -1243,27 +1355,54 @@ class MillerColumn(tk.Frame):
     def _on_row_enter(self, idx: int) -> None:
         if self.is_closing:
             return
+        prev_hovered = self._hovered_index
+        if prev_hovered == idx:
+            # Pointer moved between child widgets inside the same row: keep peek alive
+            if self.owner.folder_peeking and self.owner._peek_active:
+                self.owner._cancel_peek_end_timer()
+            return
         self._hovered_index = idx
-        self.refresh_row_styles()
+        if prev_hovered is not None:
+            self._style_single_row(prev_hovered)
+        self._style_single_row(idx)
+
         if self.owner.folder_peeking and self.col_index == self.owner.focused_col:
             self._cancel_peek_timer()
             if 0 <= idx < len(self._visible_entries) and self._visible_entries[idx].is_dir:
                 entry = self._visible_entries[idx]
                 if entry.path != self.selected_path:
+                    self.owner._cancel_peek_end_timer()
                     try:
                         self._peek_after_id = self.after(
-                            220, lambda p=entry.path: self.owner._start_folder_peek(self.col_index, p)
+                            self.FOLDER_PEEK_DELAY_MS,
+                            lambda p=entry.path: self.owner._start_folder_peek(self.col_index, p),
                         )
                     except tk.TclError:
                         pass
+                elif self.owner._peek_active:
+                    self.owner._schedule_end_folder_peek()
+            elif self.owner._peek_active:
+                self.owner._schedule_end_folder_peek()
 
     def _on_row_leave(self, idx: int) -> None:
         if self.is_closing:
             return
+        # Ignore synthetic child-widget <Leave> when pointer is still inside this row frame
+        if 0 <= idx < self._active_row_count:
+            row = self._row_widgets[idx][0]
+            try:
+                rw, rh = row.winfo_width(), row.winfo_height()
+                if rw > 1 and rh > 1:
+                    px, py = row.winfo_pointerx(), row.winfo_pointery()
+                    rx, ry = row.winfo_rootx(), row.winfo_rooty()
+                    if rx <= px < rx + rw and ry <= py < ry + rh:
+                        return
+            except tk.TclError:
+                pass
         self._cancel_peek_timer()
         if self._hovered_index == idx:
             self._hovered_index = None
-            self.refresh_row_styles()
+            self._style_single_row(idx)
         if self.owner.folder_peeking:
             self.owner._schedule_end_folder_peek()
 
@@ -1340,6 +1479,7 @@ class MillerColumnsView(tk.Frame):
         self._preview_dismissed: bool = False
         self._last_previewed_file: Optional[Path] = None
         self._last_preview_size: Tuple[int, int] = (0, 0)
+        self._last_container_size: Tuple[int, int] = (0, 0)
         self._was_narrow_hidden: bool = False
         self._snapshot: Optional[LayoutSnapshot] = None
 
@@ -1577,6 +1717,8 @@ class MillerColumnsView(tk.Frame):
     def set_folder_peeking(self, enabled: bool) -> None:
         self.folder_peeking = bool(enabled)
         if not self.folder_peeking:
+            for col in self.columns:
+                col._cancel_peek_timer()
             self._end_folder_peek(restore=True)
 
     def set_reduced_motion(self, enabled: bool) -> None:
@@ -1595,9 +1737,11 @@ class MillerColumnsView(tk.Frame):
         if animate and not self.reduced_motion:
             self._animate_column_widths({i: w for i in range(len(self.columns))})
         else:
+            self._col_width_anims.clear()
             for c in self.columns:
                 c.current_width = w
-            self._recompute_layout(auto_scroll=False)
+            self._recompute_layout(auto_scroll=True)
+            self._sync_right_pane_content()
 
     def set_sidebar_width(self, width: int) -> None:
         self.sidebar_width = max(0, int(width))
@@ -1800,6 +1944,17 @@ class MillerColumnsView(tk.Frame):
                 self._select_row(col_idx, idx, from_user=False, auto_scroll=False, animate=animate)
                 return
 
+    def _cleanup_closing_columns(self) -> None:
+        """Immediately destroy any lingering closing-column animations so they never flash/overlap."""
+        if not self._closing_columns:
+            return
+        for item in self._closing_columns:
+            try:
+                item['widget'].destroy()
+            except tk.TclError:
+                pass
+        self._closing_columns.clear()
+
     def _select_row(
         self,
         col_idx: int,
@@ -1812,6 +1967,7 @@ class MillerColumnsView(tk.Frame):
         if not (0 <= col_idx < len(self.columns)):
             return
         self._end_folder_peek(restore=False)
+        self._cleanup_closing_columns()
         use_anim = (not self.reduced_motion) if animate is None else bool(animate and not self.reduced_motion)
 
         col = self.columns[col_idx]
@@ -1830,7 +1986,7 @@ class MillerColumnsView(tk.Frame):
             self._open_or_swap_child_column(col_idx, entry.path, animate=use_anim)
         else:
             # Focused File -> immediately close all deeper trailing columns first, then preview
-            self._close_columns_after(col_idx, animate=use_anim)
+            self._close_columns_after(col_idx, animate=False)
 
         self._update_focused_flags()
         self._recompute_layout(auto_scroll=auto_scroll)
@@ -1838,6 +1994,7 @@ class MillerColumnsView(tk.Frame):
         self._emit_selection_changed()
 
     def _open_or_swap_child_column(self, parent_idx: int, folder_path: Path, animate: bool = True) -> None:
+        self._cleanup_closing_columns()
         child_idx = parent_idx + 1
         entries = self._safe_list_dir(folder_path)
 
@@ -1849,7 +2006,7 @@ class MillerColumnsView(tk.Frame):
                 return
             # Close any deeper columns from the old branch (idx > child_idx)
             self._close_columns_after(child_idx, animate=animate)
-            # Swap child column IN PLACE
+            # Swap child column IN PLACE (reuses pooled row widgets -> zero flash)
             existing.set_directory(folder_path, entries, is_peek=False)
         else:
             # Open brand new trailing child column
@@ -1860,35 +2017,46 @@ class MillerColumnsView(tk.Frame):
     def _close_columns_after(self, keep_through_idx: int, animate: bool = True) -> None:
         if keep_through_idx >= len(self.columns) - 1:
             return
+        self._cleanup_closing_columns()
         to_close = self.columns[keep_through_idx + 1:]
         self.columns = self.columns[:keep_through_idx + 1]
 
         snap = self._snapshot
+        vp_left = snap.viewport_x if snap is not None else 0
+        vp_right = (snap.viewport_x + snap.viewport_width) if snap is not None else 0
         for offset, col in enumerate(to_close):
             col.is_closing = True
             col._cancel_peek_timer()
             if animate and not self.reduced_motion and snap is not None:
                 orig_idx = keep_through_idx + 1 + offset
-                start_x = snap.columns[orig_idx].screen_x if orig_idx < len(snap.columns) else snap.viewport_width
-                self._closing_columns.append({
-                    'widget': col,
-                    'start_x': start_x,
-                    'start_width': col.current_width,
-                    'start_time': time.monotonic(),
-                    'duration': COLUMN_ANIM_MS / 1000.0,
-                })
-                self._ensure_anim_loop()
-            else:
-                try:
-                    col.destroy()
-                except tk.TclError:
-                    pass
+                if orig_idx < len(snap.columns):
+                    start_x = snap.columns[orig_idx].screen_x
+                    is_visible = (start_x < vp_right) and (start_x + col.current_width > vp_left)
+                else:
+                    start_x = vp_right
+                    is_visible = False
+                if is_visible:
+                    self._closing_columns.append({
+                        'widget': col,
+                        'start_x': start_x,
+                        'start_width': col.current_width,
+                        'start_time': time.monotonic(),
+                        'duration': COLUMN_ANIM_MS / 1000.0,
+                    })
+                    self._ensure_anim_loop()
+                    continue
+            try:
+                col.destroy()
+            except tk.TclError:
+                pass
 
-    def _update_focused_flags(self) -> None:
+    def _update_focused_flags(self, force: bool = False) -> None:
         for i, col in enumerate(self.columns):
             col.col_index = i
-            col.is_focused_col = (i == self.focused_col)
-            col.refresh_row_styles()
+            new_focused = (i == self.focused_col)
+            if force or col.is_focused_col != new_focused:
+                col.is_focused_col = new_focused
+                col.refresh_row_styles()
 
     def _emit_selection_changed(self) -> None:
         if self.on_selection_changed is not None:
@@ -1983,15 +2151,19 @@ class MillerColumnsView(tk.Frame):
     # ------------------------------------------------------------------
     # Optional Hover Folder Peeking
     # ------------------------------------------------------------------
-    def _start_folder_peek(self, col_idx: int, folder_path: Path) -> None:
-        if not self.folder_peeking or col_idx != self.focused_col:
-            return
+    def _cancel_peek_end_timer(self) -> None:
         if self._peek_end_after is not None:
             try:
                 self.after_cancel(self._peek_end_after)
             except tk.TclError:
                 pass
             self._peek_end_after = None
+
+    def _start_folder_peek(self, col_idx: int, folder_path: Path) -> None:
+        if not self.folder_peeking or col_idx != self.focused_col:
+            return
+        self._cancel_peek_end_timer()
+        self._cleanup_closing_columns()
 
         if not self._peek_active:
             self._peek_saved_state = {
@@ -2016,23 +2188,14 @@ class MillerColumnsView(tk.Frame):
     def _schedule_end_folder_peek(self) -> None:
         if not self._peek_active:
             return
-        if self._peek_end_after is not None:
-            try:
-                self.after_cancel(self._peek_end_after)
-            except tk.TclError:
-                pass
+        self._cancel_peek_end_timer()
         try:
             self._peek_end_after = self.after(180, lambda: self._end_folder_peek(restore=True))
         except tk.TclError:
             pass
 
     def _end_folder_peek(self, restore: bool = True) -> None:
-        if self._peek_end_after is not None:
-            try:
-                self.after_cancel(self._peek_end_after)
-            except tk.TclError:
-                pass
-            self._peek_end_after = None
+        self._cancel_peek_end_timer()
         if not self._peek_active:
             return
         self._peek_active = False
@@ -2041,13 +2204,23 @@ class MillerColumnsView(tk.Frame):
         if not restore or saved is None:
             return
 
-        # Restore previous trailing columns cleanly
-        self._close_columns_after(self.focused_col, animate=False)
-        for offset, p in enumerate(saved['trailing_paths']):
-            idx = self.focused_col + 1 + offset
-            col = self._create_column(idx, p, width=self.default_column_width)
-            col.load_entries(self._safe_list_dir(p), preserve_selection=saved['trailing_sels'][offset])
-            self.columns.append(col)
+        # Restore previous trailing columns cleanly (reuse existing child column in-place when possible)
+        self._cleanup_closing_columns()
+        trailing_paths = saved['trailing_paths']
+        trailing_sels = saved['trailing_sels']
+        if not trailing_paths:
+            self._close_columns_after(self.focused_col, animate=False)
+        else:
+            for offset, p in enumerate(trailing_paths):
+                idx = self.focused_col + 1 + offset
+                entries = self._safe_list_dir(p)
+                if idx < len(self.columns):
+                    self.columns[idx].set_directory(p, entries, preserve_selection=trailing_sels[offset], is_peek=False)
+                else:
+                    col = self._create_column(idx, p, width=self.default_column_width)
+                    col.load_entries(entries, preserve_selection=trailing_sels[offset])
+                    self.columns.append(col)
+            self._close_columns_after(self.focused_col + len(trailing_paths), animate=False)
         self._update_focused_flags()
         self._recompute_layout(auto_scroll=False)
         self._sync_right_pane_content()
@@ -2432,9 +2605,9 @@ class MillerColumnsView(tk.Frame):
 
         # Case 1: Right Pane lent to child column -> hide preview cleanly (no placeholder)
         if snap.right_pane_lent_to_child or force_folder_lend:
-            self.preview_content_host.place_forget()
-            self.reserved_empty_frame.place_forget()
-            self.narrow_hint_frame.place_forget()
+            self._forget_if_placed(self.preview_content_host)
+            self._forget_if_placed(self.reserved_empty_frame)
+            self._forget_if_placed(self.narrow_hint_frame)
             if self._last_previewed_file is not None:
                 self._last_previewed_file = None
                 if self.on_hide_preview is not None:
@@ -2443,22 +2616,22 @@ class MillerColumnsView(tk.Frame):
 
         # Case 2: Narrow window (< 240px) -> show hint, pause media, hide preview content
         if snap.narrow_preview_hidden:
-            self.preview_content_host.place_forget()
-            self.reserved_empty_frame.place_forget()
+            self._forget_if_placed(self.preview_content_host)
+            self._forget_if_placed(self.reserved_empty_frame)
             if snap.right_pane_width > 0:
                 self.narrow_hint_label.configure(wraplength=max(60, snap.right_pane_width - 20))
-                self.narrow_hint_frame.place(x=0, y=0, relwidth=1.0, relheight=1.0)
+                self._place_if_changed(self.narrow_hint_frame, x=0, y=0, relwidth=1.0, relheight=1.0)
             else:
-                self.narrow_hint_frame.place_forget()
+                self._forget_if_placed(self.narrow_hint_frame)
             self._last_previewed_file = None
             return
 
         # Case 3: Active file preview
         entry = self.get_selected_entry()
         if snap.preview_content_visible and entry is not None and not entry.is_dir:
-            self.reserved_empty_frame.place_forget()
-            self.narrow_hint_frame.place_forget()
-            self.preview_content_host.place(x=0, y=0, relwidth=1.0, relheight=1.0)
+            self._forget_if_placed(self.reserved_empty_frame)
+            self._forget_if_placed(self.narrow_hint_frame)
+            self._place_if_changed(self.preview_content_host, x=0, y=0, relwidth=1.0, relheight=1.0)
             if self._last_previewed_file != entry.path:
                 self._last_previewed_file = entry.path
                 if self.on_preview_file is not None:
@@ -2466,22 +2639,32 @@ class MillerColumnsView(tk.Frame):
             return
 
         # Case 4: Dismissed preview or no file selected -> reserved empty slot
-        self.preview_content_host.place_forget()
-        self.narrow_hint_frame.place_forget()
+        self._forget_if_placed(self.preview_content_host)
+        self._forget_if_placed(self.narrow_hint_frame)
         if snap.right_pane_width > 0:
-            self.reserved_empty_frame.place(x=0, y=0, relwidth=1.0, relheight=1.0)
+            self._place_if_changed(self.reserved_empty_frame, x=0, y=0, relwidth=1.0, relheight=1.0)
         else:
-            self.reserved_empty_frame.place_forget()
+            self._forget_if_placed(self.reserved_empty_frame)
         if self._last_previewed_file is not None:
             self._last_previewed_file = None
             if self.on_hide_preview is not None:
                 self.on_hide_preview()
 
-    def _on_container_configure(self, _event=None) -> None:
+    def _on_container_configure(self, event=None) -> None:
         if not self.columns:
             return
-        # On window resize, ensure focused column stays 100% visible while Right Pane preserves its width
-        snap = self._recompute_layout(auto_scroll=True)
+        if event is not None:
+            w, h = int(event.width), int(event.height)
+        else:
+            w, h = self._container_width(), self._container_height()
+        if w <= 1 or h <= 1:
+            return
+        prev_w, prev_h = self._last_container_size
+        if (w, h) == (prev_w, prev_h):
+            return
+        self._last_container_size = (w, h)
+        # Only auto-scroll horizontally when container width actually changed
+        self._recompute_layout(auto_scroll=(w != prev_w))
         self._sync_right_pane_content()
 
     # ------------------------------------------------------------------
@@ -2656,6 +2839,13 @@ class MillerColumnsView(tk.Frame):
         self._ensure_anim_loop()
 
     def _animate_column_widths(self, targets: Dict[int, int]) -> None:
+        if self.reduced_motion:
+            for idx, target_w in targets.items():
+                if 0 <= idx < len(self.columns):
+                    self.columns[idx].current_width = int(target_w)
+            self._col_width_anims.clear()
+            self._recompute_layout(auto_scroll=False)
+            return
         now = time.monotonic()
         for idx, target_w in targets.items():
             if 0 <= idx < len(self.columns):
@@ -2668,6 +2858,8 @@ class MillerColumnsView(tk.Frame):
         self._ensure_anim_loop()
 
     def _start_open_anim(self, col_idx: int, slide_px: int = -18) -> None:
+        if self.reduced_motion:
+            return
         self._open_anims[col_idx] = {
             'start_offset': int(slide_px),
             'offset_x': int(slide_px),

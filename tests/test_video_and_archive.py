@@ -69,5 +69,335 @@ class VideoArchiveTrayTests(unittest.TestCase):
             self.assertEqual(extracted.read_text(encoding='utf-8'), 'tar content')
 
 
+class VideoPlayerLifecycleTests(unittest.TestCase):
+    def test_create_vlc_media_options(self):
+        calls = []
+
+        class _FakeDll:
+            def libvlc_media_new_path(self, inst, path_bytes):
+                calls.append(('new_path', inst, path_bytes))
+                return 12345
+
+            def libvlc_media_add_option(self, media, opt_bytes):
+                calls.append(('add_option', media, opt_bytes))
+
+        class _FakeVlc:
+            dll = _FakeDll()
+            instance = 999
+
+        with tempfile.TemporaryDirectory() as td:
+            mp4 = Path(td) / 'sample.mp4'
+            mp4.write_bytes(b'\x00')
+            m1 = vp._create_vlc_media(_FakeVlc(), mp4, start_time_ms=0)
+            self.assertEqual(m1, 12345)
+            opts1 = [c[2] for c in calls if c[0] == 'add_option']
+            self.assertIn(b':avcodec-hw=none', opts1)
+            self.assertFalse(any(o.startswith(b':start-time=') for o in opts1))
+
+            calls.clear()
+            m2 = vp._create_vlc_media(_FakeVlc(), mp4, start_time_ms=4250)
+            self.assertEqual(m2, 12345)
+            opts2 = [c[2] for c in calls if c[0] == 'add_option']
+            self.assertIn(b':avcodec-hw=none', opts2)
+            self.assertIn(b':start-time=4.250', opts2)
+
+    def test_embedded_and_fullscreen_rebind_waits_for_sized_hwnd_and_clean_stop(self):
+        import tkinter as tk
+        from unittest.mock import patch
+
+        events = []
+        created_players = []
+
+        class _FakeDll:
+            def libvlc_media_new_path(self, inst, path_bytes):
+                return 100
+
+            def libvlc_media_add_option(self, media, opt_bytes):
+                events.append(('opt', opt_bytes))
+
+            def libvlc_media_release(self, media):
+                pass
+
+            def libvlc_media_player_new(self, inst):
+                mp = len(created_players) + 1
+                created_players.append(mp)
+                events.append(('new_mp', mp))
+                return mp
+
+            def libvlc_media_player_set_media(self, mp, media):
+                pass
+
+            def libvlc_media_player_set_hwnd(self, mp, hwnd):
+                events.append(('set_hwnd', mp, hwnd.value))
+
+            def libvlc_video_set_mouse_input(self, mp, val):
+                events.append(('mouse_input', mp, val))
+
+            def libvlc_video_set_key_input(self, mp, val):
+                events.append(('key_input', mp, val))
+
+            def libvlc_audio_set_mute(self, mp, val):
+                pass
+
+            def libvlc_media_player_set_rate(self, mp, val):
+                pass
+
+            def libvlc_media_player_play(self, mp):
+                events.append(('play', mp))
+                return 0
+
+            def libvlc_media_player_stop(self, mp):
+                events.append(('stop', mp))
+
+            def libvlc_media_player_release(self, mp):
+                events.append(('release', mp))
+
+            def libvlc_media_player_is_playing(self, mp):
+                return 1
+
+            def libvlc_media_player_get_state(self, mp):
+                return 3
+
+            def libvlc_media_player_get_time(self, mp):
+                return 2500
+
+            def libvlc_media_player_get_length(self, mp):
+                return 10000
+
+            def libvlc_media_player_set_pause(self, mp, val):
+                events.append(('pause', mp, val))
+
+        class _FakeVlc:
+            dll = _FakeDll()
+            instance = 1
+
+        class _Harness(vp.VideoPlayerMixin, tk.Tk):
+            def __init__(self):
+                super().__init__()
+                self.geometry('640x400')
+                self.grid_rowconfigure(1, weight=1)
+                self.grid_columnconfigure(0, weight=1)
+                self.preview_image = tk.Label(self, text='')
+                self.preview_image.grid(row=1, column=0, sticky='nsew')
+                self.preview_meta = tk.Label(self, text='')
+                self.video_preview_active = False
+
+            def hide_excel_preview(self):
+                pass
+
+            def hide_word_preview(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as td:
+            mp4 = Path(td) / 'CAD 1.mp4'
+            mp4.write_bytes(b'\x00')
+            app = _Harness()
+            try:
+                with patch.object(vp, '_get_vlc', return_value=_FakeVlc()):
+                    app.show_video_preview(mp4, 'meta')
+                    for _ in range(30):
+                        app.update()
+                        if any(e[0] == 'play' and e[1] == 1 for e in events):
+                            break
+                        import time
+                        time.sleep(0.01)
+
+                    self.assertTrue(any(e == ('play', 1) for e in events))
+                    self.assertTrue(any(e == ('mouse_input', 1, 0) for e in events))
+                    self.assertTrue(any(e == ('key_input', 1, 0) for e in events))
+
+                    # Open fullscreen and verify mp 1 is stopped BEFORE mp 2 starts, and :start-time=2.500 is used
+                    app.open_video_fullscreen()
+                    for _ in range(40):
+                        app.update()
+                        if any(e[0] == 'play' and e[1] == 2 for e in events):
+                            break
+                        import time
+                        time.sleep(0.01)
+
+                    self.assertTrue(any(e == ('play', 2) for e in events), f'events={events}')
+                    stop1_idx = events.index(('stop', 1))
+                    play2_idx = events.index(('play', 2))
+                    self.assertLess(stop1_idx, play2_idx)
+                    self.assertIn(('opt', b':start-time=2.500'), events)
+
+                    # Exit fullscreen via Escape binding and verify clean rebind to mp 3
+                    fs = app._video_fullscreen_win
+                    self.assertIsNotNone(fs)
+                    fs.event_generate('<Escape>')
+                    for _ in range(40):
+                        app.update()
+                        if any(e[0] == 'play' and e[1] == 3 for e in events):
+                            break
+                        import time
+                        time.sleep(0.01)
+                    self.assertIsNone(app._video_fullscreen_win)
+                    self.assertTrue(any(e == ('play', 3) for e in events))
+
+                    # Hide preview cleanly stops mp 3
+                    app.hide_video_preview()
+                    for _ in range(30):
+                        app.update()
+                        if ('stop', 3) in events:
+                            break
+                        import time
+                        time.sleep(0.01)
+                    self.assertIn(('stop', 3), events)
+            finally:
+                try:
+                    app.destroy()
+                except Exception:
+                    pass
+
+    def test_transition_toggle_does_not_open_external_and_hide_show_waits_for_stop(self):
+        import time
+        import tkinter as tk
+        from unittest.mock import patch
+
+        events = []
+        created_players = []
+        stop_gate = {'block': False}
+
+        class _FakeDll:
+            def libvlc_media_new_path(self, inst, path_bytes):
+                return 100
+
+            def libvlc_media_add_option(self, media, opt_bytes):
+                events.append(('opt', opt_bytes))
+
+            def libvlc_media_release(self, media):
+                pass
+
+            def libvlc_media_player_new(self, inst):
+                mp = len(created_players) + 1
+                created_players.append(mp)
+                events.append(('new_mp', mp))
+                return mp
+
+            def libvlc_media_player_set_media(self, mp, media):
+                pass
+
+            def libvlc_media_player_set_hwnd(self, mp, hwnd):
+                events.append(('set_hwnd', mp, hwnd.value))
+
+            def libvlc_video_set_mouse_input(self, mp, val):
+                pass
+
+            def libvlc_video_set_key_input(self, mp, val):
+                pass
+
+            def libvlc_audio_set_mute(self, mp, val):
+                events.append(('mute', mp, val))
+
+            def libvlc_media_player_set_rate(self, mp, val):
+                pass
+
+            def libvlc_media_player_play(self, mp):
+                events.append(('play', mp))
+                return 0
+
+            def libvlc_media_player_stop(self, mp):
+                if stop_gate['block']:
+                    time.sleep(0.08)
+                events.append(('stop', mp))
+
+            def libvlc_media_player_release(self, mp):
+                events.append(('release', mp))
+
+            def libvlc_media_player_is_playing(self, mp):
+                return 0
+
+            def libvlc_media_player_get_state(self, mp):
+                return 6  # libvlc_Ended
+
+            def libvlc_media_player_get_time(self, mp):
+                return 2000
+
+            def libvlc_media_player_get_length(self, mp):
+                return 10000
+
+            def libvlc_media_player_set_pause(self, mp, val):
+                events.append(('pause', mp, val))
+
+        class _FakeVlc:
+            dll = _FakeDll()
+            instance = 1
+
+        class _Harness(vp.VideoPlayerMixin, tk.Tk):
+            def __init__(self):
+                super().__init__()
+                self.geometry('640x400')
+                self.grid_rowconfigure(1, weight=1)
+                self.grid_columnconfigure(0, weight=1)
+                self.preview_image = tk.Label(self, text='')
+                self.preview_image.grid(row=1, column=0, sticky='nsew')
+                self.preview_meta = tk.Label(self, text='')
+                self.video_preview_active = False
+
+            def hide_excel_preview(self):
+                pass
+
+            def hide_word_preview(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as td:
+            mp4_a = Path(td) / 'a.mp4'
+            mp4_b = Path(td) / 'b.mp4'
+            mp4_a.write_bytes(b'\x00')
+            mp4_b.write_bytes(b'\x00')
+            app = _Harness()
+            try:
+                with patch.object(vp, '_get_vlc', return_value=_FakeVlc()), \
+                     patch.object(vp.os, 'startfile', side_effect=AssertionError('os.startfile should not be called'), create=True):
+                    app.show_video_preview(mp4_a, 'meta')
+                    for _ in range(30):
+                        app.update()
+                        if ('play', 1) in events:
+                            break
+                        time.sleep(0.01)
+
+                    # Open fullscreen, then toggle play while _vlc_player is None during transition
+                    app.open_video_fullscreen()
+                    self.assertIsNone(app._vlc_player)
+                    app.toggle_video_play()  # Must NOT call os.startfile
+
+                    # Switching to mp4_b closes fullscreen window
+                    app.show_video_preview(mp4_b, 'meta2')
+                    self.assertIsNone(app._video_fullscreen_win)
+                    for _ in range(40):
+                        app.update()
+                        if ('play', 2) in events:
+                            break
+                        time.sleep(0.01)
+
+                    # Rapid hide -> show must wait for stop(2) before play(3)
+                    stop_gate['block'] = True
+                    app.hide_video_preview()
+                    app.show_video_preview(mp4_a, 'meta3')
+                    for _ in range(40):
+                        app.update()
+                        if ('play', 3) in events:
+                            break
+                        time.sleep(0.01)
+                    self.assertIn(('stop', 2), events)
+                    self.assertIn(('play', 3), events)
+                    self.assertLess(events.index(('stop', 2)), events.index(('play', 3)))
+
+                    # Seeking while Ended (state == 6) restarts at target timestamp
+                    app.video_seek_var.set(500.0)
+                    app._on_video_seek_release()
+                    for _ in range(40):
+                        app.update()
+                        if ('play', 4) in events:
+                            break
+                        time.sleep(0.01)
+                    self.assertIn(('opt', b':start-time=5.000'), events)
+            finally:
+                try:
+                    app.destroy()
+                except Exception:
+                    pass
+
+
 if __name__ == '__main__':
     unittest.main()

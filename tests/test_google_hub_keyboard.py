@@ -153,16 +153,16 @@ class TestGoogleHubKeyboardFix(unittest.TestCase):
 
         # Owned by top-level Rasd HWND
         self.assertEqual(fake_u32.owners[1001], 9001)
-        # Positioned at exact screen coordinates with top_crop offset, activated
+        # Positioned strictly inside google_host (y == 180, never overlapping toolbar above), activated
         self.assertEqual(len(fake_u32.set_window_pos_calls), 1)
         hwnd, _after, x, y, w, h, flags = fake_u32.set_window_pos_calls[0]
-        self.assertEqual((hwnd, x, y, w, h), (1001, 140, 146, 1000, 634))
+        self.assertEqual((hwnd, x, y, w, h), (1001, 140, 180, 1000, 600))
         self.assertFalse(flags & 0x0010)  # SWP_NOACTIVATE not set when activate=True
         self.assertEqual(fake_u32.foreground_calls, [1001])
 
-        # Region clips top 34px browser titlebar
-        self.assertEqual(fake_gdi.create_calls, [(0, 34, 1000, 634)])
-        self.assertEqual(fake_u32.set_window_rgn_calls, [(1001, 777, True)])
+        # Prior clip region cleared so Chromium DWM surface stays strictly inside google_host
+        self.assertEqual(fake_gdi.create_calls, [])
+        self.assertEqual(fake_u32.set_window_rgn_calls, [(1001, 0, True)])
         self.assertEqual(fake_gdi.deleted, [])
 
     def test_embed_detaches_legacy_ws_child_and_cleans_rgn_on_failure(self):
@@ -177,7 +177,7 @@ class TestGoogleHubKeyboardFix(unittest.TestCase):
         self.assertEqual(fake_u32.set_parent_calls, [(1001, 0)])
         self.assertEqual(fake_u32.foreground_calls, [])
         self.assertTrue(fake_u32.set_window_pos_calls[0][6] & 0x0010)  # SWP_NOACTIVATE set
-        self.assertEqual(fake_gdi.deleted, [888])
+        self.assertEqual(fake_u32.set_window_rgn_calls, [(1001, 0, True)])
 
     def test_hide_google_hub_windows_hides_without_setparent(self):
         app = _FakeHubHost()

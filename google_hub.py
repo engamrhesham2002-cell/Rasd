@@ -282,12 +282,16 @@ def _embed_hwnd_into_frame(
             screen_x=screen_x,
             screen_y=screen_y,
         )
-        top_crop = _get_chrome_titlebar_crop(child_hwnd)
+        # Clear any stale SetWindowRgn and place strictly inside google_host (y >= ry)
+        # so Chromium's DWM surface never overlaps Rasd's top toolbar (Calendar/Keep/Search).
+        try:
+            user32.SetWindowRgn(int(child_hwnd), 0, True)
+        except Exception:
+            pass
         swp_flags = SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW
         if not activate:
             swp_flags |= SWP_NOACTIVATE
-        user32.SetWindowPos(int(child_hwnd), 0, rx, ry - top_crop, w, h + top_crop, swp_flags)
-        _apply_chrome_clip_region(child_hwnd, w, h, top_crop)
+        user32.SetWindowPos(int(child_hwnd), 0, rx, ry, w, h, swp_flags)
         if activate:
             _focus_google_hub_window(child_hwnd)
         return True

@@ -268,6 +268,7 @@ class CadViewerMixin:
         _tbtn(tbar, '🖨 طباعة', lambda: _print_cad(), fg=ACCENT_MATRIX, bg=BG_HEADER, side='left')
         _tbtn(tbar, '📄 PDF', lambda: _export_pdf(), fg=ACCENT_AMBER, side='left')
         _tbtn(tbar, '🖼 PNG', lambda: _export_png(), fg=FG_PRIMARY, side='left')
+        _tbtn(tbar, '🔄 مسح الكاش وإعادة المعاينة', lambda: _rebuild_cad_cache(), fg=ACCENT_AMBER, side='left')
 
         # === جسم النافذة: Canvas + لوحة الطبقات الجانبية ===
         body = tk.Frame(win, bg=BG_VOID)
@@ -440,7 +441,7 @@ class CadViewerMixin:
                 (cw, ch),
                 Image.Transform.AFFINE,
                 (ratio, 0.0, tx, 0.0, ratio, ty),
-                resample=Image.Resampling.NEAREST,
+                resample=Image.Resampling.BILINEAR,
                 fillcolor=bg_rgb,
             )
             _apply_canvas_image(preview_im, offset_xy=(0, 0))
@@ -1367,6 +1368,29 @@ class CadViewerMixin:
                     load_q.put((tok, doc, fb_img, note, need_banner))
 
             threading.Thread(target=_worker, daemon=True).start()
+
+        def _rebuild_cad_cache():
+            if st['closed']:
+                return
+            if st.get('prep_proc') is not None:
+                try:
+                    ce._kill_process_tree(st['prep_proc'])
+                except Exception:
+                    pass
+                st['prep_proc'] = None
+            st['render_token'] += 1
+            st['render_pending'] = None
+            st['render_running'] = False
+            st['doc'] = None
+            st['fallback_img'] = None
+            st['rendered_img'] = None
+            st['rendered_key'] = None
+            st['has_fit_once'] = False
+            try:
+                ce.clear_cad_file_cache(p)
+            except Exception:
+                pass
+            _start_async_load()
 
         _set_tool('pan')
         win.after(25, _poll_load)

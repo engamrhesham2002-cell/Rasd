@@ -957,9 +957,9 @@ def compute_extents(primitives, texts=None, instances=None):
         core_span = max(10.0, max(q98_x - q02_x, q98_y - q02_y))
         raw_span = max(float(arr[:, 2].max() - arr[:, 0].min()), float(arr[:, 3].max() - arr[:, 1].min()))
 
-        # إذا كان هناك عنصر شاذ يبعد أكثر من 6 أضعاف حجم المشروع (مثل نقطة عند 0,0 لمشروع في إحداثيات UTM)
-        if raw_span > core_span * 6.0:
-            margin = core_span * 2.5
+        # إذا كان هناك عنصر شاذ يبعد أكثر من 3 أضعاف حجم المشروع (مثل نقطة عند 0,0 أو XREF بعيد في لوحات UTM)
+        if raw_span > core_span * 3.0:
+            margin = core_span * 0.6
             keep = (
                 (arr[:, 2] >= min(q02_x, med_x) - margin)
                 & (arr[:, 0] <= max(q98_x, med_x) + margin)
@@ -2192,9 +2192,56 @@ def render_cad_viewport(
             bdef = bdefs.get(bname)
             if bdef is None:
                 continue
-            use_items = (bdef.lod_items if (sp_px < lod_switch_px and bdef.lod_items) else bdef.items)
+            use_lod = bool(sp_px < lod_switch_px and bdef.lod_items)
+            use_items = bdef.lod_items if use_lod else bdef.items
             m00, m01, m10, m11, atx, aty = aff
-            for s_lyr, s_cm, s_rgb, s_arr, s_sol in use_items:
+
+            # قصّ سريع لكيانات البلوكات الضخمة في إحداثيات البلوك المحلية قبل الرسم (يمنع رسم ملايين العناصر خارج الشاشة)
+            iter_items = use_items
+            if len(use_items) > 32:
+                bb_attr = '_lod_bboxes' if use_lod else '_items_bboxes'
+                l_bbs = getattr(bdef, bb_attr, None)
+                if l_bbs is None or len(l_bbs) != len(use_items):
+                    l_bbs = np.empty((len(use_items), 4), dtype=np.float64)
+                    for bi, it in enumerate(use_items):
+                        sa = it[3]
+                        l_bbs[bi, 0] = float(sa[:, 0].min())
+                        l_bbs[bi, 1] = float(sa[:, 1].min())
+                        l_bbs[bi, 2] = float(sa[:, 0].max())
+                        l_bbs[bi, 3] = float(sa[:, 1].max())
+                    setattr(bdef, bb_attr, l_bbs)
+                det = m00 * m11 - m01 * m10
+                if abs(det) > 1e-18:
+                    inv_det = 1.0 / det
+                    # التحويل العكسي لزوايا الشاشة الأربع إلى الفضاء المحلي للبلوك
+                    dx0, dx1 = v_minx - atx, v_maxx - atx
+                    dy0, dy1 = v_miny - aty, v_maxy - aty
+                    lx0 = (dx0 * m11 - dy0 * m10) * inv_det
+                    ly0 = (-dx0 * m01 + dy0 * m00) * inv_det
+                    lx1 = (dx1 * m11 - dy0 * m10) * inv_det
+                    ly1 = (-dx1 * m01 + dy0 * m00) * inv_det
+                    lx2 = (dx0 * m11 - dy1 * m10) * inv_det
+                    ly2 = (-dx0 * m01 + dy1 * m00) * inv_det
+                    lx3 = (dx1 * m11 - dy1 * m10) * inv_det
+                    ly3 = (-dx1 * m01 + dy1 * m00) * inv_det
+                    l_minx = min(lx0, lx1, lx2, lx3)
+                    l_maxx = max(lx0, lx1, lx2, lx3)
+                    l_miny = min(ly0, ly1, ly2, ly3)
+                    l_maxy = max(ly0, ly1, ly2, ly3)
+                    sc_inst = max(math.hypot(m00, m01), math.hypot(m10, m11), 1e-9)
+                    min_local_span = (0.9 if fast_lod else 0.55) / (sc_inst * z)
+                    lmask = (
+                        (l_bbs[:, 2] >= l_minx) & (l_bbs[:, 0] <= l_maxx)
+                        & (l_bbs[:, 3] >= l_miny) & (l_bbs[:, 1] <= l_maxy)
+                        & (np.maximum(l_bbs[:, 2] - l_bbs[:, 0], l_bbs[:, 3] - l_bbs[:, 1]) >= min_local_span)
+                    )
+                    vis_sub_idx = np.nonzero(lmask)[0]
+                    if fast_lod and len(vis_sub_idx) > 25000:
+                        step = max(2, len(vis_sub_idx) // 25000)
+                        vis_sub_idx = vis_sub_idx[::step]
+                    iter_items = [use_items[si] for si in vis_sub_idx.tolist()]
+
+            for s_lyr, s_cm, s_rgb, s_arr, s_sol in iter_items:
                 eff_l = ins_lyr if s_lyr == '0' else s_lyr
                 if visible_layers is not None and eff_l not in visible_layers:
                     continue
@@ -2825,4 +2872,42 @@ def prune_cad_cache(max_dxf_mb=1200, max_geom_mb=800, max_png_mb=300, max_age_da
                     removed += 1
                 except OSError:
                     pass
+    return removed
+
+
+def clear_cad_file_cache(file_path):
+    """يمسح ملفات الكاش الخاصة بلوحة CAD محددة (DXF المحوّل، الهندسة .pkl، ومعاينة PNG) لإعادة بنائها من الصفر."""
+    p = Path(file_path)
+    removed = 0
+    cache_root = _preview_cache_root()
+    candidates = []
+    try:
+        dxf_c = _dxf_cache_path(p)
+        if dxf_c is not None:
+            candidates.append(dxf_c)
+            g_dxf = _geom_cache_path(dxf_c)
+            if g_dxf is not None:
+                candidates.append(g_dxf)
+    except Exception:
+        pass
+    try:
+        g_self = _geom_cache_path(p)
+        if g_self is not None:
+            candidates.append(g_self)
+    except Exception:
+        pass
+    try:
+        if p.exists() and cache_root.is_dir():
+            st = p.stat()
+            png_key = hashlib.sha1(f'{p.resolve()}|{st.st_mtime_ns}|{st.st_size}'.encode('utf-8')).hexdigest()
+            candidates.append(cache_root / f'{png_key}.png')
+    except Exception:
+        pass
+    for c in candidates:
+        try:
+            if c and c.is_file():
+                c.unlink(missing_ok=True)
+                removed += 1
+        except OSError:
+            pass
     return removed

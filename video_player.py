@@ -4,7 +4,6 @@ import hashlib
 import os
 import shutil
 import subprocess
-import tempfile
 import threading
 from pathlib import Path
 
@@ -15,6 +14,9 @@ VIDEO_EXTENSIONS = frozenset({
     '.mp4', '.mkv', '.avi', '.mov', '.wmv', '.webm', '.flv',
     '.m4v', '.3gp', '.ts', '.mpg', '.mpeg', '.ogv', '.mts', '.m2ts',
 })
+
+# Formats where FFmpeg's avformat demuxer avoids VLC 3.x native mp4 fragmented/DASH audio deadlocks
+_AVFORMAT_DEMUX_EXTS = frozenset({'.mp4', '.m4v', '.mov', '.3gp'})
 
 
 def is_video_file(path):
@@ -100,20 +102,32 @@ class _VlcLib:
             dll.libvlc_media_player_set_rate.argtypes = [c_vp, c_f]
             dll.libvlc_media_player_set_rate.restype = c_i
             dll.libvlc_audio_set_volume.argtypes = [c_vp, c_i]
+            dll.libvlc_audio_set_volume.restype = c_i
+            dll.libvlc_audio_get_volume.argtypes = [c_vp]
+            dll.libvlc_audio_get_volume.restype = c_i
             dll.libvlc_audio_set_mute.argtypes = [c_vp, c_i]
             dll.libvlc_audio_get_mute.argtypes = [c_vp]
             dll.libvlc_audio_get_mute.restype = c_i
+            dll.libvlc_audio_get_track_count.argtypes = [c_vp]
+            dll.libvlc_audio_get_track_count.restype = c_i
+            dll.libvlc_audio_get_track.argtypes = [c_vp]
+            dll.libvlc_audio_get_track.restype = c_i
+            dll.libvlc_audio_set_track.argtypes = [c_vp, c_i]
+            dll.libvlc_audio_set_track.restype = c_i
             dll.libvlc_video_set_mouse_input.argtypes = [c_vp, ctypes.c_uint]
             dll.libvlc_video_set_key_input.argtypes = [c_vp, ctypes.c_uint]
             dll.libvlc_media_player_release.argtypes = [c_vp]
 
-            args = (c_cp * 4)(
+            # Hardware decoding (D3D11VA) stays enabled for crisp, low-CPU playback;
+            # 600ms local file cache keeps large files smooth without stutter.
+            args = (c_cp * 5)(
                 b'--no-video-title-show',
                 b'--quiet',
-                b'--avcodec-hw=none',
                 b'--no-osd',
+                b'--file-caching=600',
+                b'--avcodec-threads=0',
             )
-            inst = dll.libvlc_new(4, args)
+            inst = dll.libvlc_new(5, args)
             if inst:
                 self.dll = dll
                 self.instance = inst
@@ -162,12 +176,16 @@ def extract_video_poster_cached(video_path):
 
 
 def _create_vlc_media(vlc, video_path, start_time_ms=0):
-    """Create a libvlc media with software decoding and optional clean start-time seek."""
-    media = vlc.dll.libvlc_media_new_path(vlc.instance, str(Path(video_path).resolve()).encode('utf-8'))
+    """Create a libvlc media with clean demuxing (avformat for MP4/DASH) and optional start-time."""
+    p = Path(video_path)
+    media = vlc.dll.libvlc_media_new_path(vlc.instance, str(p.resolve()).encode('utf-8'))
     if not media:
         return None
     try:
-        vlc.dll.libvlc_media_add_option(media, b':avcodec-hw=none')
+        # VLC 3.x's native mp4 demuxer deadlocks audio on fragmented/DASH MP4 files (e.g. YouTube/course recordings).
+        # Using FFmpeg's avformat demuxer fixes both missing audio and gray/corrupted seek frames.
+        if p.suffix.lower() in _AVFORMAT_DEMUX_EXTS:
+            vlc.dll.libvlc_media_add_option(media, b':demux=avformat')
         if start_time_ms and int(start_time_ms) > 50:
             sec = max(0.0, float(start_time_ms) / 1000.0)
             vlc.dll.libvlc_media_add_option(media, f':start-time={sec:.3f}'.encode('utf-8'))
@@ -177,13 +195,15 @@ def _create_vlc_media(vlc, video_path, start_time_ms=0):
 
 
 def _release_vlc_player_async(vlc, mp, on_done=None):
-    """Mute immediately and stop/release a libvlc media_player off the Tk UI thread."""
+    """Silence and stop/release a libvlc media_player off the Tk UI thread without poisoning WASAPI mute."""
     if not vlc or not mp:
         if on_done:
             on_done()
         return
     try:
-        vlc.dll.libvlc_audio_set_mute(mp, 1)
+        # Set volume to 0 rather than muting the shared WASAPI session, so subsequent players always start unmuted.
+        if hasattr(vlc.dll, 'libvlc_audio_set_volume'):
+            vlc.dll.libvlc_audio_set_volume(mp, 0)
     except Exception:
         pass
 
@@ -206,7 +226,152 @@ def _release_vlc_player_async(vlc, mp, on_done=None):
 
 
 class VideoPlayerMixin:
-    """مشغل فيديو مدمج داخل منطقة المعاينة الجانبية مع وضع ملء الشاشة الكامل."""
+    """مشغل فيديو مدمج خفيف وسهل الاستخدام داخل المعاينة الجانبية مع وضع ملء الشاشة الكامل."""
+
+    def _ensure_video_defaults(self):
+        if not hasattr(self, '_video_seeking'):
+            self._video_seeking = False
+        if not hasattr(self, '_video_rate'):
+            self._video_rate = 1.0
+        if not hasattr(self, '_video_muted'):
+            self._video_muted = False
+        if not hasattr(self, '_video_volume'):
+            self._video_volume = 100
+        if not hasattr(self, '_video_last_time_ms'):
+            self._video_last_time_ms = 0
+
+    def _apply_video_audio_state(self, mp=None):
+        """Apply current mute and volume state to the active libvlc media_player."""
+        self._ensure_video_defaults()
+        vlc = _get_vlc()
+        if mp is None:
+            mp = getattr(self, '_vlc_player', None)
+        if not vlc or not mp:
+            return
+        muted = bool(getattr(self, '_video_muted', False))
+        vol = max(0, min(100, int(getattr(self, '_video_volume', 100))))
+        try:
+            vlc.dll.libvlc_audio_set_mute(mp, 1 if muted else 0)
+        except Exception:
+            pass
+        try:
+            if hasattr(vlc.dll, 'libvlc_audio_set_volume'):
+                vlc.dll.libvlc_audio_set_volume(mp, vol)
+        except Exception:
+            pass
+        # Ensure an audio track is selected if available and currently disabled (-1)
+        try:
+            if not muted and hasattr(vlc.dll, 'libvlc_audio_get_track_count') and hasattr(vlc.dll, 'libvlc_audio_get_track'):
+                cnt = int(vlc.dll.libvlc_audio_get_track_count(mp) or 0)
+                if cnt > 1 and int(vlc.dll.libvlc_audio_get_track(mp)) == -1:
+                    vlc.dll.libvlc_audio_set_track(mp, 1)
+        except Exception:
+            pass
+
+    def _sync_volume_widgets(self):
+        self._ensure_video_defaults()
+        vol = max(0, min(100, int(self._video_volume)))
+        icon = '🔇' if (self._video_muted or vol == 0) else ('🔉' if vol < 50 else '🔊')
+        self._video_vol_updating = True
+        try:
+            if hasattr(self, 'video_vol_var'):
+                try:
+                    self.video_vol_var.set(vol)
+                except Exception:
+                    pass
+            if getattr(self, '_fs_vol_var', None) is not None:
+                try:
+                    self._fs_vol_var.set(vol)
+                except Exception:
+                    pass
+        finally:
+            self._video_vol_updating = False
+        if hasattr(self, 'video_mute_btn') and self.video_mute_btn.winfo_exists():
+            self.video_mute_btn.configure(text=icon)
+        if getattr(self, '_fs_mute_btn', None) and self._fs_mute_btn.winfo_exists():
+            self._fs_mute_btn.configure(text=icon)
+
+    def set_video_volume(self, value):
+        if getattr(self, '_video_vol_updating', False):
+            return
+        self._ensure_video_defaults()
+        try:
+            vol = max(0, min(100, int(round(float(value)))))
+        except Exception:
+            return
+        self._video_volume = vol
+        if vol > 0 and self._video_muted:
+            self._video_muted = False
+        self._apply_video_audio_state()
+        self._sync_volume_widgets()
+
+    def adjust_video_volume(self, delta):
+        self._ensure_video_defaults()
+        self.set_video_volume(int(self._video_volume) + int(delta))
+
+    def seek_video_relative(self, delta_ms):
+        """Skip forward/backward by delta_ms (e.g. -10000, +10000, -5000, +5000)."""
+        vlc = _get_vlc()
+        mp = getattr(self, '_vlc_player', None)
+        if not vlc or not mp:
+            return
+        try:
+            total = int(vlc.dll.libvlc_media_player_get_length(mp) or 0)
+            cur = int(vlc.dll.libvlc_media_player_get_time(mp) or 0)
+        except Exception:
+            return
+        if cur < 0:
+            cur = int(getattr(self, '_video_last_time_ms', 0) or 0)
+        target = max(0, cur + int(delta_ms))
+        if total > 0:
+            target = min(total - 200 if total > 500 else total, target)
+            self._seek_to_ratio(target / float(total))
+        else:
+            self._video_last_time_ms = target
+            try:
+                vlc.dll.libvlc_media_player_set_time(mp, target)
+            except Exception:
+                pass
+
+    def open_video_external(self):
+        p = getattr(self, '_video_current_path', None)
+        if not p or not Path(p).is_file():
+            return
+        vlc = _get_vlc()
+        mp = getattr(self, '_vlc_player', None)
+        if vlc and mp:
+            try:
+                if vlc.dll.libvlc_media_player_is_playing(mp):
+                    vlc.dll.libvlc_media_player_set_pause(mp, 1)
+                    self._video_paused = True
+                    if hasattr(self, 'video_play_btn') and self.video_play_btn.winfo_exists():
+                        self.video_play_btn.configure(text='▶')
+                    if getattr(self, '_fs_play_btn', None) and self._fs_play_btn.winfo_exists():
+                        self._fs_play_btn.configure(text='▶')
+            except Exception:
+                pass
+        try:
+            os.startfile(str(p))
+        except OSError:
+            pass
+
+    def _bind_video_keys(self, widget, is_fullscreen=False, exit_cb=None):
+        widget.bind('<space>', lambda _e: (self.toggle_video_play(), 'break')[1])
+        widget.bind('<Left>', lambda _e: (self.seek_video_relative(-5000), 'break')[1])
+        widget.bind('<Right>', lambda _e: (self.seek_video_relative(5000), 'break')[1])
+        widget.bind('<Up>', lambda _e: (self.adjust_video_volume(10), 'break')[1])
+        widget.bind('<Down>', lambda _e: (self.adjust_video_volume(-10), 'break')[1])
+        widget.bind('<m>', lambda _e: (self.toggle_video_mute(), 'break')[1])
+        widget.bind('<M>', lambda _e: (self.toggle_video_mute(), 'break')[1])
+        if is_fullscreen and exit_cb:
+            widget.bind('<Escape>', lambda _e: (exit_cb(), 'break')[1])
+            widget.bind('<F11>', lambda _e: (exit_cb(), 'break')[1])
+            widget.bind('<f>', lambda _e: (exit_cb(), 'break')[1])
+            widget.bind('<F>', lambda _e: (exit_cb(), 'break')[1])
+        else:
+            widget.bind('<F11>', lambda _e: (self.open_video_fullscreen(), 'break')[1])
+            widget.bind('<f>', lambda _e: (self.open_video_fullscreen(), 'break')[1])
+            widget.bind('<F>', lambda _e: (self.open_video_fullscreen(), 'break')[1])
 
     def _close_fullscreen_window(self):
         fs = getattr(self, '_video_fullscreen_win', None)
@@ -216,6 +381,7 @@ class VideoPlayerMixin:
         self._fs_time_lbl = None
         self._fs_mute_btn = None
         self._fs_speed_btn = None
+        self._fs_vol_var = None
         if fs:
             try:
                 if fs.winfo_exists():
@@ -312,6 +478,7 @@ class VideoPlayerMixin:
             self.preview_image.grid()
 
     def ensure_video_preview_widgets(self):
+        self._ensure_video_defaults()
         frame = getattr(self, 'video_preview_frame', None)
         if frame and frame.winfo_exists() and frame.master is self.preview_image.master:
             return frame
@@ -322,7 +489,7 @@ class VideoPlayerMixin:
         frame.grid_rowconfigure(1, weight=1)
         frame.grid_columnconfigure(0, weight=1)
 
-        # شريط علوي بعنوان الفيديو وزر ملء الشاشة
+        # شريط علوي بعنوان الفيديو وأزرار ملء الشاشة والفتح الخارجي
         top = tk.Frame(frame, bg=BG_HEADER)
         top.grid(row=0, column=0, sticky='ew')
         self.video_title_lbl = tk.Label(top, text='🎬 فيديو', bg=BG_HEADER, fg=ACCENT_CYAN,
@@ -334,23 +501,26 @@ class VideoPlayerMixin:
             bg=BG_SELECTED, fg=ACCENT_MATRIX, relief='solid', borderwidth=1,
             font=(TERM_FONT, 8, 'bold'), padx=8, pady=2, cursor='hand2', takefocus=0,
         )
-        self.video_fs_btn.pack(side='left', padx=6, pady=3)
+        self.video_fs_btn.pack(side='left', padx=(6, 2), pady=3)
+        self.video_ext_btn = tk.Button(
+            top, text='↗', command=self.open_video_external,
+            bg=BG_VOID, fg=FG_PRIMARY, relief='solid', borderwidth=1,
+            font=(MONO_FONT, 8, 'bold'), width=3, pady=2, cursor='hand2', takefocus=0,
+        )
+        self.video_ext_btn._rasd_no_translate = True
+        self.video_ext_btn.pack(side='left', padx=(2, 4), pady=3)
 
         # سطح عرض الفيديو
         self.video_surface = tk.Frame(frame, bg='#000000', cursor='hand2')
         self.video_surface.grid(row=1, column=0, sticky='nsew')
         self.video_surface.bind('<Double-Button-1>', lambda _e: self.open_video_fullscreen())
         self.video_surface.bind('<Button-1>', lambda _e: self.video_surface.focus_set())
-        self.video_surface.bind('<space>', lambda _e: (self.toggle_video_play(), 'break')[1])
-        frame.bind('<space>', lambda _e: (self.toggle_video_play(), 'break')[1])
+        self._bind_video_keys(self.video_surface, is_fullscreen=False)
+        self._bind_video_keys(frame, is_fullscreen=False)
 
-        # شريط التحكم السفلي (تشغيل/إيقاف + Seek + وقت + صوت + سرعة)
+        # شريط التحكم السفلي (تشغيل/إيقاف + تقديم/تأخير + Seek + وقت + سرعة + صوت)
         ctrl = tk.Frame(frame, bg=BG_PANEL, highlightbackground=BORDER_DIM, highlightthickness=1)
         ctrl.grid(row=2, column=0, sticky='ew')
-
-        self._video_seeking = False
-        self._video_rate = 1.0
-        self._video_muted = False
 
         self.video_play_btn = tk.Button(
             ctrl, text='⏸', command=self.toggle_video_play, bg=BG_VOID, fg=ACCENT_MATRIX,
@@ -358,28 +528,36 @@ class VideoPlayerMixin:
         )
         self.video_play_btn.pack(side='left', padx=(6, 2), pady=4)
 
-        self.video_stop_btn = tk.Button(
-            ctrl, text='⏹', command=self.stop_video_preview, bg=BG_VOID, fg=ACCENT_DANGER,
-            relief='solid', borderwidth=1, font=(MONO_FONT, 9, 'bold'), width=3, cursor='hand2', takefocus=0,
+        self.video_back_btn = tk.Button(
+            ctrl, text='⏪', command=lambda: self.seek_video_relative(-10000), bg=BG_VOID, fg=ACCENT_CYAN,
+            relief='solid', borderwidth=1, font=(MONO_FONT, 8, 'bold'), width=3, cursor='hand2', takefocus=0,
         )
-        self.video_stop_btn.pack(side='left', padx=2, pady=4)
+        self.video_back_btn._rasd_no_translate = True
+        self.video_back_btn.pack(side='left', padx=1, pady=4)
+
+        self.video_fwd_btn = tk.Button(
+            ctrl, text='⏩', command=lambda: self.seek_video_relative(10000), bg=BG_VOID, fg=ACCENT_CYAN,
+            relief='solid', borderwidth=1, font=(MONO_FONT, 8, 'bold'), width=3, cursor='hand2', takefocus=0,
+        )
+        self.video_fwd_btn._rasd_no_translate = True
+        self.video_fwd_btn.pack(side='left', padx=(1, 2), pady=4)
 
         self.video_seek_var = tk.DoubleVar(value=0.0)
         self.video_seek_scale = tk.Scale(
             ctrl, variable=self.video_seek_var, from_=0, to=1000, orient='horizontal',
             showvalue=False, bg=BG_PANEL, fg=ACCENT_CYAN, troughcolor=BG_VOID,
-            highlightthickness=0, sliderlength=12, bd=0, cursor='hand2',
+            highlightthickness=0, sliderlength=12, bd=0, cursor='hand2', takefocus=0,
         )
-        self.video_seek_scale.pack(side='left', fill='x', expand=True, padx=6, pady=2)
-        self.video_seek_scale.bind('<ButtonPress-1>', lambda _e: setattr(self, '_video_seeking', True))
+        self.video_seek_scale.pack(side='left', fill='x', expand=True, padx=4, pady=2)
+        self.video_seek_scale.bind('<ButtonPress-1>', self._on_seek_press)
         self.video_seek_scale.bind('<ButtonRelease-1>', self._on_video_seek_release)
 
         self.video_time_lbl = tk.Label(ctrl, text='00:00 / 00:00', bg=BG_PANEL, fg=FG_PRIMARY, font=(MONO_FONT, 8))
         self.video_time_lbl._rasd_no_translate = True
-        self.video_time_lbl.pack(side='left', padx=4)
+        self.video_time_lbl.pack(side='left', padx=3)
 
         self.video_speed_btn = tk.Button(
-            ctrl, text='1x', command=self.cycle_video_speed, bg=BG_VOID, fg=ACCENT_AMBER,
+            ctrl, text=f'{self._video_rate:g}x', command=self.cycle_video_speed, bg=BG_VOID, fg=ACCENT_AMBER,
             relief='solid', borderwidth=1, font=(MONO_FONT, 8, 'bold'), width=4, cursor='hand2', takefocus=0,
         )
         self.video_speed_btn._rasd_no_translate = True
@@ -389,11 +567,33 @@ class VideoPlayerMixin:
             ctrl, text='🔊', command=self.toggle_video_mute, bg=BG_VOID, fg=FG_PRIMARY,
             relief='solid', borderwidth=1, font=(TERM_FONT, 8), width=3, cursor='hand2', takefocus=0,
         )
-        self.video_mute_btn.pack(side='left', padx=(2, 6), pady=4)
+        self.video_mute_btn.pack(side='left', padx=(2, 1), pady=4)
+
+        self.video_vol_var = tk.IntVar(value=int(self._video_volume))
+        self.video_vol_scale = tk.Scale(
+            ctrl, variable=self.video_vol_var, from_=0, to=100, orient='horizontal',
+            showvalue=False, bg=BG_PANEL, fg=ACCENT_MATRIX, troughcolor=BG_VOID,
+            highlightthickness=0, sliderlength=10, length=58, bd=0, cursor='hand2', takefocus=0,
+            command=self.set_video_volume,
+        )
+        self.video_vol_scale.pack(side='left', padx=(1, 6), pady=2)
 
         frame.grid_remove()
         self.video_preview_frame = frame
+        self._sync_volume_widgets()
         return frame
+
+    def _on_seek_press(self, event):
+        self._video_seeking = True
+        try:
+            w = max(1, int(event.widget.winfo_width()))
+            ratio = max(0.0, min(1.0, float(event.x) / float(w)))
+            if event.widget is getattr(self, 'video_seek_scale', None):
+                self.video_seek_var.set(ratio * 1000.0)
+            elif getattr(self, '_fs_seek_var', None) is not None:
+                self._fs_seek_var.set(ratio * 1000.0)
+        except Exception:
+            pass
 
     def _seek_to_ratio(self, ratio):
         vlc = _get_vlc()
@@ -423,6 +623,7 @@ class VideoPlayerMixin:
                 self._start_vlc_on_widget(target_w, p, start_time_ms=target_ms, paused=False)
             return
         vlc.dll.libvlc_media_player_set_time(mp, target_ms)
+        self._apply_video_audio_state(mp)
 
     def _on_video_seek_release(self, _e=None):
         self._video_seeking = False
@@ -470,6 +671,7 @@ class VideoPlayerMixin:
             else:
                 vlc.dll.libvlc_media_player_play(mp)
             self._video_paused = False
+            self._apply_video_audio_state(mp)
             if hasattr(self, 'video_play_btn') and self.video_play_btn.winfo_exists():
                 self.video_play_btn.configure(text='⏸')
             if getattr(self, '_fs_play_btn', None) and self._fs_play_btn.winfo_exists():
@@ -495,16 +697,12 @@ class VideoPlayerMixin:
             self._fs_time_lbl.configure(text='00:00 / 00:00')
 
     def toggle_video_mute(self):
+        self._ensure_video_defaults()
         self._video_muted = not getattr(self, '_video_muted', False)
-        vlc = _get_vlc()
-        mp = getattr(self, '_vlc_player', None)
-        if vlc and mp:
-            vlc.dll.libvlc_audio_set_mute(mp, 1 if self._video_muted else 0)
-        icon = '🔇' if self._video_muted else '🔊'
-        if hasattr(self, 'video_mute_btn') and self.video_mute_btn.winfo_exists():
-            self.video_mute_btn.configure(text=icon)
-        if getattr(self, '_fs_mute_btn', None) and self._fs_mute_btn.winfo_exists():
-            self._fs_mute_btn.configure(text=icon)
+        if not self._video_muted and int(self._video_volume) == 0:
+            self._video_volume = 50
+        self._apply_video_audio_state()
+        self._sync_volume_widgets()
 
     def cycle_video_speed(self):
         rates = (1.0, 1.25, 1.5, 2.0, 0.5)
@@ -537,7 +735,13 @@ class VideoPlayerMixin:
             cur = int(vlc.dll.libvlc_media_player_get_time(mp) or 0)
             if cur >= 0:
                 self._video_last_time_ms = cur
-            playing = bool(vlc.dll.libvlc_media_player_is_playing(mp)) and not getattr(self, '_video_paused', False)
+            is_playing = bool(vlc.dll.libvlc_media_player_is_playing(mp))
+            playing = is_playing and not getattr(self, '_video_paused', False)
+            # Re-apply audio state once playback becomes active so libVLC 3.x WASAPI never starts muted
+            cur_gen = getattr(self, '_video_gen', 0)
+            if playing and getattr(self, '_video_audio_synced_gen', None) != cur_gen:
+                self._apply_video_audio_state(mp)
+                self._video_audio_synced_gen = cur_gen
             if total > 0 and not getattr(self, '_video_seeking', False):
                 val = max(0.0, min(1000.0, (max(0, cur) / total) * 1000.0))
                 self.video_seek_var.set(val)
@@ -559,6 +763,7 @@ class VideoPlayerMixin:
             self._video_poll_job = None
 
     def show_video_preview(self, path, meta):
+        self._ensure_video_defaults()
         p = Path(path)
         old_fs = self._close_fullscreen_window()
         if old_fs:
@@ -608,10 +813,11 @@ class VideoPlayerMixin:
                 self.video_surface, text=RLM + '▶ تشغيل الفيديو في مشغل النظام',
                 command=lambda fp=p: os.startfile(str(fp)),
                 bg=BG_SELECTED, fg=ACCENT_MATRIX, relief='solid', borderwidth=1,
-                font=(TERM_FONT, 10, 'bold'), padx=14, pady=8, cursor='hand2',
+                font=(TERM_FONT, 10, 'bold'), padx=14, pady=8, cursor='hand2', takefocus=0,
             ).place(relx=0.5, rely=0.84, anchor='center')
 
     def open_video_fullscreen(self):
+        self._ensure_video_defaults()
         p = getattr(self, '_video_current_path', None)
         if not p or not Path(p).is_file():
             return
@@ -642,21 +848,32 @@ class VideoPlayerMixin:
         bar = tk.Frame(fs, bg=BG_HEADER, highlightbackground=BORDER_DIM, highlightthickness=1)
         bar.grid(row=1, column=0, sticky='ew')
 
-        cur_playing = bool(vlc.dll.libvlc_media_player_is_playing(getattr(self, '_vlc_player', None))) and not getattr(self, '_video_paused', False)
+        cur_mp = getattr(self, '_vlc_player', None)
+        cur_playing = bool(cur_mp and vlc.dll.libvlc_media_player_is_playing(cur_mp)) and not getattr(self, '_video_paused', False)
         self._fs_play_btn = tk.Button(
             bar, text=('⏸' if cur_playing else '▶'), command=self.toggle_video_play, bg=BG_VOID, fg=ACCENT_MATRIX,
             relief='solid', borderwidth=1, font=(MONO_FONT, 10, 'bold'), width=4, cursor='hand2', takefocus=0,
         )
-        self._fs_play_btn.pack(side='left', padx=(10, 4), pady=6)
+        self._fs_play_btn.pack(side='left', padx=(10, 2), pady=6)
+
+        tk.Button(
+            bar, text='⏪ -10s', command=lambda: self.seek_video_relative(-10000), bg=BG_VOID, fg=ACCENT_CYAN,
+            relief='solid', borderwidth=1, font=(MONO_FONT, 9, 'bold'), padx=6, cursor='hand2', takefocus=0,
+        ).pack(side='left', padx=2, pady=6)
+
+        tk.Button(
+            bar, text='+10s ⏩', command=lambda: self.seek_video_relative(10000), bg=BG_VOID, fg=ACCENT_CYAN,
+            relief='solid', borderwidth=1, font=(MONO_FONT, 9, 'bold'), padx=6, cursor='hand2', takefocus=0,
+        ).pack(side='left', padx=(2, 4), pady=6)
 
         self._fs_seek_var = tk.DoubleVar(value=self.video_seek_var.get())
         fs_seek = tk.Scale(
             bar, variable=self._fs_seek_var, from_=0, to=1000, orient='horizontal',
             showvalue=False, bg=BG_HEADER, fg=ACCENT_CYAN, troughcolor=BG_VOID,
-            highlightthickness=0, sliderlength=14, bd=0, cursor='hand2',
+            highlightthickness=0, sliderlength=14, bd=0, cursor='hand2', takefocus=0,
         )
         fs_seek.pack(side='left', fill='x', expand=True, padx=8, pady=4)
-        fs_seek.bind('<ButtonPress-1>', lambda _e: setattr(self, '_video_seeking', True))
+        fs_seek.bind('<ButtonPress-1>', self._on_seek_press)
 
         def _fs_seek_rel(_e=None):
             self._video_seeking = False
@@ -677,11 +894,19 @@ class VideoPlayerMixin:
         self._fs_speed_btn.pack(side='left', padx=4, pady=6)
 
         self._fs_mute_btn = tk.Button(
-            bar, text=('🔇' if getattr(self, '_video_muted', False) else '🔊'),
-            command=self.toggle_video_mute, bg=BG_VOID, fg=FG_PRIMARY,
+            bar, text='🔊', command=self.toggle_video_mute, bg=BG_VOID, fg=FG_PRIMARY,
             relief='solid', borderwidth=1, font=(TERM_FONT, 9), width=4, cursor='hand2', takefocus=0,
         )
-        self._fs_mute_btn.pack(side='left', padx=4, pady=6)
+        self._fs_mute_btn.pack(side='left', padx=(4, 2), pady=6)
+
+        self._fs_vol_var = tk.IntVar(value=int(self._video_volume))
+        tk.Scale(
+            bar, variable=self._fs_vol_var, from_=0, to=100, orient='horizontal',
+            showvalue=False, bg=BG_HEADER, fg=ACCENT_MATRIX, troughcolor=BG_VOID,
+            highlightthickness=0, sliderlength=12, length=88, bd=0, cursor='hand2', takefocus=0,
+            command=self.set_video_volume,
+        ).pack(side='left', padx=(2, 6), pady=4)
+        self._sync_volume_widgets()
 
         exited = {'done': False}
 
@@ -695,6 +920,7 @@ class VideoPlayerMixin:
             self._fs_time_lbl = None
             self._fs_mute_btn = None
             self._fs_speed_btn = None
+            self._fs_vol_var = None
             try:
                 if fs.winfo_exists():
                     fs.withdraw()
@@ -714,14 +940,19 @@ class VideoPlayerMixin:
                 self._stop_vlc_playback(on_done=_destroy_after_stop)
 
         tk.Button(
-            bar, text=RLM + '✕ خروج من ملء الشاشة (Esc)', command=_exit_fs,
+            bar, text=RLM + '✕ خروج (Esc)', command=_exit_fs,
             bg=BG_SELECTED, fg=ACCENT_DANGER, relief='solid', borderwidth=1,
             font=(TERM_FONT, 9, 'bold'), padx=12, pady=4, cursor='hand2', takefocus=0,
-        ).pack(side='right', padx=10, pady=6)
+        ).pack(side='right', padx=(4, 10), pady=6)
 
-        fs.bind('<Escape>', lambda _e: (_exit_fs(), 'break')[1])
-        fs.bind('<F11>', lambda _e: (_exit_fs(), 'break')[1])
-        fs.bind('<space>', lambda _e: (self.toggle_video_play(), 'break')[1])
+        tk.Button(
+            bar, text='↗', command=self.open_video_external,
+            bg=BG_VOID, fg=FG_PRIMARY, relief='solid', borderwidth=1,
+            font=(MONO_FONT, 9, 'bold'), width=3, pady=4, cursor='hand2', takefocus=0,
+        ).pack(side='right', padx=2, pady=6)
+
+        self._bind_video_keys(fs, is_fullscreen=True, exit_cb=_exit_fs)
+        self._bind_video_keys(fs_surface, is_fullscreen=True, exit_cb=_exit_fs)
         fs_surface.bind('<Button-1>', lambda _e: fs.focus_set())
         fs_surface.bind('<Double-Button-1>', lambda _e: (_exit_fs(), 'break')[1])
         fs.protocol('WM_DELETE_WINDOW', _exit_fs)
@@ -739,6 +970,7 @@ class VideoPlayerMixin:
             return
         gen = getattr(self, '_video_gen', 0) + 1
         self._video_gen = gen
+        self._video_audio_synced_gen = None
         self._video_paused = bool(paused)
         old_mp = getattr(self, '_vlc_player', None)
         self._vlc_player = None
@@ -833,9 +1065,16 @@ class VideoPlayerMixin:
         except Exception:
             pass
         want_paused = bool(getattr(self, '_video_paused', paused))
-        # Mute temporarily while starting in paused mode to avoid an 80ms audio blip before pause takes effect
-        vlc.dll.libvlc_audio_set_mute(mp, 1 if (want_paused or getattr(self, '_video_muted', False)) else 0)
         vlc.dll.libvlc_media_player_set_rate(mp, float(getattr(self, '_video_rate', 1.0)))
+        if want_paused:
+            # Silence momentarily until pause takes effect, then restore user's mute/volume state.
+            try:
+                if hasattr(vlc.dll, 'libvlc_audio_set_volume'):
+                    vlc.dll.libvlc_audio_set_volume(mp, 0)
+            except Exception:
+                pass
+        else:
+            self._apply_video_audio_state(mp)
         vlc.dll.libvlc_media_player_play(mp)
 
         if want_paused:
@@ -845,10 +1084,7 @@ class VideoPlayerMixin:
                 if gen != getattr(self, '_video_gen', 0) or getattr(self, '_vlc_player', None) is not mp:
                     return
                 if not getattr(self, '_video_paused', False):
-                    try:
-                        vlc.dll.libvlc_audio_set_mute(mp, 1 if getattr(self, '_video_muted', False) else 0)
-                    except Exception:
-                        pass
+                    self._apply_video_audio_state(mp)
                     return
                 try:
                     state = int(vlc.dll.libvlc_media_player_get_state(mp))
@@ -857,9 +1093,9 @@ class VideoPlayerMixin:
                 if state == 3 or tries >= 25:  # libvlc_Playing
                     try:
                         vlc.dll.libvlc_media_player_set_pause(mp, 1)
-                        vlc.dll.libvlc_audio_set_mute(mp, 1 if getattr(self, '_video_muted', False) else 0)
                     except Exception:
                         pass
+                    self._apply_video_audio_state(mp)
                 else:
                     try:
                         self.after(40, lambda: _pause_once_playing(tries + 1))
@@ -872,6 +1108,27 @@ class VideoPlayerMixin:
                 pass
         else:
             self._video_paused = False
+
+            def _ensure_audio_once_playing(tries=0):
+                if gen != getattr(self, '_video_gen', 0) or getattr(self, '_vlc_player', None) is not mp:
+                    return
+                try:
+                    playing_now = bool(vlc.dll.libvlc_media_player_is_playing(mp)) or int(vlc.dll.libvlc_media_player_get_state(mp)) == 3
+                except Exception:
+                    playing_now = False
+                if playing_now or tries >= 20:
+                    self._apply_video_audio_state(mp)
+                    self._video_audio_synced_gen = gen
+                else:
+                    try:
+                        self.after(50, lambda: _ensure_audio_once_playing(tries + 1))
+                    except tk.TclError:
+                        pass
+
+            try:
+                self.after(80, _ensure_audio_once_playing)
+            except tk.TclError:
+                pass
 
     def _rebind_vlc_hwnd(self, target_widget, on_old_stopped=None):
         """Re-attach VLC playback to a new HWND cleanly at the current timestamp (avoids green/black screen)."""

@@ -91,15 +91,23 @@ class VideoPlayerLifecycleTests(unittest.TestCase):
             m1 = vp._create_vlc_media(_FakeVlc(), mp4, start_time_ms=0)
             self.assertEqual(m1, 12345)
             opts1 = [c[2] for c in calls if c[0] == 'add_option']
-            self.assertIn(b':avcodec-hw=none', opts1)
+            self.assertIn(b':demux=avformat', opts1)
+            self.assertNotIn(b':avcodec-hw=none', opts1)
             self.assertFalse(any(o.startswith(b':start-time=') for o in opts1))
 
             calls.clear()
             m2 = vp._create_vlc_media(_FakeVlc(), mp4, start_time_ms=4250)
             self.assertEqual(m2, 12345)
             opts2 = [c[2] for c in calls if c[0] == 'add_option']
-            self.assertIn(b':avcodec-hw=none', opts2)
+            self.assertIn(b':demux=avformat', opts2)
             self.assertIn(b':start-time=4.250', opts2)
+
+            calls.clear()
+            mkv = Path(td) / 'clip.mkv'
+            mkv.write_bytes(b'\x00')
+            vp._create_vlc_media(_FakeVlc(), mkv, start_time_ms=0)
+            opts3 = [c[2] for c in calls if c[0] == 'add_option']
+            self.assertNotIn(b':demux=avformat', opts3)
 
     def test_embedded_and_fullscreen_rebind_waits_for_sized_hwnd_and_clean_stop(self):
         import tkinter as tk
@@ -392,6 +400,164 @@ class VideoPlayerLifecycleTests(unittest.TestCase):
                             break
                         time.sleep(0.01)
                     self.assertIn(('opt', b':start-time=5.000'), events)
+            finally:
+                try:
+                    app.destroy()
+                except Exception:
+                    pass
+
+    def test_volume_skip_shortcuts_and_audio_resync(self):
+        import time
+        import tkinter as tk
+        from unittest.mock import patch
+
+        events = []
+
+        class _FakeDll:
+            def libvlc_media_new_path(self, inst, path_bytes):
+                return 100
+
+            def libvlc_media_add_option(self, media, opt_bytes):
+                pass
+
+            def libvlc_media_release(self, media):
+                pass
+
+            def libvlc_media_player_new(self, inst):
+                return 1
+
+            def libvlc_media_player_set_media(self, mp, media):
+                pass
+
+            def libvlc_media_player_set_hwnd(self, mp, hwnd):
+                pass
+
+            def libvlc_video_set_mouse_input(self, mp, val):
+                pass
+
+            def libvlc_video_set_key_input(self, mp, val):
+                pass
+
+            def libvlc_audio_set_mute(self, mp, val):
+                events.append(('mute', mp, val))
+
+            def libvlc_audio_set_volume(self, mp, val):
+                events.append(('vol', mp, val))
+
+            def libvlc_audio_get_volume(self, mp):
+                return 100
+
+            def libvlc_audio_get_track_count(self, mp):
+                return 2
+
+            def libvlc_audio_get_track(self, mp):
+                return 1
+
+            def libvlc_media_player_set_rate(self, mp, val):
+                events.append(('rate', mp, val))
+
+            def libvlc_media_player_play(self, mp):
+                events.append(('play', mp))
+                return 0
+
+            def libvlc_media_player_stop(self, mp):
+                events.append(('stop', mp))
+
+            def libvlc_media_player_release(self, mp):
+                pass
+
+            def libvlc_media_player_is_playing(self, mp):
+                return 1
+
+            def libvlc_media_player_get_state(self, mp):
+                return 3
+
+            def libvlc_media_player_get_time(self, mp):
+                return 30000
+
+            def libvlc_media_player_get_length(self, mp):
+                return 120000
+
+            def libvlc_media_player_set_time(self, mp, ms):
+                events.append(('set_time', mp, ms))
+
+            def libvlc_media_player_set_pause(self, mp, val):
+                events.append(('pause', mp, val))
+
+        class _FakeVlc:
+            dll = _FakeDll()
+            instance = 1
+
+        class _Harness(vp.VideoPlayerMixin, tk.Tk):
+            def __init__(self):
+                super().__init__()
+                self.geometry('720x420')
+                self.grid_rowconfigure(1, weight=1)
+                self.grid_columnconfigure(0, weight=1)
+                self.preview_image = tk.Label(self, text='')
+                self.preview_image.grid(row=1, column=0, sticky='nsew')
+                self.preview_meta = tk.Label(self, text='')
+                self.video_preview_active = False
+
+            def hide_excel_preview(self):
+                pass
+
+            def hide_word_preview(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as td:
+            mp4 = Path(td) / 'clip.mp4'
+            mp4.write_bytes(b'\x00')
+            app = _Harness()
+            try:
+                with patch.object(vp, '_get_vlc', return_value=_FakeVlc()):
+                    app.show_video_preview(mp4, 'meta')
+                    for _ in range(30):
+                        app.update()
+                        if ('play', 1) in events:
+                            break
+                        time.sleep(0.01)
+
+                    # Audio state is unmuted & volume=100
+                    self.assertIn(('mute', 1, 0), events)
+                    self.assertIn(('vol', 1, 100), events)
+
+                    # Buttons have takefocus=0
+                    for btn in (app.video_play_btn, app.video_back_btn, app.video_fwd_btn,
+                                app.video_speed_btn, app.video_mute_btn, app.video_fs_btn, app.video_ext_btn):
+                        self.assertEqual(str(btn.cget('takefocus')), '0')
+
+                    # Relative skip -10s / +10s
+                    app.seek_video_relative(-10000)
+                    self.assertIn(('set_time', 1, 20000), events)
+                    app.seek_video_relative(10000)
+                    self.assertIn(('set_time', 1, 40000), events)
+
+                    # Volume slider & keyboard volume adjust
+                    app.set_video_volume(65)
+                    self.assertEqual(app._video_volume, 65)
+                    self.assertEqual(app.video_vol_var.get(), 65)
+                    self.assertIn(('vol', 1, 65), events)
+
+                    app.adjust_video_volume(-15)
+                    self.assertEqual(app._video_volume, 50)
+                    self.assertIn(('vol', 1, 50), events)
+
+                    # Mute toggle
+                    app.toggle_video_mute()
+                    self.assertTrue(app._video_muted)
+                    self.assertEqual(app.video_mute_btn.cget('text'), '🔇')
+                    self.assertIn(('mute', 1, 1), events)
+                    app.toggle_video_mute()
+                    self.assertFalse(app._video_muted)
+                    self.assertIn(('mute', 1, 0), events)
+
+                    app.hide_video_preview()
+                    for _ in range(20):
+                        app.update()
+                        if ('stop', 1) in events:
+                            break
+                        time.sleep(0.01)
             finally:
                 try:
                     app.destroy()

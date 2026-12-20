@@ -1,0 +1,992 @@
+<!DOCTYPE html><html lang="ar" dir="rtl"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RASD (راصد) — شجرة الملفات المرتبطة</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#0B0F14',
+        'surface-container-low': '#0E131A',
+        'surface-container': '#111720',
+        'surface-container-high': '#161E29',
+        'surface-container-highest': '#1D2735',
+        'on-surface': '#EEF1F8',
+        'on-surface-variant': '#94A3B8',
+        'outline': '#1E293B',
+        'outline-variant': '#2B394D',
+        'primary': '#10B981',
+        'on-primary': '#002113',
+        'primary-container': '#003824',
+        'on-primary-container': '#6FFBBE',
+        'secondary': '#06B6D4',
+        'on-secondary': '#001F26',
+        'secondary-container': '#003640',
+        'on-secondary-container': '#ACEDFF',
+        'error': '#FF5449',
+        'on-error': '#410002',
+        'warning': '#F59E0B',
+        'on-warning': '#1F1400',
+        'success': '#10B981',
+        'on-success': '#002113',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'headline': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'title': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'body': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'label': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['28px', { lineHeight: '36px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '30px', letterSpacing: '-0.1px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .omarchy-grid-bg {
+      background-image:
+        linear-gradient(to right, rgba(30, 41, 59, 0.25) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(30, 41, 59, 0.25) 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+    .tree-dot-grid {
+      background-image: radial-gradient(rgba(148, 163, 184, 0.18) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary-container selection:text-on-primary-container">
+
+  <div class="min-h-[1024px] flex flex-col bg-surface omarchy-grid-bg p-gutter-md gap-gutter-md overflow-x-hidden" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- ===================================================================== -->
+    <!-- 1. OMARCHY / HYPRLAND TOP APP SHELL                                   -->
+    <!-- ===================================================================== -->
+    <header class="sticky top-0 z-30 rounded-md bg-surface-container border border-outline overflow-hidden">
+      <div class="flex items-center justify-between px-gutter-lg py-gutter-sm gap-gutter-md flex-wrap">
+        <div class="flex items-center gap-gutter-md flex-wrap">
+          <div class="flex items-center gap-gutter-sm px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-low border border-outline" dir="ltr">
+            <svg viewBox="0 0 260 72" class="w-14 h-4 shrink-0" role="img" aria-label="RASD">
+              <path d="M8 8 H48 V20 H56 V36 H48 V42 H56 V64 H42 V44 H22 V64 H8 Z M22 20 V32 H42 V20 Z" fill="#06B6D4"></path>
+              <path d="M72 16 H80 V8 H108 V16 H116 V64 H102 V44 H86 V64 H72 Z M86 20 V32 H102 V20 Z" fill="#10B981"></path>
+              <path d="M132 16 H140 V8 H176 V20 H146 V30 H172 V38 H180 V56 H172 V64 H132 V52 H164 V42 H138 V34 H132 Z" fill="#06B6D4"></path>
+              <path d="M196 8 H236 V16 H244 V56 H236 V64 H196 Z M210 20 V52 H230 V20 Z" fill="#10B981"></path>
+            </svg>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary">SYSTEM://RELATED_TREE</span>
+          </div>
+
+          <!-- Omarchy Workspaces Switcher (1..5) -->
+          <div id="omarchy-workspaces" role="group" aria-label="مساحات العمل" class="flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-low border border-outline" dir="ltr">
+            <span class="material-symbols-outlined text-label-lg text-secondary mr-1" aria-hidden="true">view_quilt</span>
+            <button type="button" data-ws="1" class="ws-btn px-2 py-0.5 rounded-sm bg-primary text-on-primary font-mono text-mono-sm transition-colors duration-state-change cursor-pointer">1</button>
+            <button type="button" data-ws="2" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-mono text-mono-sm transition-colors duration-state-change cursor-pointer">2</button>
+            <button type="button" data-ws="3" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-mono text-mono-sm transition-colors duration-state-change cursor-pointer">3</button>
+            <button type="button" data-ws="4" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-mono text-mono-sm transition-colors duration-state-change cursor-pointer">4</button>
+            <button type="button" data-ws="5" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-mono text-mono-sm transition-colors duration-state-change cursor-pointer">5</button>
+          </div>
+
+          <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm bg-surface-container-low border border-outline text-on-surface hover:bg-surface-container-high hover:border-secondary font-label text-label-md transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">arrow_forward</span>
+            <span data-design-text-token="label-md">العودة للمستكشف</span>
+          </button>
+
+          <span data-design-text-token="mono-sm" dir="ltr" class="hidden xl:inline font-mono text-mono-sm text-on-surface-variant px-gutter-sm py-0.5 rounded-sm bg-surface border border-outline">Palm_Tower // 02_Structural</span>
+        </div>
+
+        <div class="flex items-center gap-gutter-sm">
+          <span data-design-text-token="mono-sm" dir="ltr" class="hidden lg:inline font-mono text-mono-sm text-on-surface-variant">SYS // ENG. Amr Hesham</span>
+          <span data-design-text-token="mono-sm" dir="ltr" class="hidden md:inline-flex items-center px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-low border border-outline font-mono text-mono-sm text-on-surface-variant">Win+Space</span>
+          <div class="flex items-center gap-gutter-xs" dir="ltr">
+            <button type="button" aria-label="Minimize window" class="w-7 h-7 rounded-sm bg-surface-container-high border border-outline text-on-surface-variant hover:text-on-surface flex items-center justify-center">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">─</span>
+            </button>
+            <button type="button" aria-label="Maximize window" class="w-7 h-7 rounded-sm bg-surface-container-high border border-outline text-on-surface-variant hover:text-on-surface flex items-center justify-center">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">□</span>
+            </button>
+            <button type="button" aria-label="Close window" class="w-7 h-7 rounded-sm bg-surface-container-high border border-outline text-error hover:bg-error hover:text-on-error flex items-center justify-center">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">×</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- ===================================================================== -->
+    <!-- 2. HYPRLAND TILED WORKSPACE: TREES LIST + GRAPH CANVAS + INSPECTOR    -->
+    <!-- ===================================================================== -->
+    <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-gutter-md items-stretch min-w-0">
+
+      <!-- 2A. LEFT SIDEBAR: RELATION TREES & QUICK NODE NAVIGATOR (3 cols) -->
+      <aside aria-label="أشجار العلاقات والتنقل السريع" class="lg:col-span-3 min-w-0 rounded-md bg-surface-container border border-outline overflow-hidden flex flex-col justify-between">
+        <div class="flex flex-col min-h-0 flex-1">
+          <!-- Titlebar -->
+          <div class="px-gutter-lg py-gutter-xs bg-surface-container-low border-b border-outline flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-xs">
+              <span class="w-2 h-2 rounded-full bg-primary" aria-hidden="true"></span>
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-primary">trees --list</span>
+            </div>
+            <span data-design-text-token="mono-sm" id="trees-count-pill" class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-sm bg-primary-container text-on-primary-container tabular-nums">3 trees</span>
+          </div>
+
+          <!-- Search + New Tree / Import -->
+          <div class="p-gutter-md border-b border-outline flex flex-col gap-gutter-sm bg-surface-container-low">
+            <label class="relative flex items-center w-full rounded bg-surface border border-outline px-gutter-sm py-gutter-xs gap-gutter-xs focus-within:border-secondary">
+              <span class="material-symbols-outlined text-label-lg text-secondary shrink-0" aria-hidden="true">search</span>
+              <input id="tree-search-input" type="search" placeholder="ابحث عن شجرة أو ملف..." class="w-full bg-transparent border-0 p-0 font-body text-body-md text-on-surface placeholder:text-on-surface-variant focus:ring-0 focus:outline-none">
+            </label>
+
+            <div class="grid grid-cols-2 gap-gutter-xs">
+              <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" id="new-tree-btn" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-primary text-on-primary font-label text-label-sm hover:bg-primary-container hover:text-on-primary-container transition-colors">
+                <span class="material-symbols-outlined text-label-lg" aria-hidden="true">add</span>
+                <span data-design-text-token="label-sm">شجرة جديدة</span>
+              </button>
+              <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-surface-container border border-outline text-on-surface hover:bg-surface-container-high font-label text-label-sm transition-colors">
+                <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">upload_file</span>
+                <span data-design-text-token="label-sm">Import JSON</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Saved Relation Trees -->
+          <div class="p-gutter-md border-b border-outline flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant px-gutter-xs">الأشجار المحفوظة</span>
+            <div id="trees-list" class="flex flex-col gap-gutter-xs">
+              <!-- Populated by script -->
+            </div>
+          </div>
+
+          <!-- Quick Node Jump Outline (Solves 25+ node navigation) -->
+          <div class="p-gutter-md flex flex-col gap-gutter-xs flex-1 min-h-0 overflow-y-auto">
+            <div class="flex items-center justify-between px-gutter-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary">الانتقال السريع للعقد</span>
+              <span data-design-text-token="mono-sm" id="outline-node-count" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">9 nodes</span>
+            </div>
+            <ul id="node-jump-list" class="flex flex-col gap-gutter-xs">
+              <!-- Populated by script -->
+            </ul>
+          </div>
+        </div>
+
+        <div class="px-gutter-md py-gutter-xs bg-surface-container-low border-t border-outline flex items-center justify-between">
+          <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-primary">● Auto-save enabled</span>
+          <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-on-surface-variant">SQLite WAL</span>
+        </div>
+      </aside>
+
+      <!-- 2B. CENTER: INTERACTIVE RELATION TREE GRAPH CANVAS (6 cols) -->
+      <section aria-label="لوحة شجرة الملفات المرتبطة" class="lg:col-span-6 min-w-0 rounded-md bg-surface-container border border-secondary overflow-hidden flex flex-col">
+        <!-- Tiled Window Titlebar + Action Toolbar -->
+        <div class="px-gutter-lg py-gutter-sm bg-surface-container-low border-b border-outline flex flex-wrap items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <span class="material-symbols-outlined text-title-md text-secondary shrink-0" aria-hidden="true">account_tree</span>
+            <h1 data-design-text-token="title-md" id="active-tree-title" class="font-headline text-title-md text-on-surface truncate">شجرة المحاور والأعمدة — برج النخيل</h1>
+          </div>
+
+          <div class="flex items-center gap-gutter-xs flex-wrap">
+            <button id="add-node-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-surface-container border border-outline text-on-surface hover:border-primary font-label text-label-sm transition-colors">
+              <span class="material-symbols-outlined text-label-lg text-primary" aria-hidden="true">add_box</span>
+              <span data-design-text-token="label-sm">إضافة ملف</span>
+            </button>
+            <button id="connect-mode-btn" type="button" aria-pressed="false" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-surface-container border border-outline text-on-surface hover:border-secondary font-label text-label-sm transition-colors">
+              <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">link</span>
+              <span data-design-text-token="label-sm">ربط عقدتين</span>
+            </button>
+            <div role="group" aria-label="اتجاه الشجرة" class="inline-flex items-center p-0.5 rounded-sm bg-surface border border-outline">
+              <button id="layout-vertical-btn" type="button" aria-pressed="true" class="px-gutter-sm py-0.5 rounded-sm bg-secondary-container text-on-secondary-container font-label text-label-sm">رأسي</button>
+              <button id="layout-horizontal-btn" type="button" aria-pressed="false" class="px-gutter-sm py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-label text-label-sm">أفقي</button>
+            </div>
+            <button id="fit-graph-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface font-mono text-mono-sm">
+              <span data-design-text-token="mono-sm">Fit</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Graph Viewport -->
+        <div id="graph-viewport" class="relative flex-1 bg-surface tree-dot-grid overflow-auto min-h-96 p-gutter-lg">
+          <!-- Relation Type Legend Bar -->
+          <div class="sticky top-0 z-20 inline-flex flex-wrap items-center gap-gutter-md px-gutter-md py-gutter-xs rounded-sm bg-surface-container/95 border border-outline mb-gutter-md">
+            <span class="inline-flex items-center gap-gutter-xs">
+              <span class="w-2.5 h-2.5 rounded-full bg-secondary" aria-hidden="true"></span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface">مرتبط بـ (Related)</span>
+            </span>
+            <span class="inline-flex items-center gap-gutter-xs">
+              <span class="w-2.5 h-2.5 rounded-full bg-warning" aria-hidden="true"></span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface">يعتمد على (Depends)</span>
+            </span>
+            <span class="inline-flex items-center gap-gutter-xs">
+              <span class="w-2.5 h-2.5 rounded-full bg-primary" aria-hidden="true"></span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface">حصر / تنفيذي (BOQ)</span>
+            </span>
+          </div>
+
+          <!-- Interactive Graph Stage (SVG edges + Positioned Cards) -->
+          <div id="graph-stage" class="relative min-w-full min-h-96" dir="ltr">
+            <svg id="graph-edges-svg" class="absolute inset-0 w-full h-full pointer-events-auto"></svg>
+            <div id="graph-nodes-layer" class="relative z-10 w-full h-full"></div>
+          </div>
+        </div>
+
+        <!-- Bottom Graph Telemetry -->
+        <div class="px-gutter-lg py-gutter-xs bg-surface-container-low border-t border-outline flex flex-wrap items-center justify-between gap-gutter-sm">
+          <span data-design-text-token="mono-sm" id="graph-stats-bar" dir="ltr" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">9 nodes · 9 links · 0 missing</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary">اضغط على أي عقدة لتمييز روابطها · كليك يمين للقائمة</span>
+        </div>
+      </section>
+
+      <!-- 2C. RIGHT INSPECTOR: SELECTED NODE & LINKED FILES NAVIGATION (3 cols) -->
+      <aside aria-label="تفاصيل العقدة والملفات المرتبطة" class="lg:col-span-3 min-w-0 rounded-md bg-surface-container border border-outline overflow-hidden flex flex-col justify-between">
+        <div class="flex flex-col min-h-0 flex-1">
+          <!-- Titlebar -->
+          <div class="px-gutter-lg py-gutter-xs bg-surface-container-low border-b border-outline flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-xs">
+              <span class="w-2 h-2 rounded-full bg-secondary" aria-hidden="true"></span>
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-secondary">inspect --relations</span>
+            </div>
+            <span data-design-text-token="mono-sm" id="insp-badge" dir="ltr" class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-sm bg-secondary-container text-on-secondary-container">CAD</span>
+          </div>
+
+          <div class="p-gutter-lg flex flex-col gap-gutter-lg overflow-y-auto flex-1">
+            <!-- Selected Node Summary -->
+            <div class="rounded bg-surface-container-low border border-outline p-gutter-md flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary">العقدة المحددة</span>
+              <h2 data-design-text-token="mono-md" id="insp-name" dir="ltr" class="font-mono text-mono-md text-on-surface break-all">STR-101_Axes_Columns_R04.dwg</h2>
+              <span data-design-text-token="mono-sm" id="insp-path" dir="ltr" class="font-mono text-mono-sm text-on-surface-variant break-all">Palm_Tower/02_Structural/STR-101_Axes_Columns_R04.dwg</span>
+            </div>
+
+            <!-- Outgoing Links (مرتبط بـ) -->
+            <div class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">ملفات مرتبطة به (Outgoing)</span>
+                <span data-design-text-token="mono-sm" id="insp-out-count" class="font-mono text-mono-sm text-primary tabular-nums">3</span>
+              </div>
+              <ul id="insp-out-list" class="flex flex-col gap-gutter-xs">
+                <!-- Populated by script -->
+              </ul>
+            </div>
+
+            <!-- Incoming Links (معتمد عليه من) -->
+            <div class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">مرتبط بملفات أعلى (Incoming)</span>
+                <span data-design-text-token="mono-sm" id="insp-in-count" class="font-mono text-mono-sm text-secondary tabular-nums">1</span>
+              </div>
+              <ul id="insp-in-list" class="flex flex-col gap-gutter-xs">
+                <!-- Populated by script -->
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="p-gutter-md border-t border-outline bg-surface-container-low flex flex-col gap-gutter-xs">
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-primary text-on-primary font-label text-label-md hover:bg-primary-container hover:text-on-primary-container transition-colors">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">open_in_new</span>
+            <span data-design-text-token="label-md">فتح الملف في المستكشف</span>
+          </button>
+        </div>
+      </aside>
+
+    </main>
+
+    <!-- ===================================================================== -->
+    <!-- 3. CONTEXT MENU ON NODE (RIGHT-CLICK OR ⋮ BUTTON)                     -->
+    <!-- ===================================================================== -->
+    <div id="node-context-menu" role="menu" class="hidden fixed z-50 w-60 rounded-md bg-surface-container border border-secondary shadow-2xl py-gutter-xs overflow-hidden">
+      <button type="button" data-action="add-linked" class="w-full px-gutter-md py-gutter-xs flex items-center gap-gutter-sm text-on-surface hover:bg-surface-container-high font-label text-label-md text-right">
+        <span class="material-symbols-outlined text-label-lg text-primary" aria-hidden="true">add_link</span>
+        <span data-design-text-token="label-md">إضافة ملف مرتبط بهذه العقدة</span>
+      </button>
+      <button type="button" data-action="connect-existing" class="w-full px-gutter-md py-gutter-xs flex items-center gap-gutter-sm text-on-surface hover:bg-surface-container-high font-label text-label-md text-right">
+        <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">link</span>
+        <span data-design-text-token="label-md">ربط بعقدة موجودة</span>
+      </button>
+      <button type="button" data-action="set-root" class="w-full px-gutter-md py-gutter-xs flex items-center gap-gutter-sm text-on-surface hover:bg-surface-container-high font-label text-label-md text-right">
+        <span class="material-symbols-outlined text-label-lg text-warning" aria-hidden="true">star</span>
+        <span data-design-text-token="label-md">تعيين كجذر الشجرة</span>
+      </button>
+      <button type="button" data-action="relocate" class="w-full px-gutter-md py-gutter-xs flex items-center gap-gutter-sm text-on-surface hover:bg-surface-container-high font-label text-label-md text-right">
+        <span class="material-symbols-outlined text-label-lg text-on-surface-variant" aria-hidden="true">sync</span>
+        <span data-design-text-token="label-md">إعادة تحديد ملف مفقود...</span>
+      </button>
+      <div class="my-gutter-xs border-t border-outline"></div>
+      <button type="button" data-action="delete-node" class="w-full px-gutter-md py-gutter-xs flex items-center gap-gutter-sm text-error hover:bg-surface-container-high font-label text-label-md text-right">
+        <span class="material-symbols-outlined text-label-lg" aria-hidden="true">delete</span>
+        <span data-design-text-token="label-md">حذف العقدة من الشجرة</span>
+      </button>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- 4. EDIT LINK & RELATION MODAL                                         -->
+    <!-- ===================================================================== -->
+    <div id="edit-relation-modal" role="dialog" aria-modal="true" aria-label="تعديل نوع الربط والعلاقة" class="hidden fixed inset-0 z-50 bg-surface/75 backdrop-blur-sm flex items-center justify-center p-gutter-lg">
+      <div class="w-full max-w-lg rounded-md bg-surface-container border border-secondary shadow-2xl overflow-hidden flex flex-col">
+        <div class="px-gutter-lg py-gutter-xs bg-surface-container-low border-b border-outline flex items-center justify-between">
+          <div class="flex items-center gap-gutter-xs">
+            <span class="material-symbols-outlined text-title-md text-secondary" aria-hidden="true">link</span>
+            <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">تعديل الربط ونوع العلاقة</span>
+          </div>
+          <button id="close-rel-modal-btn" type="button" aria-label="إغلاق" class="w-7 h-7 rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-error flex items-center justify-center">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <div class="p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="p-gutter-sm rounded bg-surface border border-outline flex items-center justify-between gap-gutter-sm" dir="ltr">
+            <span id="rel-source-label" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary truncate">STR-101_Axes_Columns.dwg</span>
+            <span class="material-symbols-outlined text-title-md text-primary shrink-0" aria-hidden="true">arrow_forward</span>
+            <span id="rel-target-label" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface truncate">Steel_Schedule_BOQ.xlsx</span>
+          </div>
+
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="rel-type-select" class="font-label text-label-md text-on-surface">نوع الربط (Relation Type)</label>
+            <select id="rel-type-select" class="w-full rounded bg-surface border border-outline px-gutter-md py-gutter-sm font-body text-body-md text-on-surface focus:border-secondary focus:ring-1 focus:ring-secondary focus:outline-none">
+              <option value="related">مرتبط بـ (Related to)</option>
+              <option value="depends">يعتمد على (Depends on)</option>
+              <option value="boq">حصر كميات (BOQ / Cost Link)</option>
+              <option value="shop">مخطط تنفيذي (Shop Drawing)</option>
+              <option value="supersedes">يحل محل (Supersedes)</option>
+            </select>
+          </div>
+
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="rel-note-input" class="font-label text-label-md text-on-surface">ملاحظة</label>
+            <input id="rel-note-input" type="text" placeholder="أضف ملاحظة هندسية حول العلاقة..." class="w-full rounded bg-surface border border-outline px-gutter-md py-gutter-sm font-body text-body-md text-on-surface placeholder:text-on-surface-variant focus:border-secondary focus:ring-1 focus:ring-secondary focus:outline-none">
+          </div>
+
+          <label class="inline-flex items-center gap-gutter-sm cursor-pointer">
+            <input id="rel-reverse-cb" type="checkbox" class="w-4 h-4 rounded-sm bg-surface border-outline-variant text-primary focus:ring-secondary">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-warning">عكس اتجاه السهم (Reverse Arrow Direction)</span>
+          </label>
+
+          <div class="pt-gutter-sm border-t border-outline flex items-center justify-between gap-gutter-sm">
+            <button id="delete-rel-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-surface-container-low border border-outline text-error hover:border-error font-label text-label-md">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">delete</span>
+              <span data-design-text-token="label-md">حذف الربط</span>
+            </button>
+            <div class="flex items-center gap-gutter-sm">
+              <button id="cancel-rel-btn" type="button" class="px-gutter-md py-gutter-xs rounded bg-surface-container-low border border-outline text-on-surface-variant hover:text-on-surface font-label text-label-md">إلغاء</button>
+              <button id="save-rel-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-lg py-gutter-xs rounded bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container font-label text-label-md">
+                <span class="material-symbols-outlined text-label-lg" aria-hidden="true">check</span>
+                <span data-design-text-token="label-md">حفظ</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    (function () {
+      const relationMeta = {
+        related:    { label: 'مرتبط بـ',     color: '#06B6D4', badgeClass: 'bg-secondary-container text-on-secondary-container' },
+        depends:    { label: 'يعتمد على',    color: '#F59E0B', badgeClass: 'bg-surface-container-highest text-warning' },
+        boq:        { label: 'حصر كميات',    color: '#10B981', badgeClass: 'bg-primary-container text-on-primary-container' },
+        shop:       { label: 'مخطط تنفيذي',  color: '#06B6D4', badgeClass: 'bg-secondary-container text-on-secondary-container' },
+        supersedes: { label: 'يحل محل',      color: '#EF4444', badgeClass: 'bg-surface-container-highest text-error' }
+      };
+
+      const treesData = [
+        {
+          id: 'tree-structural',
+          title: 'شجرة المحاور والأعمدة — برج النخيل',
+          nodes: [
+            { id: 'n1', name: 'STR-101_Axes_Columns_R04.dwg', kind: 'CAD', path: 'Palm_Tower/02_Structural/STR-101_Axes_Columns_R04.dwg', level: 0, missing: false },
+            { id: 'n2', name: 'ETABS_PalmTower_v14.EDB', kind: 'ETABS', path: 'Palm_Tower/02_Structural/ETABS_Models/PalmTower_v14.EDB', level: 1, missing: false },
+            { id: 'n3', name: 'STR-102_Foundation_Raft_R02.dwg', kind: 'CAD', path: 'Palm_Tower/02_Structural/STR-102_Foundation_Raft_R02.dwg', level: 1, missing: false },
+            { id: 'n4', name: 'Structural_Calc_Note_v3.pdf', kind: 'PDF', path: 'Palm_Tower/02_Structural/Structural_Calc_Note_v3.pdf', level: 1, missing: false },
+            { id: 'n5', name: 'Steel_Schedule_BOQ.xlsx', kind: 'Excel', path: 'Palm_Tower/02_Structural/Steel_Schedule_BOQ.xlsx', level: 2, missing: false },
+            { id: 'n6', name: 'STR-201_Slab_Reinforcement.pdf', kind: 'PDF', path: 'Palm_Tower/02_Structural/STR-201_Slab_Reinforcement.pdf', level: 2, missing: false },
+            { id: 'n7', name: 'ZAN-101_Top_Mesh.dwg', kind: 'CAD', path: 'Palm_Tower/02_Structural/CAD_Drawings/02_Superstructure/02_Typical_Floors/Floor_11_to_20/Rebar_Shop_Drawings/Zone_A_North/ZAN-101_Top_Mesh.dwg', level: 2, missing: false },
+            { id: 'n8', name: 'ZAN_BBS_Sheet.xlsx', kind: 'Excel', path: 'Palm_Tower/02_Structural/CAD_Drawings/.../ZAN_BBS_Sheet.xlsx', level: 3, missing: false },
+            { id: 'n9', name: 'Master_BOQ_Rev05.xlsx', kind: 'Excel', path: 'Palm_Tower/04_BOQ_Quantities/Master_BOQ_Rev05.xlsx', level: 3, missing: false }
+          ],
+          edges: [
+            { id: 'e1', source: 'n2', target: 'n1', type: 'depends', note: 'المحاور معتمدة على نموذج التحليل الإنشائي' },
+            { id: 'e2', source: 'n1', target: 'n3', type: 'related', note: 'إسقاط الأعمدة على اللبشة' },
+            { id: 'e3', source: 'n1', target: 'n4', type: 'depends', note: 'مذكرة الحسابات الإنشائية' },
+            { id: 'e4', source: 'n1', target: 'n5', type: 'boq', note: 'حصر حديد الأعمدة' },
+            { id: 'e5', source: 'n3', target: 'n6', type: 'shop', note: 'تفاصيل تسليح البلاطات' },
+            { id: 'e6', source: 'n4', target: 'n6', type: 'related', note: '' },
+            { id: 'e7', source: 'n1', target: 'n7', type: 'shop', note: 'لوحة تنفيذية شبكة علوية' },
+            { id: 'e8', source: 'n7', target: 'n8', type: 'boq', note: 'جدول تفريد الحديد BBS' },
+            { id: 'e9', source: 'n5', target: 'n9', type: 'boq', note: 'ترحيل للمقايسة الرئيسية' }
+          ]
+        },
+        {
+          id: 'tree-irrigation',
+          title: 'شجرة IRR-Kima Road AS-Spray network',
+          nodes: [
+            { id: 'k1', name: 'IRR-Kima Road AS-Drip net.dwg', kind: 'CAD', path: 'North_Coast/Irrigation/IRR-Kima Road AS-Drip net.dwg', level: 0, missing: false },
+            { id: 'k2', name: 'Main spine-CP25-Temporary Road.pdf', kind: 'PDF', path: 'North_Coast/Irrigation/Main spine-CP25-Temporary Road.pdf', level: 1, missing: false },
+            { id: 'k3', name: 'IRR-Kima-Layout-01.pdf', kind: 'PDF', path: 'North_Coast/Irrigation/Layouts/IRR-Kima-Layout-01.pdf', level: 2, missing: false },
+            { id: 'k4', name: 'IRR-Kima-Layout-02.pdf', kind: 'PDF', path: 'North_Coast/Irrigation/Layouts/IRR-Kima-Layout-02.pdf', level: 2, missing: false },
+            { id: 'k5', name: 'IRR-Kima-BOQ-Quantities.xlsx', kind: 'Excel', path: 'North_Coast/Irrigation/IRR-Kima-BOQ-Quantities.xlsx', level: 2, missing: true }
+          ],
+          edges: [
+            { id: 'ke1', source: 'k1', target: 'k2', type: 'depends', note: 'تعارضات الطريق المؤقت' },
+            { id: 'ke2', source: 'k2', target: 'k3', type: 'related', note: '' },
+            { id: 'ke3', source: 'k2', target: 'k4', type: 'related', note: '' },
+            { id: 'ke4', source: 'k2', target: 'k5', type: 'boq', note: 'حصر شبكة التنقيط' }
+          ]
+        },
+        {
+          id: 'tree-boq',
+          title: 'شجرة مستخلصات الساحل الشمالي',
+          nodes: [
+            { id: 'b1', name: 'IPC-04_Main_Summary.xlsx', kind: 'Excel', path: 'North_Coast/BOQ/IPC-04_Main_Summary.xlsx', level: 0, missing: false },
+            { id: 'b2', name: 'Site_Survey_AsBuilt_R04.dwg', kind: 'CAD', path: 'North_Coast/Survey/Site_Survey_AsBuilt_R04.dwg', level: 1, missing: false },
+            { id: 'b3', name: 'Consultant_Approval_04.pdf', kind: 'PDF', path: 'North_Coast/Submittals/Consultant_Approval_04.pdf', level: 1, missing: false }
+          ],
+          edges: [
+            { id: 'be1', source: 'b2', target: 'b1', type: 'boq', note: 'الرفع المساحي المعتمد' },
+            { id: 'be2', source: 'b3', target: 'b1', type: 'depends', note: 'اعتماد الاستشاري' }
+          ]
+        }
+      ];
+
+      let activeTreeId = 'tree-structural';
+      let selectedNodeId = 'n1';
+      let layoutDir = 'vertical';
+      let connectSourceId = null;
+      let editingEdgeId = null;
+      let contextNodeId = null;
+
+      const treesListEl = document.getElementById('trees-list');
+      const nodeJumpListEl = document.getElementById('node-jump-list');
+      const activeTreeTitleEl = document.getElementById('active-tree-title');
+      const outlineNodeCountEl = document.getElementById('outline-node-count');
+      const graphStatsBarEl = document.getElementById('graph-stats-bar');
+      const graphStageEl = document.getElementById('graph-stage');
+      const edgesSvgEl = document.getElementById('graph-edges-svg');
+      const nodesLayerEl = document.getElementById('graph-nodes-layer');
+      const treeSearchInput = document.getElementById('tree-search-input');
+
+      const inspNameEl = document.getElementById('insp-name');
+      const inspPathEl = document.getElementById('insp-path');
+      const inspBadgeEl = document.getElementById('insp-badge');
+      const inspOutCountEl = document.getElementById('insp-out-count');
+      const inspInCountEl = document.getElementById('insp-in-count');
+      const inspOutListEl = document.getElementById('insp-out-list');
+      const inspInListEl = document.getElementById('insp-in-list');
+
+      const contextMenuEl = document.getElementById('node-context-menu');
+      const editRelModalEl = document.getElementById('edit-relation-modal');
+      const relSourceLabel = document.getElementById('rel-source-label');
+      const relTargetLabel = document.getElementById('rel-target-label');
+      const relTypeSelect = document.getElementById('rel-type-select');
+      const relNoteInput = document.getElementById('rel-note-input');
+      const relReverseCb = document.getElementById('rel-reverse-cb');
+      const closeRelModalBtn = document.getElementById('close-rel-modal-btn');
+      const cancelRelBtn = document.getElementById('cancel-rel-btn');
+      const saveRelBtn = document.getElementById('save-rel-btn');
+      const deleteRelBtn = document.getElementById('delete-rel-btn');
+      const connectModeBtn = document.getElementById('connect-mode-btn');
+      const layoutVertBtn = document.getElementById('layout-vertical-btn');
+      const layoutHorizBtn = document.getElementById('layout-horizontal-btn');
+
+      function getActiveTree() {
+        return treesData.find(t => t.id === activeTreeId) || treesData[0];
+      }
+
+      function computePositions(tree) {
+        const byLevel = {};
+        tree.nodes.forEach(n => {
+          if (!byLevel[n.level]) byLevel[n.level] = [];
+          byLevel[n.level].push(n);
+        });
+        const cardW = 172;
+        const cardH = 80;
+        const gapX = 16;
+        const gapY = 68;
+        const positions = {};
+
+        const levels = Object.keys(byLevel).map(Number).sort((a, b) => a - b);
+        if (layoutDir === 'vertical') {
+          let maxRowW = 560;
+          levels.forEach(lvl => {
+            const count = byLevel[lvl].length;
+            maxRowW = Math.max(maxRowW, count * cardW + (count - 1) * gapX + 40);
+          });
+          levels.forEach((lvl, li) => {
+            const row = byLevel[lvl];
+            const rowW = row.length * cardW + (row.length - 1) * gapX;
+            const startX = Math.max(20, (maxRowW - rowW) / 2);
+            const y = 20 + li * (cardH + gapY);
+            row.forEach((n, idx) => {
+              positions[n.id] = { x: startX + idx * (cardW + gapX), y, w: cardW, h: cardH };
+            });
+          });
+          return { positions, width: maxRowW, height: Math.max(440, levels.length * (cardH + gapY) + 40) };
+        } else {
+          let maxColH = 440;
+          levels.forEach(lvl => {
+            const count = byLevel[lvl].length;
+            maxColH = Math.max(maxColH, count * cardH + (count - 1) * 28 + 40);
+          });
+          levels.forEach((lvl, li) => {
+            const col = byLevel[lvl];
+            const colH = col.length * cardH + (col.length - 1) * 28;
+            const startY = Math.max(20, (maxColH - colH) / 2);
+            const x = 20 + li * (cardW + 84);
+            col.forEach((n, idx) => {
+              positions[n.id] = { x, y: startY + idx * (cardH + 28), w: cardW, h: cardH };
+            });
+          });
+          return { positions, width: Math.max(720, levels.length * (cardW + 84) + 40), height: maxColH };
+        }
+      }
+
+      function openEditRelation(edgeId) {
+        const tree = getActiveTree();
+        const edge = tree.edges.find(e => e.id === edgeId);
+        if (!edge) return;
+        editingEdgeId = edgeId;
+        const src = tree.nodes.find(n => n.id === edge.source);
+        const tgt = tree.nodes.find(n => n.id === edge.target);
+        if (relSourceLabel) relSourceLabel.textContent = src ? src.name : edge.source;
+        if (relTargetLabel) relTargetLabel.textContent = tgt ? tgt.name : edge.target;
+        if (relTypeSelect) relTypeSelect.value = edge.type;
+        if (relNoteInput) relNoteInput.value = edge.note || '';
+        if (relReverseCb) relReverseCb.checked = false;
+        if (editRelModalEl) editRelModalEl.classList.remove('hidden');
+      }
+
+      function renderTreesSidebar() {
+        if (!treesListEl) return;
+        const q = (treeSearchInput ? treeSearchInput.value : '').trim().toLowerCase();
+        treesListEl.innerHTML = '';
+        treesData.forEach(t => {
+          if (q && !t.title.toLowerCase().includes(q) && !t.nodes.some(n => n.name.toLowerCase().includes(q))) return;
+          const isAct = t.id === activeTreeId;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = isAct
+            ? 'w-full p-gutter-sm rounded bg-surface-container-high border border-secondary text-right flex flex-col gap-gutter-xs'
+            : 'w-full p-gutter-sm rounded bg-surface-container-low border border-outline hover:bg-surface-container-high text-right flex flex-col gap-gutter-xs transition-colors';
+          btn.innerHTML = `
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface truncate">${t.title}</span>
+            <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-secondary tabular-nums">${t.nodes.length} nodes · ${t.edges.length} links</span>
+          `;
+          btn.addEventListener('click', () => {
+            activeTreeId = t.id;
+            selectedNodeId = t.nodes[0] ? t.nodes[0].id : null;
+            renderAll();
+          });
+          treesListEl.appendChild(btn);
+        });
+      }
+
+      function renderJumpOutline(tree) {
+        if (!nodeJumpListEl) return;
+        const q = (treeSearchInput ? treeSearchInput.value : '').trim().toLowerCase();
+        nodeJumpListEl.innerHTML = '';
+        const filtered = tree.nodes.filter(n => !q || n.name.toLowerCase().includes(q));
+        if (outlineNodeCountEl) outlineNodeCountEl.textContent = filtered.length + ' nodes';
+        filtered.forEach(n => {
+          const isSel = n.id === selectedNodeId;
+          const li = document.createElement('li');
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = isSel
+            ? 'w-full px-gutter-sm py-gutter-xs rounded-sm bg-primary-container text-on-primary-container flex items-center justify-between gap-gutter-xs text-left'
+            : 'w-full px-gutter-sm py-gutter-xs rounded-sm text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface flex items-center justify-between gap-gutter-xs text-left transition-colors';
+          btn.innerHTML = `
+            <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm truncate">${n.name}</span>
+            <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm ${n.missing ? 'text-error' : 'text-secondary'} shrink-0">${n.kind}</span>
+          `;
+          btn.addEventListener('click', () => {
+            selectedNodeId = n.id;
+            renderGraphAndInspector();
+          });
+          li.appendChild(btn);
+          nodeJumpListEl.appendChild(li);
+        });
+      }
+
+      function renderGraphAndInspector() {
+        const tree = getActiveTree();
+        if (activeTreeTitleEl) activeTreeTitleEl.textContent = tree.title;
+        const missingCount = tree.nodes.filter(n => n.missing).length;
+        if (graphStatsBarEl) {
+          graphStatsBarEl.textContent = tree.nodes.length + ' nodes · ' + tree.edges.length + ' links · ' + missingCount + ' missing';
+        }
+
+        const { positions, width, height } = computePositions(tree);
+        if (graphStageEl) {
+          graphStageEl.style.width = width + 'px';
+          graphStageEl.style.height = height + 'px';
+        }
+
+        const connectedNodeIds = new Set();
+        if (selectedNodeId) connectedNodeIds.add(selectedNodeId);
+        tree.edges.forEach(e => {
+          if (e.source === selectedNodeId) connectedNodeIds.add(e.target);
+          if (e.target === selectedNodeId) connectedNodeIds.add(e.source);
+        });
+
+        // Render SVG Edges
+        if (edgesSvgEl) {
+          edgesSvgEl.setAttribute('viewBox', `0 0 ${width} ${height}`);
+          edgesSvgEl.innerHTML = `
+            <defs>
+              <marker id="arrow-related" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L7,4 L0,7 Z" fill="#06B6D4"></path>
+              </marker>
+              <marker id="arrow-depends" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L7,4 L0,7 Z" fill="#F59E0B"></path>
+              </marker>
+              <marker id="arrow-boq" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L7,4 L0,7 Z" fill="#10B981"></path>
+              </marker>
+            </defs>
+          `;
+
+          tree.edges.forEach(edge => {
+            const p1 = positions[edge.source];
+            const p2 = positions[edge.target];
+            if (!p1 || !p2) return;
+            const meta = relationMeta[edge.type] || relationMeta.related;
+            const isHighlighted = !selectedNodeId || edge.source === selectedNodeId || edge.target === selectedNodeId;
+
+            let x1, y1, x2, y2, d;
+            if (layoutDir === 'vertical') {
+              x1 = p1.x + p1.w / 2; y1 = p1.y + p1.h;
+              x2 = p2.x + p2.w / 2; y2 = p2.y;
+              const midY = (y1 + y2) / 2;
+              d = `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
+            } else {
+              x1 = p1.x + p1.w; y1 = p1.y + p1.h / 2;
+              x2 = p2.x; y2 = p2.y + p2.h / 2;
+              const midX = (x1 + x2) / 2;
+              d = `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`;
+            }
+
+            const markerId = edge.type === 'depends' ? 'arrow-depends' : (edge.type === 'boq' ? 'arrow-boq' : 'arrow-related');
+            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            path.setAttribute('d', d);
+            path.setAttribute('fill', 'none');
+            path.setAttribute('stroke', meta.color);
+            path.setAttribute('stroke-width', isHighlighted ? '2.2' : '1.4');
+            path.setAttribute('stroke-opacity', isHighlighted ? '0.95' : '0.25');
+            path.setAttribute('marker-end', `url(#${markerId})`);
+            path.style.cursor = 'pointer';
+            path.addEventListener('click', () => openEditRelation(edge.id));
+            edgesSvgEl.appendChild(path);
+          });
+        }
+
+        // Render Node Cards
+        if (nodesLayerEl) {
+          nodesLayerEl.innerHTML = '';
+          tree.nodes.forEach(node => {
+            const pos = positions[node.id];
+            if (!pos) return;
+            const isSelected = node.id === selectedNodeId;
+            const isRelated = connectedNodeIds.has(node.id);
+            const inCount = tree.edges.filter(e => e.target === node.id).length;
+            const outCount = tree.edges.filter(e => e.source === node.id).length;
+
+            const card = document.createElement('div');
+            card.style.left = pos.x + 'px';
+            card.style.top = pos.y + 'px';
+            card.style.width = pos.w + 'px';
+            card.style.height = pos.h + 'px';
+            card.className = [
+              'absolute rounded-md p-gutter-sm flex flex-col justify-between cursor-pointer transition-colors border',
+              isSelected
+                ? 'bg-surface-container-high border-secondary shadow-lg'
+                : (isRelated
+                    ? 'bg-surface-container border-outline-variant hover:border-secondary'
+                    : (node.missing ? 'bg-surface-container-low border-error border-dashed' : 'bg-surface-container-low border-outline hover:border-secondary'))
+            ].join(' ');
+
+            const kindColor = node.kind === 'CAD' ? 'text-secondary' : (node.kind === 'Excel' ? 'text-primary' : 'text-warning');
+            card.innerHTML = `
+              <div class="flex items-center justify-between gap-gutter-xs">
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm ${kindColor}">${node.kind}</span>
+                <div class="flex items-center gap-gutter-xs">
+                  ${node.missing ? '<span data-design-text-token="label-sm" class="font-label text-label-sm text-error">مفقود</span>' : ''}
+                  <button type="button" aria-label="قائمة العقدة" class="node-menu-btn w-5 h-5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest flex items-center justify-center">
+                    <span class="material-symbols-outlined text-label-md" aria-hidden="true">more_vert</span>
+                  </button>
+                </div>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface truncate" title="${node.name}">${node.name}</span>
+              <div class="flex items-center justify-between text-on-surface-variant">
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">${inCount} ← | → ${outCount}</span>
+                <span class="w-2 h-2 rounded-full ${node.missing ? 'bg-error' : 'bg-primary'}"></span>
+              </div>
+            `;
+
+            card.addEventListener('click', (e) => {
+              const menuBtn = e.target.closest('.node-menu-btn');
+              if (menuBtn) {
+                e.stopPropagation();
+                openContextMenu(node.id, e.clientX, e.clientY);
+                return;
+              }
+              if (connectSourceId && connectSourceId !== node.id) {
+                const newEdge = { id: 'e' + Date.now(), source: connectSourceId, target: node.id, type: 'related', note: '' };
+                tree.edges.push(newEdge);
+                connectSourceId = null;
+                if (connectModeBtn) connectModeBtn.setAttribute('aria-pressed', 'false');
+                renderAll();
+                openEditRelation(newEdge.id);
+                return;
+              }
+              selectedNodeId = node.id;
+              renderAll();
+            });
+
+            card.addEventListener('contextmenu', (e) => {
+              e.preventDefault();
+              openContextMenu(node.id, e.clientX, e.clientY);
+            });
+
+            nodesLayerEl.appendChild(card);
+          });
+        }
+
+        // Render Inspector
+        const selNode = tree.nodes.find(n => n.id === selectedNodeId) || tree.nodes[0];
+        if (selNode) {
+          if (inspNameEl) inspNameEl.textContent = selNode.name;
+          if (inspPathEl) inspPathEl.textContent = selNode.path;
+          if (inspBadgeEl) inspBadgeEl.textContent = selNode.kind;
+
+          const outEdges = tree.edges.filter(e => e.source === selNode.id);
+          const inEdges = tree.edges.filter(e => e.target === selNode.id);
+          if (inspOutCountEl) inspOutCountEl.textContent = String(outEdges.length);
+          if (inspInCountEl) inspInCountEl.textContent = String(inEdges.length);
+
+          if (inspOutListEl) {
+            inspOutListEl.innerHTML = '';
+            outEdges.forEach(edge => {
+              const tgt = tree.nodes.find(n => n.id === edge.target);
+              if (!tgt) return;
+              const meta = relationMeta[edge.type] || relationMeta.related;
+              const li = document.createElement('li');
+              li.className = 'p-gutter-sm rounded bg-surface-container-low border border-outline flex items-center justify-between gap-gutter-xs';
+              li.innerHTML = `
+                <button type="button" class="jump-rel-node flex flex-col items-start min-w-0 text-left flex-1">
+                  <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-on-surface hover:text-primary truncate w-full">${tgt.name}</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary">${meta.label}</span>
+                </button>
+                <button type="button" class="edit-rel-btn px-gutter-xs py-0.5 rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface font-label text-label-sm shrink-0">تعديل</button>
+              `;
+              li.querySelector('.jump-rel-node').addEventListener('click', () => {
+                selectedNodeId = tgt.id;
+                renderAll();
+              });
+              li.querySelector('.edit-rel-btn').addEventListener('click', () => openEditRelation(edge.id));
+              inspOutListEl.appendChild(li);
+            });
+          }
+
+          if (inspInListEl) {
+            inspInListEl.innerHTML = '';
+            inEdges.forEach(edge => {
+              const src = tree.nodes.find(n => n.id === edge.source);
+              if (!src) return;
+              const meta = relationMeta[edge.type] || relationMeta.related;
+              const li = document.createElement('li');
+              li.className = 'p-gutter-sm rounded bg-surface-container-low border border-outline flex items-center justify-between gap-gutter-xs';
+              li.innerHTML = `
+                <button type="button" class="jump-rel-node flex flex-col items-start min-w-0 text-left flex-1">
+                  <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-on-surface hover:text-primary truncate w-full">${src.name}</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-warning">${meta.label}</span>
+                </button>
+                <button type="button" class="edit-rel-btn px-gutter-xs py-0.5 rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface font-label text-label-sm shrink-0">تعديل</button>
+              `;
+              li.querySelector('.jump-rel-node').addEventListener('click', () => {
+                selectedNodeId = src.id;
+                renderAll();
+              });
+              li.querySelector('.edit-rel-btn').addEventListener('click', () => openEditRelation(edge.id));
+              inspInListEl.appendChild(li);
+            });
+          }
+        }
+        renderJumpOutline(tree);
+      }
+
+      function openContextMenu(nodeId, x, y) {
+        contextNodeId = nodeId;
+        if (!contextMenuEl) return;
+        contextMenuEl.style.left = Math.min(window.innerWidth - 250, x) + 'px';
+        contextMenuEl.style.top = Math.min(window.innerHeight - 240, y) + 'px';
+        contextMenuEl.classList.remove('hidden');
+      }
+
+      window.addEventListener('click', () => {
+        if (contextMenuEl) contextMenuEl.classList.add('hidden');
+      });
+
+      if (contextMenuEl) {
+        contextMenuEl.querySelectorAll('[data-action]').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const action = btn.dataset.action;
+            const tree = getActiveTree();
+            if (action === 'connect-existing' && contextNodeId) {
+              connectSourceId = contextNodeId;
+              if (connectModeBtn) connectModeBtn.setAttribute('aria-pressed', 'true');
+            } else if (action === 'delete-node' && contextNodeId) {
+              tree.nodes = tree.nodes.filter(n => n.id !== contextNodeId);
+              tree.edges = tree.edges.filter(ed => ed.source !== contextNodeId && ed.target !== contextNodeId);
+              if (selectedNodeId === contextNodeId) selectedNodeId = tree.nodes[0] ? tree.nodes[0].id : null;
+              renderAll();
+            } else if (action === 'set-root' && contextNodeId) {
+              const targetNode = tree.nodes.find(n => n.id === contextNodeId);
+              if (targetNode) {
+                tree.nodes.forEach(n => { if (n.level === 0) n.level = 1; });
+                targetNode.level = 0;
+                renderAll();
+              }
+            }
+            contextMenuEl.classList.add('hidden');
+          });
+        });
+      }
+
+      if (connectModeBtn) {
+        connectModeBtn.addEventListener('click', () => {
+          connectSourceId = connectSourceId ? null : selectedNodeId;
+          connectModeBtn.setAttribute('aria-pressed', String(Boolean(connectSourceId)));
+        });
+      }
+
+      if (layoutVertBtn && layoutHorizBtn) {
+        layoutVertBtn.addEventListener('click', () => {
+          layoutDir = 'vertical';
+          layoutVertBtn.className = 'px-gutter-sm py-0.5 rounded-sm bg-secondary-container text-on-secondary-container font-label text-label-sm';
+          layoutHorizBtn.className = 'px-gutter-sm py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-label text-label-sm';
+          renderGraphAndInspector();
+        });
+        layoutHorizBtn.addEventListener('click', () => {
+          layoutDir = 'horizontal';
+          layoutHorizBtn.className = 'px-gutter-sm py-0.5 rounded-sm bg-secondary-container text-on-secondary-container font-label text-label-sm';
+          layoutVertBtn.className = 'px-gutter-sm py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-label text-label-sm';
+          renderGraphAndInspector();
+        });
+      }
+
+      if (closeRelModalBtn) closeRelModalBtn.addEventListener('click', () => editRelModalEl.classList.add('hidden'));
+      if (cancelRelBtn) cancelRelBtn.addEventListener('click', () => editRelModalEl.classList.add('hidden'));
+      if (saveRelBtn) {
+        saveRelBtn.addEventListener('click', () => {
+          const tree = getActiveTree();
+          const edge = tree.edges.find(e => e.id === editingEdgeId);
+          if (edge) {
+            edge.type = relTypeSelect.value;
+            edge.note = relNoteInput.value.trim();
+            if (relReverseCb && relReverseCb.checked) {
+              const tmp = edge.source; edge.source = edge.target; edge.target = tmp;
+            }
+          }
+          editRelModalEl.classList.add('hidden');
+          renderAll();
+        });
+      }
+      if (deleteRelBtn) {
+        deleteRelBtn.addEventListener('click', () => {
+          const tree = getActiveTree();
+          tree.edges = tree.edges.filter(e => e.id !== editingEdgeId);
+          editRelModalEl.classList.add('hidden');
+          renderAll();
+        });
+      }
+
+      if (treeSearchInput) {
+        treeSearchInput.addEventListener('input', () => {
+          renderTreesSidebar();
+          renderJumpOutline(getActiveTree());
+        });
+      }
+
+      const wsButtons = document.querySelectorAll('#omarchy-workspaces .ws-btn');
+      function setActiveWs(wsId) {
+        try { localStorage.setItem('rasd_active_ws', wsId); } catch (e) {}
+        wsButtons.forEach((b) => {
+          const isAct = b.dataset.ws === wsId;
+          b.className = isAct
+            ? 'ws-btn px-2 py-0.5 rounded-sm bg-primary text-on-primary font-mono text-mono-sm'
+            : 'ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm';
+        });
+      }
+      wsButtons.forEach(btn => btn.addEventListener('click', () => setActiveWs(btn.dataset.ws)));
+      try {
+        const savedWs = localStorage.getItem('rasd_active_ws');
+        if (savedWs) setActiveWs(savedWs);
+      } catch (e) {}
+
+      function renderAll() {
+        renderTreesSidebar();
+        renderGraphAndInspector();
+      }
+      renderAll();
+    })();
+  </script>
+
+
+</body></html>

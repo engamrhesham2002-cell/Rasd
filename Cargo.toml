@@ -1,0 +1,56 @@
+[workspace]
+resolver = "2"
+members = ["crates/rasd-core", "crates/rasd-platform", "src-tauri"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+authors = ["Eng. Amr Hesham"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+rusqlite = { version = "0.37", features = ["bundled"] }
+chrono = "0.4"
+pbkdf2 = "0.12"
+sha2 = "0.10"
+hmac = "0.12"
+rand = "0.8"
+hex = "0.4"
+subtle = "2"
+tempfile = "3"
+walkdir = "2"
+notify = "6"
+# Phase 4 — search, preview & media engines
+calamine = "0.40"
+csv = "1.4"
+encoding_rs = "0.8"
+zip = { version = "2", default-features = false, features = ["deflate", "time", "aes-crypto"] }
+quick-xml = "0.42"
+tar = "0.4"
+flate2 = "1"
+bzip2 = "0.6"
+lzma-rs = "0.3"
+sevenz-rust = { version = "0.6", features = ["aes256"] }
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "tiff", "webp"] }
+pdfium-render = "0.8"
+# Phase 5 — high-precision CAD engine
+rstar = "0.12"
+tiny-skia = "0.11"
+fontdue = "0.9"
+sha1 = "0.10"
+# Phase 7 — daily quest HUD, Google sync & auto-updater
+ureq = { version = "2.12.1", default-features = false, features = ["tls"] }
+tiny_http = "0.12"
+url = "2"
+chrono-tz = "0.10"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+strip = true
+panic = "abort"

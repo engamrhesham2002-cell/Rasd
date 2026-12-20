@@ -1,0 +1,642 @@
+<!DOCTYPE html><html lang="ar" dir="rtl"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RASD (راصد) — Interactive DWG Viewer</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#0B0F14',
+        'surface-container-low': '#0E131A',
+        'surface-container': '#111720',
+        'surface-container-high': '#161E29',
+        'surface-container-highest': '#1D2735',
+        'on-surface': '#EEF1F8',
+        'on-surface-variant': '#94A3B8',
+        'outline': '#1E293B',
+        'outline-variant': '#2B394D',
+        'primary': '#10B981',
+        'on-primary': '#002113',
+        'primary-container': '#003824',
+        'on-primary-container': '#6FFBBE',
+        'secondary': '#06B6D4',
+        'on-secondary': '#001F26',
+        'secondary-container': '#003640',
+        'on-secondary-container': '#ACEDFF',
+        'error': '#FF5449',
+        'on-error': '#410002',
+        'warning': '#F59E0B',
+        'on-warning': '#1F1400',
+        'success': '#10B981',
+        'on-success': '#002113',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'headline': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'title': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'body': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'label': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['28px', { lineHeight: '36px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '30px', letterSpacing: '-0.1px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .omarchy-grid-bg {
+      background-image:
+        linear-gradient(to right, rgba(30, 41, 59, 0.25) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(30, 41, 59, 0.25) 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary-container selection:text-on-primary-container">
+
+  <div class="min-h-[1024px] flex flex-col bg-surface omarchy-grid-bg p-gutter-md gap-gutter-md overflow-x-hidden" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- ===================================================================== -->
+    <!-- 1. OMARCHY / HYPRLAND TOP APP SHELL                                   -->
+    <!-- ===================================================================== -->
+    <header class="sticky top-0 z-30 rounded-md bg-surface-container border border-outline overflow-hidden">
+      <div class="flex items-center justify-between px-gutter-lg py-gutter-sm gap-gutter-md flex-wrap">
+        <div class="flex items-center gap-gutter-md flex-wrap">
+          <div class="flex items-center gap-gutter-sm px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-low border border-outline" dir="ltr">
+            <svg viewBox="0 0 260 72" class="w-14 h-4 shrink-0" role="img" aria-label="RASD">
+              <path d="M8 8 H48 V20 H56 V36 H48 V42 H56 V64 H42 V44 H22 V64 H8 Z M22 20 V32 H42 V20 Z" fill="#06B6D4"></path>
+              <path d="M72 16 H80 V8 H108 V16 H116 V64 H102 V44 H86 V64 H72 Z M86 20 V32 H102 V20 Z" fill="#10B981"></path>
+              <path d="M132 16 H140 V8 H176 V20 H146 V30 H172 V38 H180 V56 H172 V64 H132 V52 H164 V42 H138 V34 H132 Z" fill="#06B6D4"></path>
+              <path d="M196 8 H236 V16 H244 V56 H236 V64 H196 Z M210 20 V52 H230 V20 Z" fill="#10B981"></path>
+            </svg>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary">SYSTEM://DWG_VIEWER</span>
+          </div>
+
+          <!-- Omarchy Workspaces Switcher (1..5) -->
+          <div id="omarchy-workspaces" role="group" aria-label="مساحات العمل" class="flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-low border border-outline" dir="ltr">
+            <span class="material-symbols-outlined text-label-lg text-secondary mr-1" aria-hidden="true">view_quilt</span>
+            <button type="button" data-ws="1" class="ws-btn px-2 py-0.5 rounded-sm bg-primary text-on-primary font-mono text-mono-sm">1</button>
+            <button type="button" data-ws="2" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm">2</button>
+            <button type="button" data-ws="3" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm">3</button>
+            <button type="button" data-ws="4" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm">4</button>
+            <button type="button" data-ws="5" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm">5</button>
+          </div>
+
+          <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm bg-surface-container-low border border-outline text-on-surface hover:bg-surface-container-high hover:border-secondary font-label text-label-md transition-colors">
+            <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">arrow_forward</span>
+            <span data-design-text-token="label-md">العودة للمستكشف</span>
+          </button>
+
+          <span data-design-text-token="mono-sm" id="dwg-active-filename" dir="ltr" class="font-mono text-mono-sm text-primary px-gutter-sm py-0.5 rounded-sm bg-surface border border-outline">STR-101_Axes_Columns_R04.dwg</span>
+        </div>
+
+        <!-- Model / Layout Space & Background Polarity -->
+        <div class="flex items-center gap-gutter-sm flex-wrap">
+          <div role="group" aria-label="مساحة الرسم" class="inline-flex items-center p-0.5 rounded-sm bg-surface border border-outline" dir="ltr">
+            <button type="button" data-space="Model" class="space-tab px-gutter-sm py-0.5 rounded-sm bg-secondary-container text-on-secondary-container font-mono text-mono-sm">Model</button>
+            <button type="button" data-space="Layout1" class="space-tab px-gutter-sm py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm">Layout1 (A1)</button>
+            <button type="button" data-space="Layout2" class="space-tab px-gutter-sm py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm">Details</button>
+          </div>
+
+          <button id="toggle-osnap-btn" type="button" aria-pressed="true" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-primary-container text-on-primary-container font-mono text-mono-sm">
+            <span data-design-text-token="mono-sm">OSNAP: ON</span>
+          </button>
+
+          <button id="toggle-cad-bg-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-surface-container-low border border-outline text-on-surface hover:border-secondary font-label text-label-sm">
+            <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">contrast</span>
+            <span data-design-text-token="label-sm" id="cad-bg-label">خلفية داكنة</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- ===================================================================== -->
+    <!-- 2. INTERACTIVE DWG VIEWER WORKSPACE (CANVAS + LAYERS SIDEBAR)         -->
+    <!-- ===================================================================== -->
+    <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-gutter-md items-stretch min-w-0">
+
+      <!-- 2A. VECTOR CAD CANVAS VIEWPORT (9 cols) -->
+      <section aria-label="عارض لوحة الكاد التفاعلي" class="lg:col-span-9 min-w-0 rounded-md bg-surface-container border border-secondary overflow-hidden flex flex-col">
+        <!-- Top Telemetry Bar -->
+        <div class="px-gutter-lg py-gutter-xs bg-surface-container-low border-b border-outline flex flex-wrap items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="w-2.5 h-2.5 rounded-full bg-primary" aria-hidden="true"></span>
+            <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-secondary">dwg-fastview --interactive</span>
+          </div>
+          <div class="flex items-center gap-gutter-md" dir="ltr">
+            <span id="cad-coords" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface tabular-nums">X: 12.40 m · Y: 8.60 m</span>
+            <span id="cad-zoom-label" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary tabular-nums">Zoom: 100%</span>
+          </div>
+        </div>
+
+        <!-- Canvas Area + Floating Tool Dock -->
+        <div class="relative flex-1 bg-surface overflow-hidden min-h-96 flex flex-col justify-between">
+          <canvas id="dwg-canvas" class="absolute inset-0 w-full h-full block cursor-crosshair"></canvas>
+
+          <!-- Top-Right Live Measurement Readout Pill -->
+          <div class="relative z-10 p-gutter-md flex items-center justify-between pointer-events-none">
+            <div id="measure-readout" class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded bg-surface-container/95 border border-outline pointer-events-auto">
+              <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">straighten</span>
+              <span id="measure-readout-text" data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-on-surface">Mode: Pan / Select · Click tool below to measure</span>
+            </div>
+
+            <div class="flex items-center gap-gutter-xs pointer-events-auto" dir="ltr">
+              <button id="cad-zoom-in" type="button" aria-label="Zoom In" class="w-8 h-8 rounded bg-surface-container/95 border border-outline text-on-surface hover:border-secondary flex items-center justify-center">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+              </button>
+              <button id="cad-zoom-out" type="button" aria-label="Zoom Out" class="w-8 h-8 rounded bg-surface-container/95 border border-outline text-on-surface hover:border-secondary flex items-center justify-center">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">remove</span>
+              </button>
+              <button id="cad-zoom-fit" type="button" class="px-gutter-sm h-8 rounded bg-surface-container/95 border border-outline text-secondary hover:border-secondary font-mono text-mono-sm">
+                <span data-design-text-token="mono-sm">Extents</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Bottom Mobile/Desktop DWG Viewer Action Dock -->
+          <div class="relative z-10 p-gutter-md flex justify-center pointer-events-none">
+            <div role="toolbar" aria-label="أدوات عارض الكاد" class="pointer-events-auto inline-flex flex-wrap items-center gap-gutter-xs p-gutter-xs rounded-md bg-surface-container/95 border border-outline shadow-2xl">
+              <button type="button" data-tool="pan" aria-pressed="true" class="cad-tool-btn inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm bg-primary-container text-on-primary-container font-label text-label-md transition-colors">
+                <span class="material-symbols-outlined text-label-lg" aria-hidden="true">pan_tool</span>
+                <span data-design-text-token="label-md">تحريك</span>
+              </button>
+              <button type="button" data-tool="distance" aria-pressed="false" class="cad-tool-btn inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm bg-transparent text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface font-label text-label-md transition-colors">
+                <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">straighten</span>
+                <span data-design-text-token="label-md">قياس مسافة</span>
+              </button>
+              <button type="button" data-tool="area" aria-pressed="false" class="cad-tool-btn inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm bg-transparent text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface font-label text-label-md transition-colors">
+                <span class="material-symbols-outlined text-label-lg text-primary" aria-hidden="true">square_foot</span>
+                <span data-design-text-token="label-md">قياس مساحة</span>
+              </button>
+              <button type="button" data-tool="cloud" aria-pressed="false" class="cad-tool-btn inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm bg-transparent text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface font-label text-label-md transition-colors">
+                <span class="material-symbols-outlined text-label-lg text-warning" aria-hidden="true">cloud_queue</span>
+                <span data-design-text-token="label-md">سحابة مراجعة</span>
+              </button>
+              <div class="w-px h-5 bg-outline mx-1" aria-hidden="true"></div>
+              <button id="clear-markups-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm text-error hover:bg-surface-container-high font-label text-label-sm transition-colors">
+                <span class="material-symbols-outlined text-label-lg" aria-hidden="true">layers_clear</span>
+                <span data-design-text-token="label-sm">مسح القياسات</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2B. RIGHT PANEL: CAD LAYERS & DRAWING PROPERTIES (3 cols) -->
+      <aside aria-label="طبقات وخصائص لوحة الكاد" class="lg:col-span-3 min-w-0 rounded-md bg-surface-container border border-outline overflow-hidden flex flex-col justify-between">
+        <div class="flex flex-col min-h-0 flex-1">
+          <!-- Titlebar -->
+          <div class="px-gutter-lg py-gutter-xs bg-surface-container-low border-b border-outline flex items-center justify-between">
+            <div class="flex items-center gap-gutter-xs">
+              <span class="w-2 h-2 rounded-full bg-secondary" aria-hidden="true"></span>
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-secondary">cad --layers</span>
+            </div>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-sm bg-secondary-container text-on-secondary-container">5 Layers</span>
+          </div>
+
+          <div class="p-gutter-lg flex flex-col gap-gutter-lg overflow-y-auto flex-1">
+            <!-- Layers Toggle List -->
+            <div class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">طبقات اللوحة (Layers)</span>
+                <button id="toggle-all-layers-btn" type="button" class="font-label text-label-sm text-secondary hover:text-primary">إظهار الكل</button>
+              </div>
+              <ul id="cad-layers-list" class="flex flex-col gap-gutter-xs">
+                <!-- Populated by script -->
+              </ul>
+            </div>
+
+            <!-- Live Measurements & Markups Log -->
+            <div class="rounded bg-surface-container-low border border-outline p-gutter-md flex flex-col gap-gutter-sm">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">سجل القياسات والملاحظات</span>
+              <ul id="measurements-log" class="flex flex-col gap-gutter-xs">
+                <li class="flex items-center justify-between text-on-surface-variant">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">المحور A — المحور B</span>
+                  <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-secondary tabular-nums">6.40 m</span>
+                </li>
+                <li class="flex items-center justify-between text-on-surface-variant">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">بلاطة البوديوم (S1)</span>
+                  <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-primary tabular-nums">42.8 m²</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="p-gutter-md border-t border-outline bg-surface-container-low flex flex-col gap-gutter-xs">
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-primary text-on-primary font-label text-label-md hover:bg-primary-container hover:text-on-primary-container transition-colors">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">download</span>
+            <span data-design-text-token="label-md">حفظ القياسات والملاحظات</span>
+          </button>
+        </div>
+      </aside>
+
+    </main>
+
+  </div>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('dwg-canvas');
+      const ctx = canvas.getContext('2d');
+      const coordsEl = document.getElementById('cad-coords');
+      const zoomEl = document.getElementById('cad-zoom-label');
+      const readoutEl = document.getElementById('measure-readout-text');
+      const layersListEl = document.getElementById('cad-layers-list');
+      const measurementsLogEl = document.getElementById('measurements-log');
+      const toolBtns = document.querySelectorAll('.cad-tool-btn');
+      const spaceTabs = document.querySelectorAll('.space-tab');
+      const toggleBgBtn = document.getElementById('toggle-cad-bg-btn');
+      const cadBgLabel = document.getElementById('cad-bg-label');
+      const toggleOsnapBtn = document.getElementById('toggle-osnap-btn');
+      const clearMarkupsBtn = document.getElementById('clear-markups-btn');
+      const toggleAllLayersBtn = document.getElementById('toggle-all-layers-btn');
+
+      const layers = [
+        { id: 'A-GRID', name: 'A-GRID (المحاور)', color: '#EF4444', visible: true },
+        { id: 'S-COLS', name: 'S-COLS (الأعمدة)', color: '#06B6D4', visible: true },
+        { id: 'S-SLAB', name: 'S-SLAB (البلاطات)', color: '#10B981', visible: true },
+        { id: 'A-DIM',  name: 'A-DIM (الأبعاد)',   color: '#F59E0B', visible: true },
+        { id: 'A-ANNO', name: 'A-ANNO (الملاحظات)', color: '#EEF1F8', visible: true }
+      ];
+
+      let activeTool = 'pan';
+      let darkBg = true;
+      let osnap = true;
+      let zoom = 1.0;
+      let camX = 360;
+      let camY = 230;
+      let dragging = false;
+      let lastX = 0;
+      let lastY = 0;
+
+      const userDistances = [{ x1: 120, y1: 110, x2: 280, y2: 110, meters: '6.40 m' }];
+      const userClouds = [{ x: 440, y: 210, label: 'REV-04' }];
+      let pendingPoint = null;
+      let areaPoints = [];
+
+      try {
+        const activeDwg = localStorage.getItem('rasd_dwg_file');
+        const fnEl = document.getElementById('dwg-active-filename');
+        if (activeDwg && fnEl) fnEl.textContent = activeDwg;
+      } catch (e) {}
+
+      function isVisible(id) {
+        const l = layers.find(x => x.id === id);
+        return l ? l.visible : true;
+      }
+
+      function renderLayersList() {
+        if (!layersListEl) return;
+        layersListEl.innerHTML = '';
+        layers.forEach(layer => {
+          const li = document.createElement('li');
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'w-full px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-low border border-outline hover:border-secondary flex items-center justify-between gap-gutter-xs transition-colors';
+          btn.innerHTML = `
+            <span class="flex items-center gap-gutter-xs min-w-0">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color:${layer.color};"></span>
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm ${layer.visible ? 'text-on-surface' : 'text-on-surface-variant line-through'} truncate">${layer.name}</span>
+            </span>
+            <span class="material-symbols-outlined text-label-lg ${layer.visible ? 'text-primary' : 'text-on-surface-variant'}" aria-hidden="true">${layer.visible ? 'visibility' : 'visibility_off'}</span>
+          `;
+          btn.addEventListener('click', () => {
+            layer.visible = !layer.visible;
+            renderLayersList();
+            draw();
+          });
+          li.appendChild(btn);
+          layersListEl.appendChild(li);
+        });
+      }
+
+      function resizeCanvas() {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+        canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        draw();
+      }
+
+      function draw() {
+        const w = canvas.clientWidth || 860;
+        const h = canvas.clientHeight || 540;
+        ctx.clearRect(0, 0, w, h);
+        ctx.fillStyle = darkBg ? '#0B0F14' : '#F8FAFC';
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.save();
+        ctx.translate(w / 2, h / 2);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-camX, -camY);
+
+        // CAD Minor Grid
+        ctx.strokeStyle = darkBg ? 'rgba(30, 41, 59, 0.4)' : 'rgba(203, 213, 225, 0.5)';
+        ctx.lineWidth = 1 / zoom;
+        for (let gx = -200; gx <= 900; gx += 40) {
+          ctx.beginPath(); ctx.moveTo(gx, -100); ctx.lineTo(gx, 600); ctx.stroke();
+        }
+        for (let gy = -100; gy <= 600; gy += 40) {
+          ctx.beginPath(); ctx.moveTo(-200, gy); ctx.lineTo(900, gy); ctx.stroke();
+        }
+
+        // Layer 1: S-SLAB (Slab Perimeter & Core)
+        if (isVisible('S-SLAB')) {
+          ctx.strokeStyle = '#10B981';
+          ctx.lineWidth = 2.2 / zoom;
+          ctx.strokeRect(100, 90, 520, 280);
+          ctx.fillStyle = 'rgba(16, 185, 129, 0.05)';
+          ctx.fillRect(100, 90, 520, 280);
+          // Core wall opening
+          ctx.strokeRect(290, 175, 120, 110);
+        }
+
+        // Layer 2: A-GRID (Structural Axes A-E & 1-4)
+        if (isVisible('A-GRID')) {
+          const xs = [120, 280, 440, 600];
+          const xLabels = ['A', 'B', 'C', 'D'];
+          const ys = [110, 230, 350];
+          const yLabels = ['1', '2', '3'];
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.65)';
+          ctx.lineWidth = 1 / zoom;
+          ctx.setLineDash([10, 5, 2, 5]);
+          xs.forEach((x, idx) => {
+            ctx.beginPath(); ctx.moveTo(x, 45); ctx.lineTo(x, 410); ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.beginPath(); ctx.arc(x, 30, 13, 0, Math.PI * 2); ctx.stroke();
+            ctx.fillStyle = '#EF4444';
+            ctx.font = '600 11px "JetBrains Mono", monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(xLabels[idx], x, 34);
+            ctx.setLineDash([10, 5, 2, 5]);
+          });
+          ys.forEach((y, idx) => {
+            ctx.beginPath(); ctx.moveTo(55, y); ctx.lineTo(660, y); ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.beginPath(); ctx.arc(40, y, 13, 0, Math.PI * 2); ctx.stroke();
+            ctx.fillStyle = '#EF4444';
+            ctx.font = '600 11px "JetBrains Mono", monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(yLabels[idx], 40, y + 4);
+            ctx.setLineDash([10, 5, 2, 5]);
+          });
+          ctx.setLineDash([]);
+          ctx.textAlign = 'left';
+        }
+
+        // Layer 3: S-COLS (Columns)
+        if (isVisible('S-COLS')) {
+          const xs = [120, 280, 440, 600];
+          const ys = [110, 230, 350];
+          xs.forEach(x => {
+            ys.forEach(y => {
+              ctx.fillStyle = 'rgba(6, 182, 212, 0.35)';
+              ctx.strokeStyle = '#06B6D4';
+              ctx.lineWidth = 1.6 / zoom;
+              ctx.fillRect(x - 10, y - 10, 20, 20);
+              ctx.strokeRect(x - 10, y - 10, 20, 20);
+            });
+          });
+        }
+
+        // Layer 4: A-DIM (Dimensions)
+        if (isVisible('A-DIM')) {
+          userDistances.forEach(d => {
+            ctx.strokeStyle = '#F59E0B';
+            ctx.lineWidth = 1.5 / zoom;
+            ctx.beginPath(); ctx.moveTo(d.x1, d.y1); ctx.lineTo(d.x2, d.y2); ctx.stroke();
+            ctx.fillStyle = '#F59E0B';
+            ctx.beginPath(); ctx.arc(d.x1, d.y1, 3.5 / zoom, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(d.x2, d.y2, 3.5 / zoom, 0, Math.PI * 2); ctx.fill();
+            ctx.font = '600 11px "JetBrains Mono", monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(d.meters, (d.x1 + d.x2) / 2, (d.y1 + d.y2) / 2 - 8);
+            ctx.textAlign = 'left';
+          });
+        }
+
+        // Layer 5: A-ANNO (Revision Clouds)
+        if (isVisible('A-ANNO')) {
+          userClouds.forEach(c => {
+            ctx.strokeStyle = '#F59E0B';
+            ctx.lineWidth = 1.8 / zoom;
+            ctx.setLineDash([5, 3]);
+            ctx.beginPath();
+            ctx.ellipse(c.x, c.y, 44, 26, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = '#F59E0B';
+            ctx.font = '600 10px "JetBrains Mono", monospace';
+            ctx.fillText(c.label, c.x - 18, c.y - 30);
+          });
+        }
+
+        // Active area polygon
+        if (areaPoints.length > 0) {
+          ctx.strokeStyle = '#10B981';
+          ctx.fillStyle = 'rgba(16, 185, 129, 0.16)';
+          ctx.lineWidth = 1.8 / zoom;
+          ctx.beginPath();
+          areaPoints.forEach((pt, idx) => idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y));
+          if (areaPoints.length > 2) ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        ctx.restore();
+        if (zoomEl) zoomEl.textContent = 'Zoom: ' + Math.round(zoom * 100) + '%';
+      }
+
+      function screenToWorld(cx, cy) {
+        const rect = canvas.getBoundingClientRect();
+        return {
+          x: camX + ((cx - rect.left) - rect.width / 2) / zoom,
+          y: camY + ((cy - rect.top) - rect.height / 2) / zoom
+        };
+      }
+
+      canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.15 : 0.87;
+        zoom = Math.max(0.35, Math.min(4.0, zoom * factor));
+        draw();
+      }, { passive: false });
+
+      canvas.addEventListener('mousedown', (e) => {
+        const pt = screenToWorld(e.clientX, e.clientY);
+        if (activeTool === 'pan') {
+          dragging = true;
+          lastX = e.clientX;
+          lastY = e.clientY;
+        } else if (activeTool === 'distance') {
+          if (!pendingPoint) {
+            pendingPoint = pt;
+            if (readoutEl) readoutEl.textContent = 'Distance: Click second point...';
+          } else {
+            const distPx = Math.hypot(pt.x - pendingPoint.x, pt.y - pendingPoint.y);
+            const meters = (distPx / 25).toFixed(2) + ' m';
+            userDistances.push({ x1: pendingPoint.x, y1: pendingPoint.y, x2: pt.x, y2: pt.y, meters });
+            if (readoutEl) readoutEl.textContent = 'Measured Distance: ' + meters;
+            pendingPoint = null;
+            draw();
+          }
+        } else if (activeTool === 'area') {
+          areaPoints.push(pt);
+          if (readoutEl) readoutEl.textContent = 'Area Points: ' + areaPoints.length + ' (click more points)';
+          draw();
+        } else if (activeTool === 'cloud') {
+          userClouds.push({ x: pt.x, y: pt.y, label: 'REV-0' + (userClouds.length + 4) });
+          if (readoutEl) readoutEl.textContent = 'Added Revision Cloud #' + userClouds.length;
+          draw();
+        }
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (e.target === canvas) {
+          const pt = screenToWorld(e.clientX, e.clientY);
+          if (coordsEl) coordsEl.textContent = 'X: ' + (pt.x / 25).toFixed(2) + ' m · Y: ' + (pt.y / 25).toFixed(2) + ' m';
+        }
+        if (!dragging) return;
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        camX -= dx / zoom;
+        camY -= dy / zoom;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        draw();
+      });
+
+      window.addEventListener('mouseup', () => { dragging = false; });
+
+      toolBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          activeTool = btn.dataset.tool;
+          pendingPoint = null;
+          toolBtns.forEach(b => {
+            const act = b === btn;
+            b.setAttribute('aria-pressed', String(act));
+            b.className = act
+              ? 'cad-tool-btn inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm bg-primary-container text-on-primary-container font-label text-label-md transition-colors'
+              : 'cad-tool-btn inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm bg-transparent text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface font-label text-label-md transition-colors';
+          });
+          if (readoutEl) readoutEl.textContent = 'Active Tool: ' + activeTool.toUpperCase();
+        });
+      });
+
+      document.getElementById('cad-zoom-in').addEventListener('click', () => { zoom = Math.min(4.0, zoom * 1.25); draw(); });
+      document.getElementById('cad-zoom-out').addEventListener('click', () => { zoom = Math.max(0.35, zoom * 0.8); draw(); });
+      document.getElementById('cad-zoom-fit').addEventListener('click', () => { camX = 360; camY = 230; zoom = 1.0; draw(); });
+
+      if (clearMarkupsBtn) {
+        clearMarkupsBtn.addEventListener('click', () => {
+          userDistances.length = 0;
+          userClouds.length = 0;
+          areaPoints = [];
+          pendingPoint = null;
+          draw();
+        });
+      }
+
+      if (toggleAllLayersBtn) {
+        toggleAllLayersBtn.addEventListener('click', () => {
+          layers.forEach(l => { l.visible = true; });
+          renderLayersList();
+          draw();
+        });
+      }
+
+      if (toggleBgBtn) {
+        toggleBgBtn.addEventListener('click', () => {
+          darkBg = !darkBg;
+          if (cadBgLabel) cadBgLabel.textContent = darkBg ? 'خلفية داكنة' : 'خلفية فاتحة';
+          draw();
+        });
+      }
+
+      if (toggleOsnapBtn) {
+        toggleOsnapBtn.addEventListener('click', () => {
+          osnap = !osnap;
+          toggleOsnapBtn.querySelector('span').textContent = osnap ? 'OSNAP: ON' : 'OSNAP: OFF';
+        });
+      }
+
+      spaceTabs.forEach(tab => {
+        tab.addEventListener('click', () => {
+          spaceTabs.forEach(t => {
+            const act = t === tab;
+            t.className = act
+              ? 'space-tab px-gutter-sm py-0.5 rounded-sm bg-secondary-container text-on-secondary-container font-mono text-mono-sm'
+              : 'space-tab px-gutter-sm py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm';
+          });
+          draw();
+        });
+      });
+
+      renderLayersList();
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+    })();
+  </script>
+
+
+</body></html>

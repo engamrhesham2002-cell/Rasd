@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-rasd-theme="rasd-cyber" data-rasd-mode="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0B0F14" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Rasd | مدير ملفات المشاريع</title>
+    <script>
+      // Apply persisted shell preferences before first paint (no theme flash).
+      (function () {
+        try {
+          var root = document.documentElement;
+          var theme = localStorage.getItem('rasd_theme');
+          var mode = localStorage.getItem('rasd_mode');
+          var lang = localStorage.getItem('rasd_lang');
+          var ws = localStorage.getItem('rasd_active_ws');
+          if (theme) root.dataset.rasdTheme = theme;
+          if (mode === 'light' || mode === 'dark') root.dataset.rasdMode = mode;
+          if (lang === 'en' || lang === 'ar') {
+            root.lang = lang;
+            root.dir = lang === 'ar' ? 'rtl' : 'ltr';
+          }
+          if (ws && ['1', '2', '3', '4', '5'].indexOf(ws) >= 0) {
+            root.dataset.rasdWs = ws;
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,1139 @@
+<!DOCTYPE html><html lang="ar" dir="rtl"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RASD (راصد) — Projects Home Dashboard</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#0B0F14',
+        'surface-container-low': '#0E131A',
+        'surface-container': '#111720',
+        'surface-container-high': '#161E29',
+        'surface-container-highest': '#1D2735',
+        'on-surface': '#EEF1F8',
+        'on-surface-variant': '#94A3B8',
+        'outline': '#1E293B',
+        'outline-variant': '#2B394D',
+        'primary': '#10B981',
+        'on-primary': '#002113',
+        'primary-container': '#003824',
+        'on-primary-container': '#6FFBBE',
+        'secondary': '#06B6D4',
+        'on-secondary': '#001F26',
+        'secondary-container': '#003640',
+        'on-secondary-container': '#ACEDFF',
+        'error': '#FF5449',
+        'on-error': '#410002',
+        'warning': '#F59E0B',
+        'on-warning': '#1F1400',
+        'success': '#10B981',
+        'on-success': '#002113',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'headline': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'title': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'body': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'label': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['28px', { lineHeight: '36px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '30px', letterSpacing: '-0.1px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .omarchy-grid-bg {
+      background-image:
+        linear-gradient(to right, rgba(30, 41, 59, 0.25) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(30, 41, 59, 0.25) 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary-container selection:text-on-primary-container">
+
+  <div class="min-h-[1024px] flex flex-col bg-surface omarchy-grid-bg p-gutter-md gap-gutter-md" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- ===================================================================== -->
+    <!-- 1. OMARCHY / HYPRLAND TOP APP SHELL                                   -->
+    <!-- ===================================================================== -->
+    <header class="sticky top-0 z-30 rounded-md bg-surface-container border border-outline overflow-hidden">
+
+      <!-- 1A. Omarchy Minimal Titlebar -->
+      <div class="flex items-center justify-between px-gutter-lg py-gutter-sm border-b border-outline">
+        <!-- App Identity (Start / Right in RTL) -->
+        <div class="flex items-center gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-low border border-outline" dir="ltr">
+            <svg viewBox="0 0 260 72" class="w-14 h-4 shrink-0" role="img" aria-label="RASD">
+              <path d="M8 8 H48 V20 H56 V36 H48 V42 H56 V64 H42 V44 H22 V64 H8 Z M22 20 V32 H42 V20 Z" fill="#06B6D4"></path>
+              <path d="M72 16 H80 V8 H108 V16 H116 V64 H102 V44 H86 V64 H72 Z M86 20 V32 H102 V20 Z" fill="#10B981"></path>
+              <path d="M132 16 H140 V8 H176 V20 H146 V30 H172 V38 H180 V56 H172 V64 H132 V52 H164 V42 H138 V34 H132 Z" fill="#06B6D4"></path>
+              <path d="M196 8 H236 V16 H244 V56 H236 V64 H196 Z M210 20 V52 H230 V20 Z" fill="#10B981"></path>
+            </svg>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary">SYSTEM://RASD_v0.46.5</span>
+          </div>
+          <!-- Omarchy Workspaces Switcher (1..5) -->
+          <div id="omarchy-workspaces" role="group" aria-label="مساحات العمل" class="flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-low border border-outline" dir="ltr">
+            <span class="material-symbols-outlined text-label-lg text-secondary mr-1" aria-hidden="true">view_quilt</span>
+            <button type="button" data-ws="1" class="ws-btn px-2 py-0.5 rounded-sm bg-primary text-on-primary font-mono text-mono-sm transition-colors duration-state-change cursor-pointer">1</button>
+            <button type="button" data-ws="2" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-mono text-mono-sm transition-colors duration-state-change cursor-pointer">2</button>
+            <button type="button" data-ws="3" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-mono text-mono-sm transition-colors duration-state-change cursor-pointer">3</button>
+            <button type="button" data-ws="4" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-mono text-mono-sm transition-colors duration-state-change cursor-pointer">4</button>
+            <button type="button" data-ws="5" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-mono text-mono-sm transition-colors duration-state-change cursor-pointer">5</button>
+            <span id="ws-status-label" data-design-text-token="mono-sm" class="hidden lg:inline font-mono text-mono-sm text-secondary ml-1">WS-1</span>
+          </div>
+          <div class="hidden xl:flex items-center gap-gutter-sm">
+            <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-on-surface-variant">SYS // ENG. Amr Hesham</span>
+          </div>
+        </div>
+
+        <!-- Global Controls & Omarchy Window Controls (End / Left in RTL) -->
+        <div class="flex items-center gap-gutter-sm">
+          <!-- Language Toggle: عربي / EN -->
+          <button type="button" aria-label="تبديل اللغة" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-low border border-outline text-on-surface hover:bg-surface-container-high transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">translate</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">عربي / EN</span>
+          </button>
+
+          <!-- Win+Space Launcher Hint (Settings & Themes inside) -->
+          <span data-design-text-token="mono-sm" dir="ltr" class="hidden md:inline-flex items-center px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-low border border-outline font-mono text-mono-sm text-on-surface-variant">Win+Space</span>
+
+          <div class="w-px h-4 bg-outline" aria-hidden="true"></div>
+
+          <!-- Omarchy Window Controls -->
+          <div class="flex items-center gap-gutter-xs" dir="ltr">
+            <button type="button" aria-label="Minimize window" class="w-7 h-7 rounded-sm bg-surface-container-high border border-outline text-on-surface-variant hover:text-on-surface hover:border-outline-variant flex items-center justify-center transition-colors duration-state-change">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">─</span>
+            </button>
+            <button type="button" aria-label="Maximize window" class="w-7 h-7 rounded-sm bg-surface-container-high border border-outline text-on-surface-variant hover:text-on-surface hover:border-outline-variant flex items-center justify-center transition-colors duration-state-change">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">□</span>
+            </button>
+            <button type="button" aria-label="Close window" class="w-7 h-7 rounded-sm bg-surface-container-high border border-outline text-error hover:bg-error hover:text-on-error flex items-center justify-center transition-colors duration-state-change">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">×</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 1B. Browser-Style Tab Bar (Pinned Icon Tabs + Project Tabs + New Tab) -->
+      <div class="flex items-center gap-gutter-sm px-gutter-lg py-gutter-xs bg-surface border-b border-outline overflow-x-auto">
+        <!-- Pinned Tabs (Icon-only) -->
+        <div class="flex items-center gap-gutter-xs pl-gutter-sm border-l border-outline">
+          <button type="button" title="اللوحة الرئيسية" aria-label="اللوحة الرئيسية" class="inline-flex items-center justify-center w-8 h-7 rounded-sm bg-surface-container text-primary border border-outline-variant">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">terminal</span>
+          </button>
+          <button type="button" title="المفكرة السريعة" aria-label="المفكرة السريعة" class="inline-flex items-center justify-center w-8 h-7 rounded-sm bg-transparent text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">event_note</span>
+          </button>
+        </div>
+
+        <!-- Regular Project Tabs -->
+        <div data-component-id="tabs-with-icon" data-component-type="tabs" data-component-variant="with-icon" class="flex items-center gap-gutter-xs flex-1">
+          <div role="tablist" aria-label="تبويبات مساحة العمل" class="flex items-center gap-gutter-xs">
+            <!-- Active Tab: Projects Home -->
+            <div class="inline-flex items-center gap-gutter-sm px-gutter-md py-1 rounded-sm bg-surface-container-high border border-outline-variant text-on-surface">
+              <span class="material-symbols-outlined text-label-lg text-primary" aria-hidden="true">grid_view</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md whitespace-nowrap">المشاريع</span>
+              <button type="button" aria-label="إغلاق تبويب المشاريع" class="inline-flex items-center justify-center w-4 h-4 rounded-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface">
+                <span class="material-symbols-outlined text-label-sm" aria-hidden="true">close</span>
+              </button>
+            </div>
+
+            <!-- Inactive Project Tab -->
+            <div class="inline-flex items-center gap-gutter-sm px-gutter-md py-1 rounded-sm bg-surface-container-low border border-outline text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer">
+              <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">architecture</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md whitespace-nowrap">برج النخيل الإداري</span>
+              <button type="button" aria-label="إغلاق تبويب برج النخيل الإداري" class="inline-flex items-center justify-center w-4 h-4 rounded-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface">
+                <span class="material-symbols-outlined text-label-sm" aria-hidden="true">close</span>
+              </button>
+            </div>
+
+            <!-- Inactive Project Tab 2 -->
+            <div class="hidden md:inline-flex items-center gap-gutter-sm px-gutter-md py-1 rounded-sm bg-surface-container-low border border-outline text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer">
+              <span class="material-symbols-outlined text-label-lg text-primary" aria-hidden="true">park</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md whitespace-nowrap">فيلا الياسمين - لاندسكيب</span>
+              <button type="button" aria-label="إغلاق تبويب فيلا الياسمين" class="inline-flex items-center justify-center w-4 h-4 rounded-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface">
+                <span class="material-symbols-outlined text-label-sm" aria-hidden="true">close</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- New Tab (+) Button -->
+          <button id="new-tab-btn" type="button" aria-label="فتح تبويب جديد" class="inline-flex items-center justify-center w-7 h-7 rounded-sm text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 1C. Horizontal Bookmarks Bar -->
+      <div class="flex items-center justify-between gap-gutter-md px-gutter-lg py-gutter-xs bg-surface-container-low border-b border-outline overflow-x-auto">
+        <div id="bookmarks-list" class="flex items-center gap-gutter-sm">
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-transparent border border-transparent text-on-surface-variant hover:bg-surface-container hover:border-outline hover:text-on-surface font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">calendar_today</span>
+            <span data-design-text-token="label-md" dir="ltr">Google Calendar</span>
+          </button>
+
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-transparent border border-transparent text-on-surface-variant hover:bg-surface-container hover:border-outline hover:text-on-surface font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-label-lg text-warning" aria-hidden="true">lightbulb</span>
+            <span data-design-text-token="label-md" dir="ltr">Google Keep</span>
+          </button>
+
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-transparent border border-transparent text-on-surface-variant hover:bg-surface-container hover:border-outline hover:text-on-surface font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-label-lg text-error" aria-hidden="true">design_services</span>
+            <span data-design-text-token="label-md" dir="ltr">AutoCAD 2024</span>
+          </button>
+
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-transparent border border-transparent text-on-surface-variant hover:bg-surface-container hover:border-outline hover:text-on-surface font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-label-lg text-primary" aria-hidden="true">auto_awesome</span>
+            <span data-design-text-token="label-md" dir="ltr">Gemini</span>
+          </button>
+
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-transparent border border-transparent text-on-surface-variant hover:bg-surface-container hover:border-outline hover:text-on-surface font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-label-lg text-primary" aria-hidden="true">chat</span>
+            <span data-design-text-token="label-md" dir="ltr">WhatsApp Web</span>
+          </button>
+        </div>
+
+        <button id="add-bookmark-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:border-outline-variant transition-colors duration-state-change whitespace-nowrap shrink-0">
+          <span class="material-symbols-outlined text-label-md text-secondary" aria-hidden="true">add</span>
+          <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm">+ Bookmark</span>
+        </button>
+      </div>
+
+      <!-- 1D. Compact Daily Quest HUD Strip -->
+      <div class="flex flex-wrap items-center justify-between gap-gutter-md px-gutter-lg py-gutter-xs bg-surface text-on-surface">
+        <div class="flex items-center gap-gutter-md flex-wrap">
+          <div class="inline-flex items-center gap-gutter-xs">
+            <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">bolt</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary">مهام اليوم</span>
+            <span data-design-text-token="mono-sm" dir="ltr" id="quest-progress" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">[2/3]</span>
+          </div>
+
+          <div class="w-px h-3.5 bg-outline" aria-hidden="true"></div>
+
+          <!-- Quick Check-off Tasks -->
+          <div class="flex items-center gap-gutter-md flex-wrap">
+            <label class="inline-flex items-center gap-gutter-xs cursor-pointer group">
+              <input type="checkbox" checked class="quest-checkbox w-3.5 h-3.5 rounded-sm bg-surface-container border-outline-variant text-primary focus:ring-secondary focus:ring-offset-0">
+              <span data-design-text-token="label-sm" class="quest-label font-label text-label-sm text-on-surface-variant line-through">مراجعة لوحات المحاور والأعمدة - برج النخيل</span>
+            </label>
+
+            <label class="inline-flex items-center gap-gutter-xs cursor-pointer group">
+              <input type="checkbox" checked class="quest-checkbox w-3.5 h-3.5 rounded-sm bg-surface-container border-outline-variant text-primary focus:ring-secondary focus:ring-offset-0">
+              <span data-design-text-token="label-sm" class="quest-label font-label text-label-sm text-on-surface-variant line-through">اعتماد حصر كميات شبكة الري</span>
+            </label>
+
+            <label class="inline-flex items-center gap-gutter-xs cursor-pointer group">
+              <input type="checkbox" class="quest-checkbox w-3.5 h-3.5 rounded-sm bg-surface-container border-outline-variant text-primary focus:ring-secondary focus:ring-offset-0">
+              <span data-design-text-token="label-sm" class="quest-label font-label text-label-sm text-on-surface group-hover:text-primary transition-colors">اجتماع المكتب الفني الساعة 16:00</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Offline-first Sync Status Badge & Drawer Trigger -->
+        <div class="flex items-center gap-gutter-sm shrink-0">
+          <div class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-full bg-primary-container text-on-primary-container">
+            <span class="material-symbols-outlined text-label-sm" aria-hidden="true">verified_user</span>
+            <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm">SQLite WAL · Offline Ready</span>
+          </div>
+
+          <button id="open-quest-drawer-btn" type="button" aria-controls="quest-drawer" aria-expanded="true" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-surface-container border border-outline text-on-surface hover:bg-surface-container-high hover:border-outline-variant transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">dock_to_right</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">إدارة المهام</span>
+          </button>
+        </div>
+      </div>
+
+    </header>
+
+    <!-- ===================================================================== -->
+    <!-- 2. HYPRLAND TILED WORKSPACE: PROJECTS HOME DASHBOARD                  -->
+    <!-- ===================================================================== -->
+    <main class="flex-1 w-full rounded-md bg-surface-container border border-secondary overflow-hidden flex flex-col">
+      <!-- Tiled Window Titlebar -->
+      <div class="px-gutter-lg py-gutter-xs bg-surface-container-low border-b border-outline flex flex-wrap items-center justify-between gap-gutter-sm">
+        <div class="flex items-center gap-gutter-sm" dir="ltr">
+          <span class="w-2.5 h-2.5 rounded-full bg-primary" aria-hidden="true"></span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary">root@rasd:~/projects$</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface">ls -la --active</span>
+        </div>
+        <div class="flex items-center gap-gutter-xs">
+          <span data-design-text-token="mono-sm" class="px-gutter-sm py-0.5 rounded-sm bg-secondary-container text-on-secondary-container font-mono text-mono-sm">OMARCHY // HYPRLAND</span>
+          <span data-design-text-token="mono-sm" class="px-gutter-sm py-0.5 rounded-sm bg-primary-container text-on-primary-container font-mono text-mono-sm">OFFLINE-FIRST</span>
+        </div>
+      </div>
+
+      <div class="flex-1 w-full max-w-7xl mx-auto px-page-margin py-gutter-xl flex flex-col gap-gutter-xl">
+
+      <!-- 2A. Top Action & Utility Header -->
+      <section aria-label="إجراءات المشاريع والأدوات" class="flex flex-wrap items-center justify-between gap-gutter-lg">
+        <div class="flex flex-wrap items-center gap-gutter-md">
+          <!-- Primary CTA: + مشروع جديد -->
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary font-label text-label-lg hover:bg-primary-container hover:text-on-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+            <span data-design-text-token="label-lg">مشروع جديد</span>
+          </button>
+
+          <!-- Global Projects World Map Button (Shared Across All Workspaces) -->
+          <button id="global-world-map-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-surface-container border border-secondary text-on-surface font-label text-label-md hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md text-secondary" aria-hidden="true">public</span>
+            <span data-design-text-token="label-md">خريطة عالم المشاريع</span>
+          </button>
+
+          <!-- Secondary Utility Buttons -->
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-surface-container border border-outline text-on-surface font-label text-label-md hover:bg-surface-container-high hover:border-outline-variant focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined text-title-md text-secondary" aria-hidden="true">terminal</span>
+              <span data-design-text-token="label-md">مجلد Log</span>
+            </button>
+
+            <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-surface-container border border-outline text-on-surface font-label text-label-md hover:bg-surface-container-high hover:border-outline-variant focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">folder_open</span>
+              <span data-design-text-token="label-md">مسار الحفظ</span>
+            </button>
+
+            <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-surface-container border border-outline text-on-surface font-label text-label-md hover:bg-surface-container-high hover:border-outline-variant focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">sync_alt</span>
+              <span data-design-text-token="label-md">استيراد / تصدير</span>
+            </button>
+
+            <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-surface-container border border-outline text-on-surface font-label text-label-md hover:bg-surface-container-high hover:border-outline-variant focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">system_update_alt</span>
+              <span data-design-text-token="label-md">تحديث البرنامج</span>
+            </button>
+
+            <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-surface-container border border-outline text-on-surface font-label text-label-md hover:bg-surface-container-high hover:border-outline-variant focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">lock</span>
+              <span data-design-text-token="label-md">حماية البرنامج</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Local Workspace Path Indicator -->
+        <div class="hidden xl:flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded bg-surface-container-low border border-outline">
+          <span class="material-symbols-outlined text-label-lg text-on-surface-variant" aria-hidden="true">hard_drive</span>
+          <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-on-surface-variant">D:\RASD_Projects\</span>
+        </div>
+      </section>
+
+      <!-- 2B. Stats & Filter Strip -->
+      <section aria-label="إحصائيات وتصفية المشاريع" class="flex flex-col gap-gutter-lg">
+        <!-- 3 KPI Summary Pills -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-gutter-lg items-stretch">
+          <!-- KPI 1: Active Projects -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-container border border-outline rounded-md p-gutter-lg flex items-center justify-between gap-gutter-lg h-full">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">المشاريع النشطة</span>
+              <span data-design-text-token="display-md" id="kpi-active-count" class="font-mono text-display-md text-on-surface tabular-nums">4</span>
+            </div>
+            <div class="w-10 h-10 rounded bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-headline-md" aria-hidden="true">folder_managed</span>
+            </div>
+          </article>
+
+          <!-- KPI 2: Indexed Files -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-container border border-outline rounded-md p-gutter-lg flex items-center justify-between gap-gutter-lg h-full">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">الملفات المفهرسة</span>
+              <span data-design-text-token="display-md" class="font-mono text-display-md text-secondary tabular-nums">5,793</span>
+            </div>
+            <div class="w-10 h-10 rounded bg-secondary-container text-on-secondary-container flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-headline-md" aria-hidden="true">inventory_2</span>
+            </div>
+          </article>
+
+          <!-- KPI 3: Favorites -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-container border border-outline rounded-md p-gutter-lg flex items-center justify-between gap-gutter-lg h-full">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">المفضلة</span>
+              <span data-design-text-token="display-md" id="kpi-fav-count" class="font-mono text-display-md text-warning tabular-nums">2</span>
+            </div>
+            <div class="w-10 h-10 rounded bg-surface-container-high border border-outline-variant text-warning flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">star</span>
+            </div>
+          </article>
+        </div>
+
+        <!-- Instant Search + Filter Tabs -->
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-gutter-md">
+          <!-- Instant Search Input -->
+          <label data-component-id="input-field-icon" data-component-type="input-field" data-component-variant="with-icon" class="relative flex items-center w-full lg:w-96 rounded bg-surface-container-low border border-outline px-gutter-md py-gutter-sm gap-gutter-sm focus-within:border-secondary focus-within:ring-1 focus-within:ring-secondary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md text-secondary shrink-0" aria-hidden="true">search</span>
+            <input id="project-search" type="search" placeholder="ابحث عن مشروع..." class="w-full bg-transparent border-0 p-0 font-body text-body-md text-on-surface placeholder:text-on-surface-variant focus:ring-0 focus:outline-none">
+            <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-on-surface-variant bg-surface-container px-gutter-xs py-0.5 rounded-sm border border-outline shrink-0">Ctrl+K</span>
+          </label>
+
+          <!-- Filter Tabs -->
+          <div data-component-id="tabs-horizontal" data-component-type="tabs" data-component-variant="horizontal" class="overflow-x-auto">
+            <div role="tablist" aria-label="تصفية المشاريع" class="inline-flex items-center gap-gutter-xs p-gutter-xs rounded bg-surface-container border border-outline">
+              <button role="tab" data-filter="all" aria-selected="true" tabindex="0" class="filter-tab px-gutter-md py-gutter-xs rounded-sm bg-primary text-on-primary font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+                <span data-design-text-token="label-md">الكل</span>
+              </button>
+              <button role="tab" data-filter="favorites" aria-selected="false" tabindex="-1" class="filter-tab px-gutter-md py-gutter-xs rounded-sm bg-transparent text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+                <span data-design-text-token="label-md">المفضلة</span>
+              </button>
+              <button role="tab" data-filter="recent" aria-selected="false" tabindex="-1" class="filter-tab px-gutter-md py-gutter-xs rounded-sm bg-transparent text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+                <span data-design-text-token="label-md">آخر زيارة</span>
+              </button>
+              <button role="tab" data-filter="new" aria-selected="false" tabindex="-1" class="filter-tab px-gutter-md py-gutter-xs rounded-sm bg-transparent text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+                <span data-design-text-token="label-md">أضيف حديثاً</span>
+              </button>
+              <button role="tab" data-filter="alpha" aria-selected="false" tabindex="-1" class="filter-tab px-gutter-md py-gutter-xs rounded-sm bg-transparent text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+                <span data-design-text-token="label-md">الترتيب الأبجدي</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2C. Projects Card Grid (2x2 Responsive Cards) -->
+      <section aria-label="قائمة المشاريع الهندسية" class="flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between">
+          <h1 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">المشاريع الهندسية</h1>
+          <span data-design-text-token="mono-sm" id="visible-count-label" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">4 projects</span>
+        </div>
+
+        <div id="projects-grid" class="grid grid-cols-1 md:grid-cols-2 gap-gutter-xl items-stretch">
+
+          <!-- Project Card 1: برج النخيل الإداري -->
+          <article data-component-id="card-action" data-component-type="card" data-component-variant="action" data-title="برج النخيل الإداري" data-path="root@rasd:~/Palm_Tower" data-favorite="true" data-order="1" class="project-card bg-surface-container border border-outline rounded-md overflow-hidden flex flex-col hover:bg-surface-container-high hover:border-outline-variant transition-colors duration-state-change ease-state-change h-full">
+            <header class="px-gutter-lg py-gutter-sm border-b border-outline flex items-center justify-between gap-gutter-sm bg-surface-container-low">
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-secondary truncate">root@rasd:~/Palm_Tower</span>
+              <div class="flex items-center gap-gutter-xs shrink-0">
+                <button type="button" aria-label="إزالة من المفضلة" class="fav-btn p-gutter-xs rounded-sm text-warning hover:bg-surface-container-highest transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-title-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">star</span>
+                </button>
+                <button type="button" aria-label="فتح في تبويب جديد" class="p-gutter-xs rounded-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-primary transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-title-md" aria-hidden="true">open_in_new</span>
+                </button>
+              </div>
+            </header>
+
+            <div class="h-44 w-full bg-surface-container-highest overflow-hidden relative">
+              <img src="images/image_1.png" alt="برج النخيل الإداري" class="w-full h-full object-cover">
+              <div class="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-surface-container to-transparent"></div>
+            </div>
+
+            <div class="p-gutter-lg flex flex-col gap-gutter-xs flex-1">
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface text-balance">برج النخيل الإداري</h2>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">مخططات إنشائية ومعمارية · اللوحات التنفيذية وحصر الكميات</p>
+            </div>
+
+            <footer class="px-gutter-lg py-gutter-md border-t border-outline flex items-center justify-between gap-gutter-sm text-on-surface-variant">
+              <div class="flex items-center gap-gutter-md">
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">14 subfolders</span>
+                <span class="w-1 h-1 rounded-full bg-outline-variant" aria-hidden="true"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary tabular-nums">1,840 files</span>
+              </div>
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm tabular-nums">11-12-2026</span>
+            </footer>
+          </article>
+
+          <!-- Project Card 2: فيلا الياسمين - لاندسكيب -->
+          <article data-component-id="card-action" data-component-type="card" data-component-variant="action" data-title="فيلا الياسمين - لاندسكيب" data-path="root@rasd:~/Yasmin_Villa_Landscape" data-favorite="true" data-order="2" class="project-card bg-surface-container border border-outline rounded-md overflow-hidden flex flex-col hover:bg-surface-container-high hover:border-outline-variant transition-colors duration-state-change ease-state-change h-full">
+            <header class="px-gutter-lg py-gutter-sm border-b border-outline flex items-center justify-between gap-gutter-sm bg-surface-container-low">
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-secondary truncate">root@rasd:~/Yasmin_Villa_Landscape</span>
+              <div class="flex items-center gap-gutter-xs shrink-0">
+                <button type="button" aria-label="إزالة من المفضلة" class="fav-btn p-gutter-xs rounded-sm text-warning hover:bg-surface-container-highest transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-title-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">star</span>
+                </button>
+                <button type="button" aria-label="فتح في تبويب جديد" class="p-gutter-xs rounded-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-primary transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-title-md" aria-hidden="true">open_in_new</span>
+                </button>
+              </div>
+            </header>
+
+            <div class="h-44 w-full bg-surface-container-highest overflow-hidden relative">
+              <img src="images/image_2.png" alt="فيلا الياسمين - لاندسكيب" class="w-full h-full object-cover">
+              <div class="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-surface-container to-transparent"></div>
+            </div>
+
+            <div class="p-gutter-lg flex flex-col gap-gutter-xs flex-1">
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface text-balance">فيلا الياسمين - لاندسكيب</h2>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">تنسيق الموقع العام · شبكات الري والإنارة الخارجية</p>
+            </div>
+
+            <footer class="px-gutter-lg py-gutter-md border-t border-outline flex items-center justify-between gap-gutter-sm text-on-surface-variant">
+              <div class="flex items-center gap-gutter-md">
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">6 subfolders</span>
+                <span class="w-1 h-1 rounded-full bg-outline-variant" aria-hidden="true"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary tabular-nums">920 files</span>
+              </div>
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm tabular-nums">09-12-2026</span>
+            </footer>
+          </article>
+
+          <!-- Project Card 3: كمبوند الساحل الشمالي -->
+          <article data-component-id="card-action" data-component-type="card" data-component-variant="action" data-title="كمبوند الساحل الشمالي" data-path="root@rasd:~/North_Coast_Compound" data-favorite="false" data-order="3" class="project-card bg-surface-container border border-outline rounded-md overflow-hidden flex flex-col hover:bg-surface-container-high hover:border-outline-variant transition-colors duration-state-change ease-state-change h-full">
+            <header class="px-gutter-lg py-gutter-sm border-b border-outline flex items-center justify-between gap-gutter-sm bg-surface-container-low">
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-secondary truncate">root@rasd:~/North_Coast_Compound</span>
+              <div class="flex items-center gap-gutter-xs shrink-0">
+                <button type="button" aria-label="إضافة للمفضلة" class="fav-btn p-gutter-xs rounded-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-warning transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-title-md" aria-hidden="true">star</span>
+                </button>
+                <button type="button" aria-label="فتح في تبويب جديد" class="p-gutter-xs rounded-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-primary transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-title-md" aria-hidden="true">open_in_new</span>
+                </button>
+              </div>
+            </header>
+
+            <div class="h-44 w-full bg-surface-container-highest overflow-hidden relative">
+              <img src="images/image_3.png" alt="كمبوند الساحل الشمالي" class="w-full h-full object-cover">
+              <div class="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-surface-container to-transparent"></div>
+            </div>
+
+            <div class="p-gutter-lg flex flex-col gap-gutter-xs flex-1">
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface text-balance">كمبوند الساحل الشمالي</h2>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">تخطيط حضري وبنية تحتية · مستخلصات المقاولين</p>
+            </div>
+
+            <footer class="px-gutter-lg py-gutter-md border-t border-outline flex items-center justify-between gap-gutter-sm text-on-surface-variant">
+              <div class="flex items-center gap-gutter-md">
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">11 subfolders</span>
+                <span class="w-1 h-1 rounded-full bg-outline-variant" aria-hidden="true"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary tabular-nums">2,150 files</span>
+              </div>
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm tabular-nums">05-12-2026</span>
+            </footer>
+          </article>
+
+          <!-- Project Card 4: مشروع حدائق أكتوبر -->
+          <article data-component-id="card-action" data-component-type="card" data-component-variant="action" data-title="مشروع حدائق أكتوبر" data-path="root@rasd:~/October_Gardens" data-favorite="false" data-order="4" class="project-card bg-surface-container border border-outline rounded-md overflow-hidden flex flex-col hover:bg-surface-container-high hover:border-outline-variant transition-colors duration-state-change ease-state-change h-full">
+            <header class="px-gutter-lg py-gutter-sm border-b border-outline flex items-center justify-between gap-gutter-sm bg-surface-container-low">
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-secondary truncate">root@rasd:~/October_Gardens</span>
+              <div class="flex items-center gap-gutter-xs shrink-0">
+                <button type="button" aria-label="إضافة للمفضلة" class="fav-btn p-gutter-xs rounded-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-warning transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-title-md" aria-hidden="true">star</span>
+                </button>
+                <button type="button" aria-label="فتح في تبويب جديد" class="p-gutter-xs rounded-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-primary transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-title-md" aria-hidden="true">open_in_new</span>
+                </button>
+              </div>
+            </header>
+
+            <div class="h-44 w-full bg-surface-container-highest overflow-hidden relative">
+              <img src="images/image_4.png" alt="مشروع حدائق أكتوبر" class="w-full h-full object-cover">
+              <div class="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-surface-container to-transparent"></div>
+            </div>
+
+            <div class="p-gutter-lg flex flex-col gap-gutter-xs flex-1">
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface text-balance">مشروع حدائق أكتوبر</h2>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">لوحات AutoCAD التنفيذية · تقارير الموقع والجدول الزمني</p>
+            </div>
+
+            <footer class="px-gutter-lg py-gutter-md border-t border-outline flex items-center justify-between gap-gutter-sm text-on-surface-variant">
+              <div class="flex items-center gap-gutter-md">
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">8 subfolders</span>
+                <span class="w-1 h-1 rounded-full bg-outline-variant" aria-hidden="true"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary tabular-nums">883 files</span>
+              </div>
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm tabular-nums">01-12-2026</span>
+            </footer>
+          </article>
+
+        </div>
+      </section>
+
+      </div>
+    </main>
+
+    <!-- ===================================================================== -->
+    <!-- 2B. OMARCHY BOTTOM KEYBIND / TELEMETRY BAR                            -->
+    <!-- ===================================================================== -->
+    <footer class="w-full px-gutter-md py-gutter-xs rounded-md bg-surface-container border border-outline flex flex-wrap items-center justify-between gap-gutter-md">
+      <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-on-surface-variant">RASD (راصد) // TECHNICAL OFFICE COMMAND CENTER</span>
+      <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-primary">SUPER+N NEW PROJECT · SQLITE WAL SECURE</span>
+    </footer>
+
+    <!-- ===================================================================== -->
+    <!-- 3. DAILY QUEST & TASK MANAGEMENT SIDE DRAWER                          -->
+    <!-- ===================================================================== -->
+    <div id="quest-drawer-backdrop" class="fixed inset-0 z-40 bg-surface/60 transition-opacity duration-surface-enter"></div>
+
+    <aside id="quest-drawer" role="dialog" aria-label="إدارة مهام اليوم والجدول الهندسي" class="fixed inset-y-0 left-0 z-50 w-full sm:w-96 bg-surface-container border-r border-outline flex flex-col justify-between">
+      <!-- Drawer Top Section -->
+      <div class="flex flex-col">
+        <!-- Drawer Header -->
+        <div class="flex items-center justify-between px-gutter-lg py-gutter-md border-b border-outline bg-surface-container-low">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-headline-md text-secondary" aria-hidden="true">checklist</span>
+            <div class="flex flex-col">
+              <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">مهام اليوم والجدول</h2>
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-on-surface-variant">DAILY_QUEST // HUD</span>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-gutter-sm">
+            <span data-design-text-token="mono-sm" dir="ltr" id="drawer-quest-count" class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-sm bg-primary-container text-on-primary-container tabular-nums">2/5</span>
+            <button id="close-quest-drawer-btn" type="button" aria-label="إغلاق لوحة المهام" class="inline-flex items-center justify-center w-8 h-8 rounded-sm text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">close</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Quick Add Task Form -->
+        <form id="add-task-form" class="p-gutter-lg border-b border-outline bg-surface-container flex flex-col gap-gutter-sm">
+          <label class="sr-only" for="new-task-input">أضف مهمة هندسية جديدة</label>
+          <input id="new-task-input" type="text" placeholder="أضف مهمة هندسية جديدة..." class="w-full rounded bg-surface-container-low border border-outline px-gutter-md py-gutter-sm font-body text-body-md text-on-surface placeholder:text-on-surface-variant focus:border-secondary focus:ring-1 focus:ring-secondary focus:outline-none">
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <select id="new-task-project" aria-label="اختر المشروع" class="flex-1 rounded bg-surface-container-low border border-outline px-gutter-sm py-gutter-xs font-label text-label-md text-on-surface focus:border-secondary focus:ring-1 focus:ring-secondary focus:outline-none">
+              <option value="برج النخيل">برج النخيل</option>
+              <option value="فيلا الياسمين">فيلا الياسمين</option>
+              <option value="كمبوند الساحل">كمبوند الساحل</option>
+              <option value="حدائق أكتوبر">حدائق أكتوبر</option>
+              <option value="عام">عام</option>
+            </select>
+            <button type="submit" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-primary text-on-primary font-label text-label-md hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change shrink-0">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">add</span>
+              <span data-design-text-token="label-md">إضافة</span>
+            </button>
+          </div>
+        </form>
+
+        <!-- Today's Calendar Schedule -->
+        <div class="px-gutter-lg py-gutter-md border-b border-outline bg-surface-container-low flex flex-col gap-gutter-sm">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-gutter-xs">
+              <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">calendar_today</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">جدول اليوم</span>
+            </div>
+            <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-secondary">Google Calendar</span>
+          </div>
+
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="flex items-center justify-between gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm bg-surface-container border border-outline">
+              <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">مراجعة مخططات الموقع العام - الساحل</span>
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-secondary tabular-nums shrink-0">14:00</span>
+            </div>
+            <div class="flex items-center justify-between gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm bg-surface-container border border-outline">
+              <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">اجتماع المكتب الفني الأسبوعي</span>
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-primary tabular-nums shrink-0">16:00</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Task Checklist -->
+        <div class="p-gutter-lg flex flex-col gap-gutter-sm">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">قائمة المهام الهندسية</span>
+            <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-on-surface-variant">5 tasks</span>
+          </div>
+
+          <ul id="drawer-task-list" class="flex flex-col gap-gutter-sm">
+            <li class="drawer-task-item flex items-start justify-between gap-gutter-sm p-gutter-md rounded bg-surface-container-low border border-outline">
+              <label class="flex items-start gap-gutter-sm cursor-pointer flex-1">
+                <input type="checkbox" checked class="drawer-task-cb mt-0.5 w-4 h-4 rounded-sm bg-surface-container border-outline-variant text-primary focus:ring-secondary focus:ring-offset-0 shrink-0">
+                <div class="flex flex-col gap-gutter-xs">
+                  <span data-design-text-token="body-md" class="drawer-task-text font-body text-body-md text-on-surface-variant line-through">مراجعة لوحات المحاور والأعمدة</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary">برج النخيل</span>
+                </div>
+              </label>
+              <button type="button" aria-label="حذف المهمة" class="delete-task-btn p-gutter-xs rounded-sm text-on-surface-variant hover:text-error transition-colors">
+                <span class="material-symbols-outlined text-label-lg" aria-hidden="true">delete</span>
+              </button>
+            </li>
+
+            <li class="drawer-task-item flex items-start justify-between gap-gutter-sm p-gutter-md rounded bg-surface-container-low border border-outline">
+              <label class="flex items-start gap-gutter-sm cursor-pointer flex-1">
+                <input type="checkbox" checked class="drawer-task-cb mt-0.5 w-4 h-4 rounded-sm bg-surface-container border-outline-variant text-primary focus:ring-secondary focus:ring-offset-0 shrink-0">
+                <div class="flex flex-col gap-gutter-xs">
+                  <span data-design-text-token="body-md" class="drawer-task-text font-body text-body-md text-on-surface-variant line-through">اعتماد حصر كميات شبكة الري</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-primary">فيلا الياسمين</span>
+                </div>
+              </label>
+              <button type="button" aria-label="حذف المهمة" class="delete-task-btn p-gutter-xs rounded-sm text-on-surface-variant hover:text-error transition-colors">
+                <span class="material-symbols-outlined text-label-lg" aria-hidden="true">delete</span>
+              </button>
+            </li>
+
+            <li class="drawer-task-item flex items-start justify-between gap-gutter-sm p-gutter-md rounded bg-surface-container-low border border-outline">
+              <label class="flex items-start gap-gutter-sm cursor-pointer flex-1">
+                <input type="checkbox" class="drawer-task-cb mt-0.5 w-4 h-4 rounded-sm bg-surface-container border-outline-variant text-primary focus:ring-secondary focus:ring-offset-0 shrink-0">
+                <div class="flex flex-col gap-gutter-xs">
+                  <span data-design-text-token="body-md" class="drawer-task-text font-body text-body-md text-on-surface">تسليم مستخلص الأعمال الإنشائية رقم 4</span>
+                  <div class="flex items-center gap-gutter-sm">
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary">كمبوند الساحل</span>
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm px-gutter-xs py-0.5 rounded-sm bg-surface-container-highest text-warning">عاجل</span>
+                  </div>
+                </div>
+              </label>
+              <button type="button" aria-label="حذف المهمة" class="delete-task-btn p-gutter-xs rounded-sm text-on-surface-variant hover:text-error transition-colors">
+                <span class="material-symbols-outlined text-label-lg" aria-hidden="true">delete</span>
+              </button>
+            </li>
+
+            <li class="drawer-task-item flex items-start justify-between gap-gutter-sm p-gutter-md rounded bg-surface-container-low border border-outline">
+              <label class="flex items-start gap-gutter-sm cursor-pointer flex-1">
+                <input type="checkbox" class="drawer-task-cb mt-0.5 w-4 h-4 rounded-sm bg-surface-container border-outline-variant text-primary focus:ring-secondary focus:ring-offset-0 shrink-0">
+                <div class="flex flex-col gap-gutter-xs">
+                  <span data-design-text-token="body-md" class="drawer-task-text font-body text-body-md text-on-surface">تحديث ملفات AutoCAD التنفيذية للموقع</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">حدائق أكتوبر</span>
+                </div>
+              </label>
+              <button type="button" aria-label="حذف المهمة" class="delete-task-btn p-gutter-xs rounded-sm text-on-surface-variant hover:text-error transition-colors">
+                <span class="material-symbols-outlined text-label-lg" aria-hidden="true">delete</span>
+              </button>
+            </li>
+
+            <li class="drawer-task-item flex items-start justify-between gap-gutter-sm p-gutter-md rounded bg-surface-container-low border border-outline">
+              <label class="flex items-start gap-gutter-sm cursor-pointer flex-1">
+                <input type="checkbox" class="drawer-task-cb mt-0.5 w-4 h-4 rounded-sm bg-surface-container border-outline-variant text-primary focus:ring-secondary focus:ring-offset-0 shrink-0">
+                <div class="flex flex-col gap-gutter-xs">
+                  <span data-design-text-token="body-md" class="drawer-task-text font-body text-body-md text-on-surface">مراجعة مقايسة الإنارة الخارجية</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-primary">فيلا الياسمين</span>
+                </div>
+              </label>
+              <button type="button" aria-label="حذف المهمة" class="delete-task-btn p-gutter-xs rounded-sm text-on-surface-variant hover:text-error transition-colors">
+                <span class="material-symbols-outlined text-label-lg" aria-hidden="true">delete</span>
+              </button>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Drawer Footer -->
+      <footer class="px-gutter-lg py-gutter-md border-t border-outline bg-surface-container-low flex items-center justify-between gap-gutter-sm">
+        <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-on-surface-variant">SQLite WAL · Synced</span>
+        <button id="clear-completed-btn" type="button" class="px-gutter-sm py-gutter-xs rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:border-outline-variant font-label text-label-sm transition-colors duration-state-change">
+          <span data-design-text-token="label-sm">مسح المكتمل</span>
+        </button>
+      </footer>
+    </aside>
+
+  </div>
+
+  <script>
+    (function () {
+      const searchInput = document.getElementById('project-search');
+      const filterTabs = document.querySelectorAll('.filter-tab');
+      const cards = Array.from(document.querySelectorAll('.project-card'));
+      const grid = document.getElementById('projects-grid');
+      const favCountEl = document.getElementById('kpi-fav-count');
+      const visibleCountEl = document.getElementById('visible-count-label');
+      let currentFilter = 'all';
+
+      function updateFavCount() {
+        const favs = cards.filter(c => c.dataset.favorite === 'true').length;
+        if (favCountEl) favCountEl.textContent = String(favs);
+      }
+
+      function applyFilters() {
+        const query = (searchInput ? searchInput.value : '').trim().toLowerCase();
+        let ordered = [...cards];
+
+        if (currentFilter === 'alpha') {
+          ordered.sort((a, b) => a.dataset.title.localeCompare(b.dataset.title, 'ar'));
+        } else if (currentFilter === 'new') {
+          ordered.sort((a, b) => Number(b.dataset.order) - Number(a.dataset.order));
+        } else {
+          ordered.sort((a, b) => Number(a.dataset.order) - Number(b.dataset.order));
+        }
+
+        let visible = 0;
+        ordered.forEach(card => {
+          grid.appendChild(card);
+          const matchesQuery = !query ||
+            card.dataset.title.toLowerCase().includes(query) ||
+            card.dataset.path.toLowerCase().includes(query);
+          const matchesTab = currentFilter !== 'favorites' || card.dataset.favorite === 'true';
+
+          if (matchesQuery && matchesTab) {
+            card.hidden = false;
+            visible++;
+          } else {
+            card.hidden = true;
+          }
+        });
+
+        if (visibleCountEl) {
+          visibleCountEl.textContent = visible + (visible === 1 ? ' project' : ' projects');
+        }
+      }
+
+      filterTabs.forEach(tab => {
+        tab.addEventListener('click', () => {
+          currentFilter = tab.dataset.filter;
+          filterTabs.forEach(t => {
+            const active = t === tab;
+            t.setAttribute('aria-selected', String(active));
+            t.tabIndex = active ? 0 : -1;
+            t.className = active
+              ? 'filter-tab px-gutter-md py-gutter-xs rounded-sm bg-primary text-on-primary font-label text-label-md transition-colors duration-state-change whitespace-nowrap'
+              : 'filter-tab px-gutter-md py-gutter-xs rounded-sm bg-transparent text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-label text-label-md transition-colors duration-state-change whitespace-nowrap';
+          });
+          applyFilters();
+        });
+      });
+
+      if (searchInput) {
+        searchInput.addEventListener('input', applyFilters);
+      }
+
+      document.querySelectorAll('.fav-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const card = btn.closest('.project-card');
+          const icon = btn.querySelector('.material-symbols-outlined');
+          const isFav = card.dataset.favorite === 'true';
+          card.dataset.favorite = String(!isFav);
+          if (!isFav) {
+            btn.className = 'fav-btn p-gutter-xs rounded-sm text-warning hover:bg-surface-container-highest transition-colors duration-state-change';
+            icon.style.fontVariationSettings = "'FILL' 1";
+          } else {
+            btn.className = 'fav-btn p-gutter-xs rounded-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-warning transition-colors duration-state-change';
+            icon.style.fontVariationSettings = "'FILL' 0";
+          }
+          updateFavCount();
+          applyFilters();
+        });
+      });
+
+      const questCheckboxes = document.querySelectorAll('.quest-checkbox');
+      const questProgress = document.getElementById('quest-progress');
+      function updateQuestProgress() {
+        const total = questCheckboxes.length;
+        const done = Array.from(questCheckboxes).filter(cb => cb.checked).length;
+        if (questProgress) questProgress.textContent = '[' + done + '/' + total + ']';
+      }
+      questCheckboxes.forEach(cb => {
+        cb.addEventListener('change', () => {
+          const label = cb.nextElementSibling;
+          if (cb.checked) {
+            label.classList.add('line-through', 'text-on-surface-variant');
+            label.classList.remove('text-on-surface');
+          } else {
+            label.classList.remove('line-through', 'text-on-surface-variant');
+            label.classList.add('text-on-surface');
+          }
+          updateQuestProgress();
+        });
+      });
+
+      // Daily Quest & Task Management Side Drawer
+      const drawer = document.getElementById('quest-drawer');
+      const backdrop = document.getElementById('quest-drawer-backdrop');
+      const openDrawerBtn = document.getElementById('open-quest-drawer-btn');
+      const closeDrawerBtn = document.getElementById('close-quest-drawer-btn');
+      const addTaskForm = document.getElementById('add-task-form');
+      const newTaskInput = document.getElementById('new-task-input');
+      const newTaskProject = document.getElementById('new-task-project');
+      const drawerTaskList = document.getElementById('drawer-task-list');
+      const drawerQuestCount = document.getElementById('drawer-quest-count');
+      const clearCompletedBtn = document.getElementById('clear-completed-btn');
+
+      function setDrawerOpen(open) {
+        if (!drawer || !backdrop) return;
+        drawer.hidden = !open;
+        backdrop.hidden = !open;
+        if (openDrawerBtn) openDrawerBtn.setAttribute('aria-expanded', String(open));
+      }
+
+      function updateDrawerCounts() {
+        if (!drawerTaskList || !drawerQuestCount) return;
+        const items = drawerTaskList.querySelectorAll('.drawer-task-item');
+        const done = drawerTaskList.querySelectorAll('.drawer-task-cb:checked').length;
+        drawerQuestCount.textContent = done + '/' + items.length;
+      }
+
+      if (openDrawerBtn) openDrawerBtn.addEventListener('click', () => setDrawerOpen(true));
+      if (closeDrawerBtn) closeDrawerBtn.addEventListener('click', () => setDrawerOpen(false));
+      if (backdrop) backdrop.addEventListener('click', () => setDrawerOpen(false));
+
+      if (drawerTaskList) {
+        drawerTaskList.addEventListener('change', (e) => {
+          if (!e.target.classList.contains('drawer-task-cb')) return;
+          const item = e.target.closest('.drawer-task-item');
+          const textEl = item ? item.querySelector('.drawer-task-text') : null;
+          if (textEl) {
+            if (e.target.checked) {
+              textEl.classList.add('line-through', 'text-on-surface-variant');
+              textEl.classList.remove('text-on-surface');
+            } else {
+              textEl.classList.remove('line-through', 'text-on-surface-variant');
+              textEl.classList.add('text-on-surface');
+            }
+          }
+          updateDrawerCounts();
+        });
+
+        drawerTaskList.addEventListener('click', (e) => {
+          const delBtn = e.target.closest('.delete-task-btn');
+          if (!delBtn) return;
+          const item = delBtn.closest('.drawer-task-item');
+          if (item) {
+            item.remove();
+            updateDrawerCounts();
+          }
+        });
+      }
+
+      if (addTaskForm && newTaskInput && drawerTaskList) {
+        addTaskForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const title = newTaskInput.value.trim();
+          if (!title) return;
+          const project = newTaskProject ? newTaskProject.value : 'عام';
+          const li = document.createElement('li');
+          li.className = 'drawer-task-item flex items-start justify-between gap-gutter-sm p-gutter-md rounded bg-surface-container-low border border-outline';
+          li.innerHTML = `
+            <label class="flex items-start gap-gutter-sm cursor-pointer flex-1">
+              <input type="checkbox" class="drawer-task-cb mt-0.5 w-4 h-4 rounded-sm bg-surface-container border-outline-variant text-primary focus:ring-secondary focus:ring-offset-0 shrink-0">
+              <div class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="body-md" class="drawer-task-text font-body text-body-md text-on-surface"></span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary"></span>
+              </div>
+            </label>
+            <button type="button" aria-label="حذف المهمة" class="delete-task-btn p-gutter-xs rounded-sm text-on-surface-variant hover:text-error transition-colors">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">delete</span>
+            </button>
+          `;
+          li.querySelector('.drawer-task-text').textContent = title;
+          li.querySelectorAll('span[data-design-text-token="label-sm"]')[0].textContent = project;
+          drawerTaskList.prepend(li);
+          newTaskInput.value = '';
+          updateDrawerCounts();
+        });
+      }
+
+      if (clearCompletedBtn && drawerTaskList) {
+        clearCompletedBtn.addEventListener('click', () => {
+          drawerTaskList.querySelectorAll('.drawer-task-cb:checked').forEach(cb => {
+            const item = cb.closest('.drawer-task-item');
+            if (item) item.remove();
+          });
+          updateDrawerCounts();
+        });
+      }
+
+      // Omarchy Workspaces (1..5), Tabs, Bookmarks & Theme LocalStorage Persistence
+      const wsButtons = document.querySelectorAll('#omarchy-workspaces .ws-btn');
+      const wsStatusLabel = document.getElementById('ws-status-label');
+      const tabListEl = document.querySelector('[role="tablist"]');
+      const newTabBtn = document.getElementById('new-tab-btn');
+      const bookmarksListEl = document.getElementById('bookmarks-list');
+      const addBookmarkBtn = document.getElementById('add-bookmark-btn');
+
+      const defaultWorkspaceTabs = {
+        '1': [
+          { title: 'المشاريع', icon: 'grid_view', active: true, color: 'text-primary' },
+          { title: 'برج النخيل الإداري', icon: 'architecture', active: false, color: 'text-secondary' },
+          { title: 'فيلا الياسمين - لاندسكيب', icon: 'park', active: false, color: 'text-primary' }
+        ],
+        '2': [
+          { title: 'المشاريع', icon: 'grid_view', active: true, color: 'text-primary' },
+          { title: 'كمبوند الساحل الشمالي', icon: 'holiday_village', active: false, color: 'text-secondary' }
+        ],
+        '3': [{ title: 'المشاريع', icon: 'grid_view', active: true, color: 'text-primary' }],
+        '4': [{ title: 'المشاريع', icon: 'grid_view', active: true, color: 'text-primary' }],
+        '5': [{ title: 'المشاريع', icon: 'grid_view', active: true, color: 'text-primary' }]
+      };
+
+      const defaultBookmarks = [
+        { title: 'Google Calendar', icon: 'calendar_today', color: 'text-secondary' },
+        { title: 'Google Keep', icon: 'lightbulb', color: 'text-warning' },
+        { title: 'AutoCAD 2024', icon: 'design_services', color: 'text-error' },
+        { title: 'Gemini', icon: 'auto_awesome', color: 'text-primary' },
+        { title: 'WhatsApp Web', icon: 'chat', color: 'text-primary' }
+      ];
+
+      let activeWs = '1';
+      let workspaceTabs = JSON.parse(JSON.stringify(defaultWorkspaceTabs));
+      let bookmarks = JSON.parse(JSON.stringify(defaultBookmarks));
+
+      try {
+        const savedWs = localStorage.getItem('rasd_active_ws');
+        if (savedWs && defaultWorkspaceTabs[savedWs]) activeWs = savedWs;
+        const savedTabs = localStorage.getItem('rasd_ws_tabs');
+        if (savedTabs) {
+          const parsedTabs = JSON.parse(savedTabs);
+          if (parsedTabs && typeof parsedTabs === 'object') workspaceTabs = parsedTabs;
+        }
+        const savedBookmarks = localStorage.getItem('rasd_bookmarks');
+        if (savedBookmarks) {
+          const parsedBm = JSON.parse(savedBookmarks);
+          if (Array.isArray(parsedBm) && parsedBm.length > 0) bookmarks = parsedBm;
+        }
+        const savedTheme = localStorage.getItem('rasd_theme');
+        const savedMode = localStorage.getItem('rasd_mode');
+        if (savedTheme) document.documentElement.dataset.rasdTheme = savedTheme;
+        if (savedMode) document.documentElement.dataset.rasdMode = savedMode;
+      } catch (e) {}
+
+      function saveWorkspaceState() {
+        try {
+          localStorage.setItem('rasd_active_ws', activeWs);
+          localStorage.setItem('rasd_ws_tabs', JSON.stringify(workspaceTabs));
+        } catch (e) {}
+      }
+
+      function saveBookmarks() {
+        try {
+          localStorage.setItem('rasd_bookmarks', JSON.stringify(bookmarks));
+        } catch (e) {}
+      }
+
+      function renderWorkspaceTabs(wsId) {
+        if (!tabListEl) return;
+        if (!workspaceTabs[wsId] || workspaceTabs[wsId].length === 0) {
+          workspaceTabs[wsId] = [{ title: 'المشاريع', icon: 'grid_view', active: true, color: 'text-primary' }];
+        }
+        const tabs = workspaceTabs[wsId];
+        tabListEl.innerHTML = '';
+        tabs.forEach((tab, idx) => {
+          const div = document.createElement('div');
+          div.className = tab.active
+            ? 'inline-flex items-center gap-gutter-sm px-gutter-md py-1 rounded-sm bg-surface-container-high border border-outline-variant text-on-surface cursor-pointer'
+            : 'inline-flex items-center gap-gutter-sm px-gutter-md py-1 rounded-sm bg-surface-container-low border border-outline text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer';
+          div.innerHTML = `
+            <span class="material-symbols-outlined text-label-lg ${tab.color}" aria-hidden="true">${tab.icon}</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md whitespace-nowrap"></span>
+            <button type="button" aria-label="إغلاق التبويب" class="close-tab-btn inline-flex items-center justify-center w-4 h-4 rounded-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface">
+              <span class="material-symbols-outlined text-label-sm" aria-hidden="true">close</span>
+            </button>
+          `;
+          div.querySelector('span[data-design-text-token="label-md"]').textContent = tab.title;
+          div.addEventListener('click', (e) => {
+            if (e.target.closest('.close-tab-btn')) {
+              tabs.splice(idx, 1);
+              if (tabs.length > 0 && !tabs.some(t => t.active)) tabs[0].active = true;
+              saveWorkspaceState();
+              renderWorkspaceTabs(wsId);
+              return;
+            }
+            tabs.forEach((t, i) => { t.active = i === idx; });
+            saveWorkspaceState();
+            renderWorkspaceTabs(wsId);
+          });
+          tabListEl.appendChild(div);
+        });
+      }
+
+      function renderBookmarks() {
+        if (!bookmarksListEl) return;
+        bookmarksListEl.innerHTML = '';
+        bookmarks.forEach((bm) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.setAttribute('data-component-id', 'button-with-icon');
+          btn.setAttribute('data-component-type', 'button');
+          btn.setAttribute('data-component-variant', 'with-icon');
+          btn.className = 'inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-transparent border border-transparent text-on-surface-variant hover:bg-surface-container hover:border-outline hover:text-on-surface font-label text-label-md transition-colors duration-state-change whitespace-nowrap';
+          btn.innerHTML = `
+            <span class="material-symbols-outlined text-label-lg ${bm.color}" aria-hidden="true">${bm.icon}</span>
+            <span data-design-text-token="label-md" dir="ltr"></span>
+          `;
+          btn.querySelector('span[data-design-text-token="label-md"]').textContent = bm.title;
+          bookmarksListEl.appendChild(btn);
+        });
+      }
+
+      function activateWorkspace(wsId) {
+        activeWs = wsId;
+        wsButtons.forEach((b) => {
+          const isAct = b.dataset.ws === activeWs;
+          b.className = isAct
+            ? 'ws-btn px-2 py-0.5 rounded-sm bg-primary text-on-primary font-mono text-mono-sm transition-colors duration-state-change cursor-pointer'
+            : 'ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-mono text-mono-sm transition-colors duration-state-change cursor-pointer';
+        });
+        if (wsStatusLabel) wsStatusLabel.textContent = 'WS-' + activeWs;
+        saveWorkspaceState();
+        renderWorkspaceTabs(activeWs);
+      }
+
+      wsButtons.forEach((btn) => {
+        btn.addEventListener('click', () => activateWorkspace(btn.dataset.ws));
+      });
+
+      if (newTabBtn) {
+        newTabBtn.addEventListener('click', () => {
+          const tabs = workspaceTabs[activeWs] || [];
+          tabs.forEach(t => { t.active = false; });
+          tabs.push({ title: 'تبويب مشروع #' + (tabs.length + 1), icon: 'folder_open', active: true, color: 'text-secondary' });
+          workspaceTabs[activeWs] = tabs;
+          saveWorkspaceState();
+          renderWorkspaceTabs(activeWs);
+        });
+      }
+
+      if (addBookmarkBtn) {
+        const extraBookmarks = [
+          { title: 'ETABS', icon: 'domain', color: 'text-secondary' },
+          { title: 'Revit 2025', icon: 'view_in_ar', color: 'text-primary' },
+          { title: 'Primavera P6', icon: 'timeline', color: 'text-warning' }
+        ];
+        addBookmarkBtn.addEventListener('click', () => {
+          const next = extraBookmarks.find(eb => !bookmarks.some(b => b.title === eb.title));
+          if (next) {
+            bookmarks.push(next);
+            saveBookmarks();
+            renderBookmarks();
+          }
+        });
+      }
+
+      activateWorkspace(activeWs);
+      renderBookmarks();
+    })();
+  </script>
+
+
+</body></html>

@@ -1,0 +1,122 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    name: Build & Package Windows Release (x64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: version
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^v(.+)$') {
+            $ver = $Matches[1]
+          } else {
+            $pkg = Get-Content -Path "package.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+            $ver = [string]$pkg.version
+          }
+          if ($ver -notmatch '^(\d+\.\d+)\.') {
+            throw "Could not derive major.minor from version: $ver"
+          }
+          $folder = "rasd-rust version $($Matches[1])"
+          Write-Host "Release version: $ver (folder: $folder)"
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=v$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "folder=$folder" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo dependencies
+        uses: swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build, test, and package Windows release artifacts
+        run: .\scripts\release.ps1 -Version "${{ steps.version.outputs.version }}"
+
+      - name: Verify SHA256SUMS.txt integrity
+        run: |
+          $outDir = Join-Path "release_artifacts" "${{ steps.version.outputs.folder }}"
+          $sumsPath = Join-Path $outDir "SHA256SUMS.txt"
+          $lines = @(Get-Content -Path $sumsPath | Where-Object { $_.Trim() -ne "" })
+          if ($lines.Count -ne 3) {
+            throw "Expected 3 entries in SHA256SUMS.txt, found $($lines.Count)"
+          }
+          foreach ($line in $lines) {
+            if ($line -notmatch '^([0-9a-fA-F]{64})\s+(.+)$') {
+              throw "Malformed SHA256SUMS line: $line"
+            }
+            $expectedHash = $Matches[1].ToLowerInvariant()
+            $fileName = $Matches[2].Trim()
+            $filePath = Join-Path $outDir $fileName
+            if (-not (Test-Path $filePath)) {
+              throw "Artifact listed in SHA256SUMS.txt not found: $filePath"
+            }
+            $actualHash = (Get-FileHash -Path $filePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualHash -ne $expectedHash) {
+              throw "SHA-256 mismatch for $fileName: expected $expectedHash, got $actualHash"
+            }
+            Write-Host "Verified $fileName ($actualHash)"
+          }
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rasd-windows-v${{ steps.version.outputs.version }}
+          path: |
+            release_artifacts/${{ steps.version.outputs.folder }}/RasdSetup.exe
+            release_artifacts/${{ steps.version.outputs.folder }}/Rasd_v${{ steps.version.outputs.version }}_x64-setup.exe
+            release_artifacts/${{ steps.version.outputs.folder }}/Rasd_v${{ steps.version.outputs.version }}_portable_x64.zip
+            release_artifacts/${{ steps.version.outputs.folder }}/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Create draft GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ver = "${{ steps.version.outputs.version }}"
+          $tag = "${{ steps.version.outputs.tag }}"
+          $outDir = Join-Path "release_artifacts" "${{ steps.version.outputs.folder }}"
+          $prevPref = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          & gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevPref
+          if ($exists) {
+            Write-Host "Release $tag already exists on GitHub; skipping duplicate creation."
+            exit 0
+          }
+          gh release create $tag `
+            --draft `
+            --title "Rasd $tag" `
+            --generate-notes `
+            (Join-Path $outDir "RasdSetup.exe") `
+            (Join-Path $outDir "Rasd_v${ver}_x64-setup.exe") `
+            (Join-Path $outDir "Rasd_v${ver}_portable_x64.zip") `
+            (Join-Path $outDir "SHA256SUMS.txt")

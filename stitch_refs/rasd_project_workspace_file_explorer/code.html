@@ -1,0 +1,959 @@
+<!DOCTYPE html><html lang="ar" dir="rtl"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RASD (راصد) — Project Workspace &amp; File Explorer</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#0B0F14',
+        'surface-container-low': '#0E131A',
+        'surface-container': '#111720',
+        'surface-container-high': '#161E29',
+        'surface-container-highest': '#1D2735',
+        'on-surface': '#EEF1F8',
+        'on-surface-variant': '#94A3B8',
+        'outline': '#1E293B',
+        'outline-variant': '#2B394D',
+        'primary': '#10B981',
+        'on-primary': '#002113',
+        'primary-container': '#003824',
+        'on-primary-container': '#6FFBBE',
+        'secondary': '#06B6D4',
+        'on-secondary': '#001F26',
+        'secondary-container': '#003640',
+        'on-secondary-container': '#ACEDFF',
+        'error': '#FF5449',
+        'on-error': '#410002',
+        'warning': '#F59E0B',
+        'on-warning': '#1F1400',
+        'success': '#10B981',
+        'on-success': '#002113',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'headline': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'title': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'body': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'label': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['28px', { lineHeight: '36px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '30px', letterSpacing: '-0.1px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .omarchy-grid-bg {
+      background-image:
+        linear-gradient(to right, rgba(30, 41, 59, 0.25) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(30, 41, 59, 0.25) 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary-container selection:text-on-primary-container">
+
+  <div class="min-h-[1024px] flex flex-col bg-surface omarchy-grid-bg p-gutter-md gap-gutter-md overflow-x-hidden" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- ===================================================================== -->
+    <!-- 1. OMARCHY / HYPRLAND TOP APP SHELL                                   -->
+    <!-- ===================================================================== -->
+    <header class="sticky top-0 z-30 rounded-md bg-surface-container border border-outline overflow-hidden">
+
+      <!-- 1A. Omarchy Minimal Titlebar -->
+      <div class="flex items-center justify-between px-gutter-lg py-gutter-sm border-b border-outline">
+        <div class="flex items-center gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-low border border-outline" dir="ltr">
+            <svg viewBox="0 0 260 72" class="w-14 h-4 shrink-0" role="img" aria-label="RASD">
+              <path d="M8 8 H48 V20 H56 V36 H48 V42 H56 V64 H42 V44 H22 V64 H8 Z M22 20 V32 H42 V20 Z" fill="#06B6D4"></path>
+              <path d="M72 16 H80 V8 H108 V16 H116 V64 H102 V44 H86 V64 H72 Z M86 20 V32 H102 V20 Z" fill="#10B981"></path>
+              <path d="M132 16 H140 V8 H176 V20 H146 V30 H172 V38 H180 V56 H172 V64 H132 V52 H164 V42 H138 V34 H132 Z" fill="#06B6D4"></path>
+              <path d="M196 8 H236 V16 H244 V56 H236 V64 H196 Z M210 20 V52 H230 V20 Z" fill="#10B981"></path>
+            </svg>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary">SYSTEM://RASD_v0.46.5</span>
+          </div>
+          <!-- Omarchy Workspaces Switcher (1..5) -->
+          <div id="omarchy-workspaces" role="group" aria-label="مساحات العمل" class="flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-low border border-outline" dir="ltr">
+            <span class="material-symbols-outlined text-label-lg text-secondary mr-1" aria-hidden="true">view_quilt</span>
+            <button type="button" data-ws="1" class="ws-btn px-2 py-0.5 rounded-sm bg-primary text-on-primary font-mono text-mono-sm transition-colors duration-state-change cursor-pointer">1</button>
+            <button type="button" data-ws="2" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-mono text-mono-sm transition-colors duration-state-change cursor-pointer">2</button>
+            <button type="button" data-ws="3" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-mono text-mono-sm transition-colors duration-state-change cursor-pointer">3</button>
+            <button type="button" data-ws="4" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-mono text-mono-sm transition-colors duration-state-change cursor-pointer">4</button>
+            <button type="button" data-ws="5" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-mono text-mono-sm transition-colors duration-state-change cursor-pointer">5</button>
+            <span id="ws-status-label" data-design-text-token="mono-sm" class="hidden lg:inline font-mono text-mono-sm text-secondary ml-1">WS-1</span>
+          </div>
+          <div class="hidden xl:flex items-center gap-gutter-sm">
+            <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-on-surface-variant">SYS // ENG. Amr Hesham</span>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-gutter-sm">
+          <button type="button" aria-label="تبديل اللغة" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-low border border-outline text-on-surface hover:bg-surface-container-high transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">translate</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">عربي / EN</span>
+          </button>
+
+          <span data-design-text-token="mono-sm" dir="ltr" class="hidden md:inline-flex items-center px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-low border border-outline font-mono text-mono-sm text-on-surface-variant">Win+Space</span>
+
+          <div class="w-px h-4 bg-outline" aria-hidden="true"></div>
+
+          <div class="flex items-center gap-gutter-xs" dir="ltr">
+            <button type="button" aria-label="Minimize window" class="w-7 h-7 rounded-sm bg-surface-container-high border border-outline text-on-surface-variant hover:text-on-surface hover:border-outline-variant flex items-center justify-center transition-colors duration-state-change">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">─</span>
+            </button>
+            <button type="button" aria-label="Maximize window" class="w-7 h-7 rounded-sm bg-surface-container-high border border-outline text-on-surface-variant hover:text-on-surface hover:border-outline-variant flex items-center justify-center transition-colors duration-state-change">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">□</span>
+            </button>
+            <button type="button" aria-label="Close window" class="w-7 h-7 rounded-sm bg-surface-container-high border border-outline text-error hover:bg-error hover:text-on-error flex items-center justify-center transition-colors duration-state-change">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">×</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 1B. Browser-Style Tab Bar (Active Tab: برج النخيل الإداري) -->
+      <div class="flex items-center gap-gutter-sm px-gutter-lg py-gutter-xs bg-surface border-b border-outline overflow-x-auto">
+        <div class="flex items-center gap-gutter-xs pl-gutter-sm border-l border-outline">
+          <button type="button" title="اللوحة الرئيسية" aria-label="اللوحة الرئيسية" class="inline-flex items-center justify-center w-8 h-7 rounded-sm bg-transparent text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">terminal</span>
+          </button>
+          <button type="button" title="المفكرة السريعة" aria-label="المفكرة السريعة" class="inline-flex items-center justify-center w-8 h-7 rounded-sm bg-transparent text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">event_note</span>
+          </button>
+        </div>
+
+        <div data-component-id="tabs-with-icon" data-component-type="tabs" data-component-variant="with-icon" class="flex items-center gap-gutter-xs flex-1">
+          <div role="tablist" aria-label="تبويبات مساحة العمل" class="flex items-center gap-gutter-xs">
+            <!-- Inactive Tab: Projects Home -->
+            <div class="inline-flex items-center gap-gutter-sm px-gutter-md py-1 rounded-sm bg-surface-container-low border border-outline text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer">
+              <span class="material-symbols-outlined text-label-lg text-on-surface-variant" aria-hidden="true">grid_view</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md whitespace-nowrap">المشاريع</span>
+              <button type="button" aria-label="إغلاق تبويب المشاريع" class="inline-flex items-center justify-center w-4 h-4 rounded-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface">
+                <span class="material-symbols-outlined text-label-sm" aria-hidden="true">close</span>
+              </button>
+            </div>
+
+            <!-- Active Project Tab: برج النخيل الإداري -->
+            <div class="inline-flex items-center gap-gutter-sm px-gutter-md py-1 rounded-sm bg-surface-container-high border border-outline-variant text-on-surface">
+              <span class="material-symbols-outlined text-label-lg text-primary" aria-hidden="true">architecture</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md whitespace-nowrap">برج النخيل الإداري</span>
+              <button type="button" aria-label="إغلاق تبويب برج النخيل الإداري" class="inline-flex items-center justify-center w-4 h-4 rounded-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface">
+                <span class="material-symbols-outlined text-label-sm" aria-hidden="true">close</span>
+              </button>
+            </div>
+
+            <!-- Inactive Project Tab 2 -->
+            <div class="hidden md:inline-flex items-center gap-gutter-sm px-gutter-md py-1 rounded-sm bg-surface-container-low border border-outline text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer">
+              <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">park</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md whitespace-nowrap">فيلا الياسمين - لاندسكيب</span>
+              <button type="button" aria-label="إغلاق تبويب فيلا الياسمين" class="inline-flex items-center justify-center w-4 h-4 rounded-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface">
+                <span class="material-symbols-outlined text-label-sm" aria-hidden="true">close</span>
+              </button>
+            </div>
+          </div>
+
+          <button type="button" aria-label="فتح تبويب جديد" class="inline-flex items-center justify-center w-7 h-7 rounded-sm text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 1C. Horizontal Bookmarks Bar -->
+      <div class="flex items-center justify-between gap-gutter-md px-gutter-lg py-gutter-xs bg-surface-container-low border-b border-outline overflow-x-auto">
+        <div class="flex items-center gap-gutter-sm">
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-transparent border border-transparent text-on-surface-variant hover:bg-surface-container hover:border-outline hover:text-on-surface font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">calendar_today</span>
+            <span data-design-text-token="label-md" dir="ltr">Google Calendar</span>
+          </button>
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-transparent border border-transparent text-on-surface-variant hover:bg-surface-container hover:border-outline hover:text-on-surface font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-label-lg text-warning" aria-hidden="true">lightbulb</span>
+            <span data-design-text-token="label-md" dir="ltr">Google Keep</span>
+          </button>
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-transparent border border-transparent text-on-surface-variant hover:bg-surface-container hover:border-outline hover:text-on-surface font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-label-lg text-error" aria-hidden="true">design_services</span>
+            <span data-design-text-token="label-md" dir="ltr">AutoCAD 2024</span>
+          </button>
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-transparent border border-transparent text-on-surface-variant hover:bg-surface-container hover:border-outline hover:text-on-surface font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-label-lg text-primary" aria-hidden="true">auto_awesome</span>
+            <span data-design-text-token="label-md" dir="ltr">Gemini</span>
+          </button>
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-transparent border border-transparent text-on-surface-variant hover:bg-surface-container hover:border-outline hover:text-on-surface font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-outlined text-label-lg text-primary" aria-hidden="true">chat</span>
+            <span data-design-text-token="label-md" dir="ltr">WhatsApp Web</span>
+          </button>
+        </div>
+
+        <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:border-outline-variant transition-colors duration-state-change whitespace-nowrap shrink-0">
+          <span class="material-symbols-outlined text-label-md text-secondary" aria-hidden="true">add</span>
+          <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm">+ Bookmark</span>
+        </button>
+      </div>
+
+      <!-- 1D. Compact Daily Quest HUD Strip -->
+      <div class="flex flex-wrap items-center justify-between gap-gutter-md px-gutter-lg py-gutter-xs bg-surface text-on-surface">
+        <div class="flex items-center gap-gutter-md flex-wrap">
+          <div class="inline-flex items-center gap-gutter-xs">
+            <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">bolt</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary">مهام اليوم</span>
+            <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">[2/3]</span>
+          </div>
+          <div class="w-px h-3.5 bg-outline" aria-hidden="true"></div>
+          <div class="flex items-center gap-gutter-md flex-wrap">
+            <label class="inline-flex items-center gap-gutter-xs cursor-pointer">
+              <input type="checkbox" checked class="w-3.5 h-3.5 rounded-sm bg-surface-container border-outline-variant text-primary focus:ring-secondary focus:ring-offset-0">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant line-through">مراجعة لوحات المحاور والأعمدة - برج النخيل</span>
+            </label>
+            <label class="inline-flex items-center gap-gutter-xs cursor-pointer">
+              <input type="checkbox" checked class="w-3.5 h-3.5 rounded-sm bg-surface-container border-outline-variant text-primary focus:ring-secondary focus:ring-offset-0">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant line-through">اعتماد حصر كميات شبكة الري</span>
+            </label>
+            <label class="inline-flex items-center gap-gutter-xs cursor-pointer">
+              <input type="checkbox" class="w-3.5 h-3.5 rounded-sm bg-surface-container border-outline-variant text-primary focus:ring-secondary focus:ring-offset-0">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface">اجتماع المكتب الفني الساعة 16:00</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-full bg-primary-container text-on-primary-container shrink-0">
+          <span class="material-symbols-outlined text-label-sm" aria-hidden="true">verified_user</span>
+          <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm">SQLite WAL · Offline Ready</span>
+        </div>
+      </div>
+
+    </header>
+
+    <!-- ===================================================================== -->
+    <!-- 2. HYPRLAND TILED WORKSPACE: STRATA PROJECT FILE EXPLORER             -->
+    <!-- ===================================================================== -->
+    <main class="flex-1 flex flex-col rounded-md bg-surface-container border border-secondary overflow-hidden">
+      <!-- Tiled Window Titlebar -->
+      <div class="px-gutter-lg py-gutter-xs bg-surface-container-low border-b border-outline flex flex-wrap items-center justify-between gap-gutter-sm">
+        <div class="flex items-center gap-gutter-sm" dir="ltr">
+          <span class="w-2.5 h-2.5 rounded-full bg-primary" aria-hidden="true"></span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary">root@rasd:~/Palm_Tower$</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface">strata --miller-columns</span>
+        </div>
+        <div class="flex items-center gap-gutter-xs">
+          <span data-design-text-token="mono-sm" class="px-gutter-sm py-0.5 rounded-sm bg-secondary-container text-on-secondary-container font-mono text-mono-sm">OMARCHY // HYPRLAND</span>
+          <span data-design-text-token="mono-sm" class="px-gutter-sm py-0.5 rounded-sm bg-primary-container text-on-primary-container font-mono text-mono-sm">OFFLINE-FIRST</span>
+        </div>
+      </div>
+
+      <!-- 2A. Strata Location Bar, History, View Modes & Filter -->
+      <section aria-label="شريط مسار المشروع وأدوات التصفح" class="px-gutter-lg py-gutter-md bg-surface-container-low border-b border-outline flex flex-wrap items-center justify-between gap-gutter-md">
+        <!-- Navigation + Location Entry (Ctrl+L) -->
+        <div class="flex items-center gap-gutter-sm flex-1 min-w-0">
+          <div class="flex items-center gap-gutter-xs shrink-0">
+            <button id="nav-back-btn" type="button" aria-label="السابق" class="inline-flex items-center justify-center w-8 h-8 rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_forward</span>
+            </button>
+            <button id="nav-up-btn" type="button" aria-label="المجلد الأعلى" class="inline-flex items-center justify-center w-8 h-8 rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_upward</span>
+            </button>
+          </div>
+
+          <!-- Breadcrumb / Location Bar -->
+          <div class="flex-1 min-w-0 flex items-center justify-between gap-gutter-sm px-gutter-md py-gutter-xs rounded bg-surface border border-outline">
+            <div id="breadcrumb-trail" class="flex items-center gap-gutter-xs overflow-x-auto" dir="ltr">
+              <span class="material-symbols-outlined text-label-lg text-secondary shrink-0" aria-hidden="true">terminal</span>
+              <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-variant">root@rasd:~/</span>
+              <button type="button" class="font-mono text-mono-md text-on-surface hover:text-primary transition-colors">
+                <span data-design-text-token="mono-md">Palm_Tower</span>
+              </button>
+              <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-variant">/</span>
+              <button type="button" class="font-mono text-mono-md text-secondary hover:text-primary transition-colors">
+                <span data-design-text-token="mono-md">02_Structural</span>
+              </button>
+            </div>
+            <span id="columns-window-badge" data-design-text-token="mono-sm" dir="ltr" class="hidden sm:inline-block font-mono text-mono-sm text-secondary bg-surface-container px-gutter-xs py-0.5 rounded-sm border border-outline shrink-0">Cols 1–2 / max 6</span>
+          </div>
+        </div>
+
+        <!-- View Mode Switcher (Columns / Icons / List) + Filter + New Folder -->
+        <div class="flex items-center gap-gutter-sm flex-wrap">
+          <!-- Pane Filter -->
+          <label class="relative flex items-center w-48 rounded bg-surface border border-outline px-gutter-sm py-gutter-xs gap-gutter-xs focus-within:border-secondary">
+            <span class="material-symbols-outlined text-label-lg text-on-surface-variant shrink-0" aria-hidden="true">filter_list</span>
+            <input id="pane-filter" type="search" placeholder="تصفية المجلد..." class="w-full bg-transparent border-0 p-0 font-body text-body-md text-on-surface placeholder:text-on-surface-variant focus:ring-0 focus:outline-none">
+          </label>
+
+          <!-- Strata 3 View Modes -->
+          <div role="group" aria-label="نمط العرض" class="inline-flex items-center gap-gutter-xs p-0.5 rounded bg-surface border border-outline">
+            <button type="button" data-view="columns" aria-pressed="true" class="view-mode-btn inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-primary-container text-on-primary-container font-label text-label-sm transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">view_column</span>
+              <span data-design-text-token="label-sm">أعمدة</span>
+            </button>
+            <button type="button" data-view="icons" aria-pressed="false" class="view-mode-btn inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-transparent text-on-surface-variant hover:text-on-surface font-label text-label-sm transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">grid_view</span>
+              <span data-design-text-token="label-sm">أيقونات</span>
+            </button>
+            <button type="button" data-view="list" aria-pressed="false" class="view-mode-btn inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-transparent text-on-surface-variant hover:text-on-surface font-label text-label-sm transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">view_list</span>
+              <span data-design-text-token="label-sm">قائمة</span>
+            </button>
+          </div>
+
+          <!-- Project Map & Global Projects World Map -->
+          <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-surface-container border border-outline text-on-surface hover:bg-surface-container-high hover:border-secondary font-label text-label-md transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">map</span>
+            <span data-design-text-token="label-md">خريطة المشروع</span>
+          </button>
+
+          <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-surface-container border border-secondary text-on-surface hover:bg-surface-container-high font-label text-label-md transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-label-lg text-primary" aria-hidden="true">public</span>
+            <span data-design-text-token="label-md">خريطة عالم المشاريع</span>
+          </button>
+
+          <!-- New Folder Action -->
+          <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-surface-container border border-outline text-on-surface hover:bg-surface-container-high hover:border-outline-variant font-label text-label-md transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-label-lg text-primary" aria-hidden="true">create_new_folder</span>
+            <span data-design-text-token="label-md">مجلد جديد</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 2B. Full-Width Sliding Miller Columns Browser (Up to 6 Visible Columns) -->
+      <section aria-label="مستكشف ملفات المشروع" class="flex-1 flex flex-col min-w-0 bg-surface">
+        <div id="miller-columns-container" class="flex-1 grid grid-cols-1 md:grid-flow-col md:auto-cols-fr items-stretch min-w-0 overflow-hidden">
+          <!-- Columns rendered dynamically from project root Palm_Tower/ (up to 6 visible at a time) -->
+        </div>
+      </section>
+
+      <!-- 2C. Strata Keyboard-First Status Footer -->
+      <footer class="px-gutter-lg py-gutter-xs bg-surface-container-low border-t border-outline flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md">
+          <span data-design-text-token="mono-sm" id="footer-selection" dir="ltr" class="font-mono text-mono-sm text-on-surface tabular-nums">1 item selected · STR-101_Axes_Columns_R04.dwg (12.8 MB)</span>
+          <span class="w-1 h-1 rounded-full bg-outline-variant" aria-hidden="true"></span>
+          <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-primary">Indexed: 1,840 files</span>
+        </div>
+
+        <div class="flex items-center gap-gutter-md flex-wrap" dir="ltr">
+          <button id="footer-space-preview-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-surface-container border border-outline text-secondary hover:bg-surface-container-high hover:border-secondary font-mono text-mono-sm transition-colors">
+            <span data-design-text-token="mono-sm">Space Preview</span>
+          </button>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">Ctrl+K Search</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">F2 Rename</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">Alt+← Back</span>
+        </div>
+      </footer>
+
+    </main>
+
+    <!-- ===================================================================== -->
+    <!-- 3. SEPARATE FLOATING PREVIEW WINDOW (OPENS ONLY ON SPACE KEY)         -->
+    <!-- ===================================================================== -->
+    <div id="preview-modal" role="dialog" aria-modal="true" aria-label="معاينة الملف" class="hidden fixed inset-0 z-50 bg-surface/75 backdrop-blur-sm flex items-center justify-center p-gutter-lg">
+      <div class="w-full max-w-2xl rounded-md bg-surface-container border border-secondary shadow-2xl overflow-hidden flex flex-col">
+        <!-- Floating Window Titlebar -->
+        <div class="px-gutter-lg py-gutter-xs bg-surface-container-low border-b border-outline flex items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-xs min-w-0">
+            <span class="w-2.5 h-2.5 rounded-full bg-secondary shrink-0" aria-hidden="true"></span>
+            <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-secondary truncate">preview --floating</span>
+          </div>
+          <div class="flex items-center gap-gutter-sm shrink-0">
+            <span data-design-text-token="mono-sm" id="preview-badge" dir="ltr" class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-sm bg-secondary-container text-on-secondary-container">AutoCAD 2024</span>
+            <button id="close-preview-btn" type="button" aria-label="إغلاق المعاينة" class="inline-flex items-center justify-center w-7 h-7 rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-error hover:border-error transition-colors">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">close</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="p-gutter-lg flex flex-col gap-gutter-lg">
+          <!-- Preview Header -->
+          <div class="flex items-start justify-between gap-gutter-sm">
+            <div class="flex flex-col gap-gutter-xs min-w-0">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary">معاينة سريعة (Space / Esc للإغلاق)</span>
+              <h2 data-design-text-token="mono-md" id="preview-filename" dir="ltr" class="font-mono text-mono-md text-on-surface truncate">STR-101_Axes_Columns_R04.dwg</h2>
+            </div>
+          </div>
+
+          <!-- Visual CAD Blueprint Preview Frame -->
+          <div class="rounded-md overflow-hidden border border-outline bg-surface relative">
+            <img src="images/image_1.png" alt="معاينة اللوحة الهندسية" class="w-full h-64 object-cover">
+            <div class="px-gutter-md py-gutter-xs bg-surface-container-low border-t border-outline flex items-center justify-between">
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-on-surface-variant">1920 × 1080 · Vector Layer Preview</span>
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-secondary">SPACE TO CLOSE</span>
+            </div>
+          </div>
+
+          <!-- File Properties Table -->
+          <div class="rounded bg-surface-container-low border border-outline p-gutter-md flex flex-col gap-gutter-sm">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">خصائص الملف (Properties)</span>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-gutter-sm">
+              <div class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">الحجم</span>
+                <span data-design-text-token="mono-sm" id="preview-size" dir="ltr" class="font-mono text-mono-sm text-on-surface tabular-nums">12.8 MB</span>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">الصيغة</span>
+                <span data-design-text-token="mono-sm" id="preview-type" dir="ltr" class="font-mono text-mono-sm text-on-surface">DWG (AC1032)</span>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">آخر تعديل</span>
+                <span data-design-text-token="mono-sm" id="preview-date" dir="ltr" class="font-mono text-mono-sm text-on-surface tabular-nums">11-12-2026 14:22</span>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">المراجع</span>
+                <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-secondary">ENG. Amr Hesham</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Primary & Secondary File Actions -->
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <button id="open-dwg-viewer-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="hidden flex-1 inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-secondary text-on-secondary font-label text-label-lg hover:bg-secondary-container hover:text-on-secondary-container transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">architecture</span>
+              <span data-design-text-token="label-lg">تفاعل مع اللوحة (DWG Viewer)</span>
+            </button>
+
+            <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="flex-1 inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary font-label text-label-lg hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">open_in_new</span>
+              <span data-design-text-token="label-lg">فتح في AutoCAD 2024</span>
+            </button>
+
+            <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-surface-container border border-outline text-on-surface font-label text-label-md hover:bg-surface-container-high hover:border-outline-variant transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">content_copy</span>
+              <span data-design-text-token="label-md">نسخ المسار</span>
+            </button>
+
+            <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-surface-container border border-outline text-on-surface font-label text-label-md hover:bg-surface-container-high hover:border-outline-variant transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-label-lg text-on-surface-variant" aria-hidden="true">history</span>
+              <span data-design-text-token="label-md">سجل التعديلات</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    (function () {
+      const columnsContainer = document.getElementById('miller-columns-container');
+      const breadcrumbTrail = document.getElementById('breadcrumb-trail');
+      const windowBadge = document.getElementById('columns-window-badge');
+      const navBackBtn = document.getElementById('nav-back-btn');
+      const navUpBtn = document.getElementById('nav-up-btn');
+      const paneFilter = document.getElementById('pane-filter');
+      const viewModeBtns = document.querySelectorAll('.view-mode-btn');
+      const footerSelection = document.getElementById('footer-selection');
+      const footerSpacePreviewBtn = document.getElementById('footer-space-preview-btn');
+
+      const previewModal = document.getElementById('preview-modal');
+      const closePreviewBtn = document.getElementById('close-preview-btn');
+      const previewFilename = document.getElementById('preview-filename');
+      const previewBadge = document.getElementById('preview-badge');
+      const previewSize = document.getElementById('preview-size');
+      const previewType = document.getElementById('preview-type');
+      const previewDate = document.getElementById('preview-date');
+      const previewRelationsBox = document.getElementById('preview-relations-box');
+      const openDwgViewerBtn = document.getElementById('open-dwg-viewer-btn');
+      const previewRelationsTitle = document.getElementById('preview-relations-title');
+      const previewRelationsSub = document.getElementById('preview-relations-sub');
+      const goToRelatedTreeBtn = document.getElementById('go-to-related-tree-btn');
+
+      // Linked files lookup matching RelatedFilesTree.html
+      const linkedFilesMap = {
+        'STR-101_Axes_Columns_R04.dwg': { tree: 'شجرة المحاور والأعمدة', incoming: 1, outgoing: 3, nodeId: 'n1' },
+        'STR-102_Foundation_Raft_R02.dwg': { tree: 'شجرة المحاور والأعمدة', incoming: 1, outgoing: 1, nodeId: 'n3' },
+        'Structural_Calc_Note_v3.pdf': { tree: 'شجرة المحاور والأعمدة', incoming: 1, outgoing: 1, nodeId: 'n4' },
+        'Steel_Schedule_BOQ.xlsx': { tree: 'شجرة المحاور والأعمدة', incoming: 1, outgoing: 1, nodeId: 'n5' },
+        'STR-201_Slab_Reinforcement.pdf': { tree: 'شجرة المحاور والأعمدة', incoming: 2, outgoing: 0, nodeId: 'n6' },
+        'ZAN-101_Top_Mesh.dwg': { tree: 'شجرة المحاور والأعمدة', incoming: 1, outgoing: 1, nodeId: 'n7' },
+        'ZAN_BBS_Sheet.xlsx': { tree: 'شجرة المحاور والأعمدة', incoming: 1, outgoing: 0, nodeId: 'n8' },
+        'Master_BOQ_Rev05.xlsx': { tree: 'شجرة المحاور والأعمدة', incoming: 1, outgoing: 0, nodeId: 'n9' }
+      };
+
+      // Deep 8-level Project Tree starting directly at project root (Palm_Tower/)
+      const projectTree = {
+        name: 'Palm_Tower',
+        kind: 'folder',
+        children: [
+          {
+            name: '01_Architectural',
+            kind: 'folder',
+            children: [
+              { name: 'Floor_Plans', kind: 'folder', children: [
+                { name: 'ARC-101_Ground_Floor.dwg', kind: 'file', fileType: 'DWG (AC1032)', badge: 'AutoCAD 2024', size: '14.2 MB', date: '11-12-2026 10:15', icon: 'design_services', iconColor: 'text-error' },
+                { name: 'ARC-102_Typical_Plan.dwg', kind: 'file', fileType: 'DWG (AC1032)', badge: 'AutoCAD 2024', size: '11.6 MB', date: '10-12-2026 16:40', icon: 'design_services', iconColor: 'text-error' }
+              ]},
+              { name: 'Elevations_Sections', kind: 'folder', children: [
+                { name: 'ARC-201_North_Elevation.pdf', kind: 'file', fileType: 'PDF Document', badge: 'PDF', size: '8.4 MB', date: '09-12-2026 12:30', icon: 'picture_as_pdf', iconColor: 'text-warning' }
+              ]},
+              { name: 'ARC_Door_Schedule.xlsx', kind: 'file', fileType: 'Excel Workbook', badge: 'Excel', size: '2.1 MB', date: '08-12-2026 09:50', icon: 'table_chart', iconColor: 'text-primary' }
+            ]
+          },
+          {
+            name: '02_Structural',
+            kind: 'folder',
+            children: [
+              {
+                name: 'CAD_Drawings',
+                kind: 'folder',
+                children: [
+                  { name: '01_Substructure', kind: 'folder', children: [
+                    { name: 'SUB-01_Piles_Layout.dwg', kind: 'file', fileType: 'DWG (AC1032)', badge: 'AutoCAD 2024', size: '10.4 MB', date: '10-12-2026 11:20', icon: 'design_services', iconColor: 'text-error' }
+                  ]},
+                  {
+                    name: '02_Superstructure',
+                    kind: 'folder',
+                    children: [
+                      { name: '01_Podium', kind: 'folder', children: [
+                        { name: 'POD-101_Beams.dwg', kind: 'file', fileType: 'DWG (AC1032)', badge: 'AutoCAD 2024', size: '9.1 MB', date: '09-12-2026 15:00', icon: 'design_services', iconColor: 'text-error' }
+                      ]},
+                      {
+                        name: '02_Typical_Floors',
+                        kind: 'folder',
+                        children: [
+                          { name: 'Floor_01_to_10', kind: 'folder', children: [
+                            { name: 'F05_Columns.dwg', kind: 'file', fileType: 'DWG (AC1032)', badge: 'AutoCAD 2024', size: '7.5 MB', date: '08-12-2026 13:10', icon: 'design_services', iconColor: 'text-error' }
+                          ]},
+                          {
+                            name: 'Floor_11_to_20',
+                            kind: 'folder',
+                            children: [
+                              {
+                                name: 'Rebar_Shop_Drawings',
+                                kind: 'folder',
+                                children: [
+                                  {
+                                    name: 'Zone_A_North',
+                                    kind: 'folder',
+                                    children: [
+                                      { name: 'ZAN-101_Top_Mesh.dwg', kind: 'file', fileType: 'DWG (AC1032)', badge: 'AutoCAD 2024', size: '8.7 MB', date: '11-12-2026 17:45', icon: 'design_services', iconColor: 'text-error' },
+                                      { name: 'ZAN-102_Bottom_Mesh.dwg', kind: 'file', fileType: 'DWG (AC1032)', badge: 'AutoCAD 2024', size: '8.2 MB', date: '11-12-2026 17:50', icon: 'design_services', iconColor: 'text-error' },
+                                      { name: 'ZAN_BBS_Sheet.xlsx', kind: 'file', fileType: 'Excel Workbook', badge: 'Excel', size: '1.9 MB', date: '11-12-2026 18:05', icon: 'table_chart', iconColor: 'text-primary' }
+                                    ]
+                                  },
+                                  { name: 'Zone_B_South', kind: 'folder', children: [
+                                    { name: 'ZBS-101_Slab_Rebar.dwg', kind: 'file', fileType: 'DWG (AC1032)', badge: 'AutoCAD 2024', size: '7.9 MB', date: '10-12-2026 14:15', icon: 'design_services', iconColor: 'text-error' }
+                                  ]},
+                                  { name: 'Rebar_Summary_R04.xlsx', kind: 'file', fileType: 'Excel Workbook', badge: 'Excel', size: '2.3 MB', date: '11-12-2026 12:00', icon: 'table_chart', iconColor: 'text-primary' }
+                                ]
+                              },
+                              { name: 'Formwork_Layouts', kind: 'folder', children: [
+                                { name: 'FW-15_Deck_Plan.dwg', kind: 'file', fileType: 'DWG (AC1032)', badge: 'AutoCAD 2024', size: '6.8 MB', date: '09-12-2026 10:30', icon: 'design_services', iconColor: 'text-error' }
+                              ]},
+                              { name: 'F15_Slab_Layout.dwg', kind: 'file', fileType: 'DWG (AC1032)', badge: 'AutoCAD 2024', size: '11.2 MB', date: '11-12-2026 09:40', icon: 'design_services', iconColor: 'text-error' }
+                            ]
+                          },
+                          { name: 'Typical_Slab_Note.pdf', kind: 'file', fileType: 'PDF Document', badge: 'PDF', size: '3.2 MB', date: '07-12-2026 11:00', icon: 'picture_as_pdf', iconColor: 'text-warning' }
+                        ]
+                      },
+                      { name: 'Podium_Keyplan.dwg', kind: 'file', fileType: 'DWG (AC1032)', badge: 'AutoCAD 2024', size: '5.4 MB', date: '06-12-2026 16:20', icon: 'design_services', iconColor: 'text-error' }
+                    ]
+                  },
+                  { name: 'CAD_Standards.pdf', kind: 'file', fileType: 'PDF Document', badge: 'PDF', size: '2.7 MB', date: '05-12-2026 08:45', icon: 'picture_as_pdf', iconColor: 'text-warning' }
+                ]
+              },
+              {
+                name: 'ETABS_Models',
+                kind: 'folder',
+                children: [
+                  { name: 'PalmTower_v14.EDB', kind: 'file', fileType: 'ETABS Model', badge: 'CSI ETABS', size: '48.6 MB', date: '10-12-2026 19:10', icon: 'domain', iconColor: 'text-secondary' },
+                  { name: 'Seismic_Drift_Report.pdf', kind: 'file', fileType: 'PDF Document', badge: 'PDF', size: '4.1 MB', date: '10-12-2026 19:30', icon: 'picture_as_pdf', iconColor: 'text-warning' }
+                ]
+              },
+              { name: 'STR-101_Axes_Columns_R04.dwg', kind: 'file', fileType: 'DWG (AC1032)', badge: 'AutoCAD 2024', size: '12.8 MB', date: '11-12-2026 14:22', icon: 'design_services', iconColor: 'text-error' },
+              { name: 'STR-102_Foundation_Raft_R02.dwg', kind: 'file', fileType: 'DWG (AC1032)', badge: 'AutoCAD 2024', size: '9.4 MB', date: '09-12-2026 11:05', icon: 'design_services', iconColor: 'text-error' },
+              { name: 'STR-201_Slab_Reinforcement.pdf', kind: 'file', fileType: 'PDF Document', badge: 'PDF', size: '6.1 MB', date: '08-12-2026 16:40', icon: 'picture_as_pdf', iconColor: 'text-warning' },
+              { name: 'Structural_Calc_Note_v3.pdf', kind: 'file', fileType: 'PDF Document', badge: 'PDF', size: '3.8 MB', date: '06-12-2026 09:15', icon: 'picture_as_pdf', iconColor: 'text-warning' },
+              { name: 'Steel_Schedule_BOQ.xlsx', kind: 'file', fileType: 'Excel Workbook', badge: 'Excel', size: '1.4 MB', date: '05-12-2026 18:00', icon: 'table_chart', iconColor: 'text-primary' }
+            ]
+          },
+          {
+            name: '03_MEP_Systems',
+            kind: 'folder',
+            children: [
+              { name: 'HVAC_Ducting.dwg', kind: 'file', fileType: 'DWG (AC1032)', badge: 'AutoCAD 2024', size: '15.3 MB', date: '10-12-2026 13:00', icon: 'design_services', iconColor: 'text-error' },
+              { name: 'Electrical_Riser.pdf', kind: 'file', fileType: 'PDF Document', badge: 'PDF', size: '5.2 MB', date: '09-12-2026 10:15', icon: 'picture_as_pdf', iconColor: 'text-warning' }
+            ]
+          },
+          {
+            name: '04_BOQ_Quantities',
+            kind: 'folder',
+            children: [
+              { name: 'Master_BOQ_Rev05.xlsx', kind: 'file', fileType: 'Excel Workbook', badge: 'Excel', size: '3.4 MB', date: '11-12-2026 11:45', icon: 'table_chart', iconColor: 'text-primary' }
+            ]
+          },
+          {
+            name: '05_Site_Reports',
+            kind: 'folder',
+            children: [
+              { name: 'Daily_Log_11-12.pdf', kind: 'file', fileType: 'PDF Document', badge: 'PDF', size: '1.8 MB', date: '11-12-2026 17:00', icon: 'picture_as_pdf', iconColor: 'text-warning' }
+            ]
+          },
+          { name: 'Contract_Specs.pdf', kind: 'file', fileType: 'PDF Document', badge: 'PDF', size: '4.2 MB', date: '01-12-2026 09:00', icon: 'picture_as_pdf', iconColor: 'text-warning' }
+        ]
+      };
+
+      const MAX_VISIBLE_COLS = 6;
+      // Default state: project root Palm_Tower/ -> 02_Structural/, with STR-101 selected (preview hidden until Space)
+      let openFolders = [projectTree, projectTree.children[1]];
+      let selectedFile = projectTree.children[1].children[2];
+      let filterQuery = '';
+
+      function updateFooterAndPreviewData() {
+        if (selectedFile) {
+          if (footerSelection) footerSelection.textContent = '1 item selected · ' + selectedFile.name + ' (' + selectedFile.size + ')';
+          if (previewFilename) previewFilename.textContent = selectedFile.name;
+          if (previewBadge) previewBadge.textContent = selectedFile.badge || 'File';
+          if (previewSize) previewSize.textContent = selectedFile.size;
+          if (previewType) previewType.textContent = selectedFile.fileType;
+          if (previewDate) previewDate.textContent = selectedFile.date;
+          const relInfo = linkedFilesMap[selectedFile.name];
+          if (previewRelationsBox) {
+            if (relInfo) {
+              previewRelationsBox.classList.remove('hidden');
+              const totalLinks = relInfo.incoming + relInfo.outgoing;
+              if (previewRelationsTitle) previewRelationsTitle.textContent = 'مرتبط بـ ' + totalLinks + ' ملفات في ' + relInfo.tree;
+              if (previewRelationsSub) previewRelationsSub.textContent = relInfo.incoming + ' Incoming · ' + relInfo.outgoing + ' Outgoing';
+            } else {
+              previewRelationsBox.classList.add('hidden');
+            }
+          }
+          if (openDwgViewerBtn) {
+            if (selectedFile.name.toLowerCase().endsWith('.dwg')) {
+              openDwgViewerBtn.classList.remove('hidden');
+            } else {
+              openDwgViewerBtn.classList.add('hidden');
+            }
+          }
+          if (footerSpacePreviewBtn) {
+            footerSpacePreviewBtn.disabled = false;
+            footerSpacePreviewBtn.classList.remove('opacity-40');
+          }
+        } else {
+          const activeFolder = openFolders[openFolders.length - 1];
+          if (footerSelection) footerSelection.textContent = activeFolder.name + '/ · ' + (activeFolder.children ? activeFolder.children.length : 0) + ' items';
+          if (previewRelationsBox) previewRelationsBox.classList.add('hidden');
+          if (openDwgViewerBtn) openDwgViewerBtn.classList.add('hidden');
+          if (footerSpacePreviewBtn) {
+            footerSpacePreviewBtn.disabled = true;
+            footerSpacePreviewBtn.classList.add('opacity-40');
+          }
+        }
+      }
+
+      if (openDwgViewerBtn) {
+        openDwgViewerBtn.addEventListener('click', () => {
+          if (selectedFile && selectedFile.name.toLowerCase().endsWith('.dwg')) {
+            try { localStorage.setItem('rasd_dwg_file', selectedFile.name); } catch (e) {}
+            setPreviewOpen(false);
+            if (footerSelection) footerSelection.textContent = 'Opening in DWG Viewer: ' + selectedFile.name;
+          }
+        });
+      }
+
+      if (goToRelatedTreeBtn) {
+        goToRelatedTreeBtn.addEventListener('click', () => {
+          if (selectedFile && linkedFilesMap[selectedFile.name]) {
+            try { localStorage.setItem('rasd_focus_tree_node', linkedFilesMap[selectedFile.name].nodeId); } catch (e) {}
+            setPreviewOpen(false);
+            if (footerSelection) footerSelection.textContent = 'Opening in Related Files Tree: ' + selectedFile.name;
+          }
+        });
+      }
+
+      function setPreviewOpen(open) {
+        if (!previewModal) return;
+        if (open && !selectedFile) return;
+        if (open) {
+          updateFooterAndPreviewData();
+          previewModal.classList.remove('hidden');
+        } else {
+          previewModal.classList.add('hidden');
+        }
+      }
+
+      function renderBreadcrumbs() {
+        if (!breadcrumbTrail) return;
+        breadcrumbTrail.innerHTML = `
+          <span class="material-symbols-outlined text-label-lg text-secondary shrink-0" aria-hidden="true">terminal</span>
+          <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-variant">root@rasd:~/</span>
+        `;
+        openFolders.forEach((folder, idx) => {
+          if (idx > 0) {
+            const sep = document.createElement('span');
+            sep.className = 'font-mono text-mono-md text-on-surface-variant';
+            sep.textContent = '/';
+            breadcrumbTrail.appendChild(sep);
+          }
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = idx === openFolders.length - 1
+            ? 'font-mono text-mono-md text-secondary hover:text-primary transition-colors whitespace-nowrap'
+            : 'font-mono text-mono-md text-on-surface hover:text-primary transition-colors whitespace-nowrap';
+          btn.textContent = folder.name;
+          btn.addEventListener('click', () => {
+            openFolders = openFolders.slice(0, idx + 1);
+            selectedFile = null;
+            setPreviewOpen(false);
+            renderColumns();
+          });
+          breadcrumbTrail.appendChild(btn);
+        });
+      }
+
+      function renderColumns() {
+        if (!columnsContainer) return;
+        columnsContainer.innerHTML = '';
+
+        const totalCols = openFolders.length;
+        const startIdx = Math.max(0, totalCols - MAX_VISIBLE_COLS);
+        const visibleFolders = openFolders.slice(startIdx);
+
+        if (windowBadge) {
+          windowBadge.textContent = totalCols > MAX_VISIBLE_COLS
+            ? 'Cols ' + (startIdx + 1) + '–' + totalCols + ' / max 6'
+            : 'Cols 1–' + totalCols + ' / max 6';
+        }
+
+        visibleFolders.forEach((folder, vIdx) => {
+          const actualIdx = startIdx + vIdx;
+          const nextFolder = openFolders[actualIdx + 1] || null;
+          const isLastCol = actualIdx === totalCols - 1;
+
+          const colDiv = document.createElement('div');
+          colDiv.className = vIdx < visibleFolders.length - 1
+            ? 'min-w-0 border-l border-outline flex flex-col bg-surface'
+            : 'min-w-0 flex flex-col bg-surface';
+
+          const items = (folder.children || []).filter(item => {
+            if (!isLastCol || !filterQuery) return true;
+            return item.name.toLowerCase().includes(filterQuery);
+          });
+
+          const header = document.createElement('div');
+          header.className = 'px-gutter-md py-gutter-sm border-b border-outline bg-surface-container-low flex items-center justify-between gap-gutter-xs';
+          header.innerHTML = `
+            <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm ${isLastCol ? 'text-secondary' : 'text-on-surface-variant'} truncate">${folder.name}/</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums shrink-0">${items.length}</span>
+          `;
+          colDiv.appendChild(header);
+
+          const ul = document.createElement('ul');
+          ul.className = 'p-gutter-sm flex flex-col gap-gutter-xs overflow-y-auto flex-1';
+
+          items.forEach((item) => {
+            const li = document.createElement('li');
+            const isFolder = item.kind === 'folder';
+            const isActiveFolder = isFolder && nextFolder && nextFolder.name === item.name;
+            const isSelectedFile = !isFolder && selectedFile && selectedFile.name === item.name && isLastCol;
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+
+            if (isActiveFolder) {
+              btn.className = 'w-full flex items-center justify-between gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-primary-container text-on-primary-container border border-outline-variant text-left';
+            } else if (isSelectedFile) {
+              btn.className = 'w-full flex items-center justify-between gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm bg-surface-container-high text-on-surface text-left';
+            } else {
+              btn.className = 'w-full flex items-center justify-between gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors text-left';
+            }
+
+            if (isFolder) {
+              btn.innerHTML = `
+                <span class="flex items-center gap-gutter-xs min-w-0">
+                  <span class="material-symbols-outlined text-title-md ${isActiveFolder ? 'text-primary' : 'text-secondary'} shrink-0" ${isActiveFolder ? 'style="font-variation-settings: \'FILL\' 1;"' : ''} aria-hidden="true">folder</span>
+                  <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm truncate"></span>
+                </span>
+                <span class="material-symbols-outlined text-label-lg shrink-0" aria-hidden="true">chevron_left</span>
+              `;
+            } else {
+              btn.innerHTML = `
+                <span class="flex items-center gap-gutter-xs min-w-0">
+                  <span class="material-symbols-outlined text-title-md ${item.iconColor} shrink-0" aria-hidden="true">${item.icon}</span>
+                  <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm truncate"></span>
+                </span>
+                <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm ${isSelectedFile ? 'text-on-surface' : 'text-on-surface-variant'} shrink-0">${item.size}</span>
+              `;
+            }
+            btn.querySelector('span[dir="ltr"]').textContent = item.name;
+
+            btn.addEventListener('click', () => {
+              if (isFolder) {
+                // Selecting a folder in any column opens it next to that column (going back if from an earlier column)
+                openFolders = openFolders.slice(0, actualIdx + 1).concat([item]);
+                selectedFile = null;
+                setPreviewOpen(false);
+                renderColumns();
+              } else {
+                // Selecting a file in an earlier column goes back to that column and selects the file (preview stays closed until Space)
+                openFolders = openFolders.slice(0, actualIdx + 1);
+                selectedFile = item;
+                renderColumns();
+              }
+            });
+
+            li.appendChild(btn);
+            ul.appendChild(li);
+          });
+
+          colDiv.appendChild(ul);
+          columnsContainer.appendChild(colDiv);
+        });
+
+        renderBreadcrumbs();
+        updateFooterAndPreviewData();
+      }
+
+      if (navBackBtn) {
+        navBackBtn.addEventListener('click', () => {
+          if (openFolders.length > 1) {
+            openFolders.pop();
+            selectedFile = null;
+            setPreviewOpen(false);
+            renderColumns();
+          }
+        });
+      }
+
+      if (navUpBtn) {
+        navUpBtn.addEventListener('click', () => {
+          if (openFolders.length > 1) {
+            openFolders.pop();
+            selectedFile = null;
+            setPreviewOpen(false);
+            renderColumns();
+          }
+        });
+      }
+
+      if (paneFilter) {
+        paneFilter.addEventListener('input', () => {
+          filterQuery = paneFilter.value.trim().toLowerCase();
+          renderColumns();
+        });
+      }
+
+      if (footerSpacePreviewBtn) {
+        footerSpacePreviewBtn.addEventListener('click', () => {
+          const isHidden = previewModal && previewModal.classList.contains('hidden');
+          setPreviewOpen(isHidden);
+        });
+      }
+
+      if (closePreviewBtn) {
+        closePreviewBtn.addEventListener('click', () => setPreviewOpen(false));
+      }
+
+      if (previewModal) {
+        previewModal.addEventListener('click', (e) => {
+          if (e.target === previewModal) setPreviewOpen(false);
+        });
+      }
+
+      window.addEventListener('keydown', (e) => {
+        const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+        if (tag === 'input' || tag === 'textarea') return;
+        if (e.code === 'Space') {
+          if (selectedFile) {
+            e.preventDefault();
+            const isHidden = previewModal && previewModal.classList.contains('hidden');
+            setPreviewOpen(isHidden);
+          }
+        } else if (e.key === 'Escape') {
+          setPreviewOpen(false);
+        }
+      });
+
+      viewModeBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          viewModeBtns.forEach(b => {
+            const active = b === btn;
+            b.setAttribute('aria-pressed', String(active));
+            b.className = active
+              ? 'view-mode-btn inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-primary-container text-on-primary-container font-label text-label-sm transition-colors duration-state-change'
+              : 'view-mode-btn inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-transparent text-on-surface-variant hover:text-on-surface font-label text-label-sm transition-colors duration-state-change';
+          });
+        });
+      });
+
+      const wsButtons = document.querySelectorAll('#omarchy-workspaces .ws-btn');
+      function setActiveWs(wsId) {
+        try { localStorage.setItem('rasd_active_ws', wsId); } catch (e) {}
+        wsButtons.forEach((b) => {
+          const isAct = b.dataset.ws === wsId;
+          b.className = isAct
+            ? 'ws-btn px-2 py-0.5 rounded-sm bg-primary text-on-primary font-mono text-mono-sm'
+            : 'ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm';
+        });
+      }
+      wsButtons.forEach((btn) => {
+        btn.addEventListener('click', () => setActiveWs(btn.dataset.ws));
+      });
+      try {
+        const savedWs = localStorage.getItem('rasd_active_ws');
+        if (savedWs) setActiveWs(savedWs);
+        const savedTheme = localStorage.getItem('rasd_theme');
+        const savedMode = localStorage.getItem('rasd_mode');
+        if (savedTheme) document.documentElement.dataset.rasdTheme = savedTheme;
+        if (savedMode) document.documentElement.dataset.rasdMode = savedMode;
+      } catch (e) {}
+
+      renderColumns();
+    })();
+  </script>
+
+
+</body></html>

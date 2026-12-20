@@ -1,0 +1,787 @@
+<!DOCTYPE html><html lang="ar" dir="rtl" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RASD (راصد) — Omarchy Super+Space Launcher</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#0B0F14',
+        'surface-container-low': '#0E131A',
+        'surface-container': '#111720',
+        'surface-container-high': '#161E29',
+        'surface-container-highest': '#1D2735',
+        'on-surface': '#EEF1F8',
+        'on-surface-variant': '#94A3B8',
+        'outline': '#1E293B',
+        'outline-variant': '#2B394D',
+        'primary': '#10B981',
+        'on-primary': '#002113',
+        'primary-container': '#003824',
+        'on-primary-container': '#6FFBBE',
+        'secondary': '#06B6D4',
+        'on-secondary': '#001F26',
+        'secondary-container': '#003640',
+        'on-secondary-container': '#ACEDFF',
+        'error': '#FF5449',
+        'on-error': '#410002',
+        'warning': '#F59E0B',
+        'on-warning': '#1F1400',
+        'success': '#10B981',
+        'on-success': '#002113',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'headline': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'title': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'body': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'label': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['28px', { lineHeight: '36px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '30px', letterSpacing: '-0.1px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .omarchy-grid-bg {
+      background-image:
+        linear-gradient(to right, rgba(30, 41, 59, 0.25) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(30, 41, 59, 0.25) 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary-container selection:text-on-primary-container">
+
+  <div class="min-h-[1024px] flex flex-col justify-between bg-surface omarchy-grid-bg p-gutter-md gap-gutter-md overflow-x-hidden" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- ===================================================================== -->
+    <!-- 1. OMARCHY / HYPRLAND TOP BAR (MATCHING WELCOME & APP SHELL)          -->
+    <!-- ===================================================================== -->
+    <header class="w-full rounded-md bg-surface-container border border-outline px-gutter-lg py-gutter-sm flex flex-wrap items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-gutter-sm" dir="ltr">
+        <svg viewBox="0 0 260 72" class="w-14 h-4 shrink-0" role="img" aria-label="RASD">
+          <path d="M8 8 H48 V20 H56 V36 H48 V42 H56 V64 H42 V44 H22 V64 H8 Z M22 20 V32 H42 V20 Z" fill="#06B6D4"></path>
+          <path d="M72 16 H80 V8 H108 V16 H116 V64 H102 V44 H86 V64 H72 Z M86 20 V32 H102 V20 Z" fill="#10B981"></path>
+          <path d="M132 16 H140 V8 H176 V20 H146 V30 H172 V38 H180 V56 H172 V64 H132 V52 H164 V42 H138 V34 H132 Z" fill="#06B6D4"></path>
+          <path d="M196 8 H236 V16 H244 V56 H236 V64 H196 Z M210 20 V52 H230 V20 Z" fill="#10B981"></path>
+        </svg>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary">SYSTEM://WALKER_LAUNCHER</span>
+      </div>
+
+      <div class="flex items-center gap-gutter-sm" dir="ltr">
+        <span data-design-text-token="mono-sm" class="px-gutter-sm py-0.5 rounded-sm bg-surface-container-low border border-outline font-mono text-mono-sm text-on-surface-variant">SUPER + SPACE</span>
+        <span data-design-text-token="mono-sm" class="px-gutter-sm py-0.5 rounded-sm bg-primary-container text-on-primary-container font-mono text-mono-sm">27 ITEMS INDEXED</span>
+      </div>
+    </header>
+
+    <!-- ===================================================================== -->
+    <!-- 2. CENTERED OMARCHY WALKER HIERARCHICAL LAUNCHER                      -->
+    <!-- ===================================================================== -->
+    <main class="flex-1 flex items-center justify-center px-page-margin py-gutter-lg">
+      <section aria-label="قائمة الوصول السريع بأسلوب أومارتشي" class="w-full max-w-xl rounded-md bg-surface-container border border-secondary overflow-hidden flex flex-col">
+
+        <!-- Launcher Titlebar -->
+        <div class="px-gutter-lg py-gutter-sm bg-surface-container-low border-b border-outline flex items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="w-2.5 h-2.5 rounded-full bg-primary" aria-hidden="true"></span>
+            <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-secondary">// WORKSPACE LAUNCHER</span>
+          </div>
+          <div class="flex items-center gap-gutter-sm">
+            <button id="customize-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:border-outline-variant transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-label-md text-secondary" aria-hidden="true">tune</span>
+              <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm">Customize</span>
+            </button>
+            <span data-design-text-token="mono-sm" dir="ltr" id="launcher-count-pill" class="px-gutter-sm py-0.5 rounded-sm bg-surface-container-high border border-outline font-mono text-mono-sm text-on-surface-variant tabular-nums">6 / 27</span>
+          </div>
+        </div>
+
+        <!-- Go... Search Input -->
+        <div class="p-gutter-md border-b border-outline bg-surface-container-low">
+          <label class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-surface border border-outline focus-within:border-secondary transition-colors duration-state-change">
+            <span data-design-text-token="mono-md" dir="ltr" class="font-mono text-mono-md text-secondary">&gt;</span>
+            <input id="launcher-search" type="search" placeholder="اكتب للبحث في الـ 27 أمر ومشروع..." class="w-full bg-transparent border-0 p-0 font-body text-body-md text-on-surface placeholder:text-on-surface-variant focus:ring-0 focus:outline-none">
+            <button id="clear-search-btn" type="button" hidden aria-label="مسح البحث" class="text-on-surface-variant hover:text-on-surface">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">close</span>
+            </button>
+          </label>
+        </div>
+
+        <!-- Active Submenu Breadcrumb Header (shown when inside a category) -->
+        <div id="submenu-header" hidden class="px-gutter-lg py-gutter-sm bg-surface-container-high border-b border-outline flex items-center justify-between gap-gutter-md">
+          <button id="back-to-root-btn" type="button" class="inline-flex items-center gap-gutter-xs text-secondary hover:text-on-surface transition-colors duration-state-change cursor-pointer">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_forward</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">رجوع للقائمة الرئيسية</span>
+          </button>
+          <span id="submenu-title" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary"></span>
+        </div>
+
+        <!-- Dynamic Menu List Container -->
+        <div id="launcher-list" class="p-gutter-sm flex flex-col gap-gutter-xs">
+          <!-- Populated cleanly via JS (with initial static root categories rendered on load) -->
+          <button type="button" data-cat="projects" class="launcher-row w-full px-gutter-md py-gutter-md rounded bg-surface-container-high border border-secondary text-on-surface flex items-center justify-between gap-gutter-md transition-colors duration-state-change cursor-pointer">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-md text-primary shrink-0" aria-hidden="true">folder_open</span>
+              <span class="flex flex-col items-start text-right min-w-0">
+                <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">المشاريع (Projects)</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">SOURCE · tiba · رى كليه · كورسات · لى لى لاندسكيب · الرئيسية</span>
+              </span>
+            </span>
+            <span class="flex items-center gap-gutter-sm shrink-0">
+              <span data-design-text-token="mono-sm" dir="ltr" class="px-gutter-sm py-0.5 rounded-sm bg-primary-container text-on-primary-container font-mono text-mono-sm tabular-nums">6</span>
+              <span class="material-symbols-outlined text-title-md text-secondary" aria-hidden="true">chevron_left</span>
+            </span>
+          </button>
+
+          <button type="button" data-cat="apps" class="launcher-row w-full px-gutter-md py-gutter-md rounded bg-surface-container-low border border-transparent hover:bg-surface-container-high hover:border-outline text-on-surface flex items-center justify-between gap-gutter-md transition-colors duration-state-change cursor-pointer">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-md text-secondary shrink-0" aria-hidden="true">rocket_launch</span>
+              <span class="flex flex-col items-start text-right min-w-0">
+                <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">التطبيقات والإشارات (Apps &amp; Bookmarks)</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Antigravity · AutoCAD 2020 · Filee · Gemini · Gmail · WhatsApp</span>
+              </span>
+            </span>
+            <span class="flex items-center gap-gutter-sm shrink-0">
+              <span data-design-text-token="mono-sm" dir="ltr" class="px-gutter-sm py-0.5 rounded-sm bg-surface-container border border-outline text-on-surface-variant font-mono text-mono-sm tabular-nums">6</span>
+              <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">chevron_left</span>
+            </span>
+          </button>
+
+          <button type="button" data-cat="google" class="launcher-row w-full px-gutter-md py-gutter-md rounded bg-surface-container-low border border-transparent hover:bg-surface-container-high hover:border-outline text-on-surface flex items-center justify-between gap-gutter-md transition-colors duration-state-change cursor-pointer">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-md text-warning shrink-0" aria-hidden="true">calendar_today</span>
+              <span class="flex flex-col items-start text-right min-w-0">
+                <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">أدوات جوجل (Google Workspace)</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">تقويم Google + Tasks · ملاحظات Keep · فتح Calendar في تبويب جديد</span>
+              </span>
+            </span>
+            <span class="flex items-center gap-gutter-sm shrink-0">
+              <span data-design-text-token="mono-sm" dir="ltr" class="px-gutter-sm py-0.5 rounded-sm bg-surface-container border border-outline text-on-surface-variant font-mono text-mono-sm tabular-nums">3</span>
+              <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">chevron_left</span>
+            </span>
+          </button>
+
+          <button type="button" data-cat="tabs" class="launcher-row w-full px-gutter-md py-gutter-md rounded bg-surface-container-low border border-transparent hover:bg-surface-container-high hover:border-outline text-on-surface flex items-center justify-between gap-gutter-md transition-colors duration-state-change cursor-pointer">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-md text-secondary shrink-0" aria-hidden="true">tab</span>
+              <span class="flex flex-col items-start text-right min-w-0">
+                <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">التبويبات والعرض (Tabs &amp; View)</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">تبويب جديد · تكرار · إعادة فتح · إغلاق · إظهار شريط الإشارات</span>
+              </span>
+            </span>
+            <span class="flex items-center gap-gutter-sm shrink-0">
+              <span data-design-text-token="mono-sm" dir="ltr" class="px-gutter-sm py-0.5 rounded-sm bg-surface-container border border-outline text-on-surface-variant font-mono text-mono-sm tabular-nums">5</span>
+              <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">chevron_left</span>
+            </span>
+          </button>
+
+          <button type="button" data-cat="system" class="launcher-row w-full px-gutter-md py-gutter-md rounded bg-surface-container-low border border-transparent hover:bg-surface-container-high hover:border-outline text-on-surface flex items-center justify-between gap-gutter-md transition-colors duration-state-change cursor-pointer">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-md text-primary shrink-0" aria-hidden="true">settings</span>
+              <span class="flex flex-col items-start text-right min-w-0">
+                <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">النظام والتخزين (System &amp; Setup)</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">مجلد LOG · النسخة الاحتياطية · الإعدادات · حماية التطبيق · التحديثات</span>
+              </span>
+            </span>
+            <span class="flex items-center gap-gutter-sm shrink-0">
+              <span data-design-text-token="mono-sm" dir="ltr" class="px-gutter-sm py-0.5 rounded-sm bg-surface-container border border-outline text-on-surface-variant font-mono text-mono-sm tabular-nums">5</span>
+              <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">chevron_left</span>
+            </span>
+          </button>
+
+          <button type="button" data-cat="themes" class="launcher-row w-full px-gutter-md py-gutter-md rounded bg-surface-container-low border border-transparent hover:bg-surface-container-high hover:border-outline text-on-surface flex items-center justify-between gap-gutter-md transition-colors duration-state-change cursor-pointer">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-md text-secondary shrink-0" aria-hidden="true">palette</span>
+              <span class="flex flex-col items-start text-right min-w-0">
+                <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">التخصيص والثيمات (Customize &amp; Themes)</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">الوضع الداكن / الفاتح · ثيمات أومارتشي ثنائية الألوان · الإعدادات</span>
+              </span>
+            </span>
+            <span class="flex items-center gap-gutter-sm shrink-0">
+              <span data-design-text-token="mono-sm" dir="ltr" class="px-gutter-sm py-0.5 rounded-sm bg-secondary-container text-on-secondary-container font-mono text-mono-sm tabular-nums">5</span>
+              <span class="material-symbols-outlined text-title-md text-secondary" aria-hidden="true">chevron_left</span>
+            </span>
+          </button>
+        </div>
+
+        <!-- Omarchy Themes & Appearance Panel (Dark/Light Mode + Dual-Tone Theme Carousel) -->
+        <div id="themes-panel" hidden class="p-gutter-lg flex flex-col gap-gutter-lg">
+          <!-- Step 1: Dark / Light Mode Toggle -->
+          <div class="flex flex-wrap items-center justify-between gap-gutter-md p-gutter-md rounded bg-surface-container-low border border-outline">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">وضع الإضاءة الأساسي (Base Mode)</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">اختر الداكن أو الفاتح قبل تحديد ثيم الألوان المزدوج</span>
+            </div>
+            <div class="inline-flex items-center gap-gutter-xs p-1 rounded bg-surface border border-outline">
+              <button id="mode-dark-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm bg-primary text-on-primary font-label text-label-sm transition-colors duration-state-change cursor-pointer">
+                <span class="material-symbols-outlined text-label-lg" aria-hidden="true">dark_mode</span>
+                <span data-design-text-token="label-sm">الوضع الداكن · Dark</span>
+              </button>
+              <button id="mode-light-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm bg-transparent text-on-surface-variant hover:text-on-surface font-label text-label-sm transition-colors duration-state-change cursor-pointer">
+                <span class="material-symbols-outlined text-label-lg" aria-hidden="true">light_mode</span>
+                <span data-design-text-token="label-sm">الوضع الفاتح · Light</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Step 2: Omarchy Dual-Tone Theme Carousel -->
+          <div class="flex flex-col gap-gutter-sm">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">ثيمات أومارتشي ثنائية الألوان (Dual-Tone Mix)</span>
+              <span id="active-theme-label" data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-secondary">RASD Cyber (Cyan + Emerald)</span>
+            </div>
+
+            <div id="theme-carousel" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-gutter-md">
+              <!-- Populated with live dual-tone mini-window previews -->
+            </div>
+          </div>
+        </div>
+
+        <!-- Launcher Action Feedback Toast -->
+        <div id="launcher-toast" hidden class="px-gutter-lg py-gutter-xs bg-primary-container border-t border-primary flex items-center justify-between gap-gutter-sm">
+          <span id="launcher-toast-text" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-primary-container"></span>
+          <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-on-primary-container">OK</span>
+        </div>
+
+        <!-- Launcher Keybind Footer -->
+        <div class="px-gutter-lg py-gutter-sm bg-surface-container-low border-t border-outline flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex flex-wrap items-center gap-gutter-md">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">↑↓ تنقل</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary">Enter دخول / تنفيذ</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">→ رجوع</span>
+          </div>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">Esc إغلاق</span>
+        </div>
+      </section>
+    </main>
+
+    <!-- ===================================================================== -->
+    <!-- 3. OMARCHY BOTTOM TELEMETRY BAR                                       -->
+    <!-- ===================================================================== -->
+    <footer class="w-full px-gutter-md py-gutter-xs rounded-md bg-surface-container border border-outline flex flex-wrap items-center justify-between gap-gutter-md">
+      <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-on-surface-variant">RASD (راصد) // OMARCHY WALKER MENU · 6 CATEGORIES · 27 ACTIONS</span>
+      <span data-design-text-token="mono-sm" dir="ltr" class="font-mono text-mono-sm text-primary">WIN+SPACE LAUNCHER READY</span>
+    </footer>
+
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- INTERACTIVE OMARCHY HIERARCHICAL LAUNCHER SCRIPT                        -->
+  <!-- ======================================================================= -->
+  <script>
+    (function () {
+      const categories = [
+        {
+          id: 'projects',
+          title: 'المشاريع (Projects)',
+          desc: 'SOURCE · tiba · رى كليه · كورسات · لى لى لاندسكيب · الرئيسية',
+          icon: 'folder_open',
+          iconColor: 'text-primary',
+          items: [
+            { title: 'المشاريع الرئيسية (Home)', icon: 'home', tag: 'التنقل', shortcut: 'Alt+H' },
+            { title: 'فتح مشروع: SOURCE', icon: 'folder', tag: 'مشروع', shortcut: 'Enter ↵' },
+            { title: 'فتح مشروع: tiba', icon: 'folder', tag: 'مشروع', shortcut: 'Enter ↵' },
+            { title: 'فتح مشروع: رى كليه', icon: 'folder', tag: 'مشروع', shortcut: 'Enter ↵' },
+            { title: 'فتح مشروع: كورسات', icon: 'folder', tag: 'مشروع', shortcut: 'Enter ↵' },
+            { title: 'فتح مشروع: لى لى لاندسكيب', icon: 'folder', tag: 'مشروع', shortcut: 'Enter ↵' }
+          ]
+        },
+        {
+          id: 'apps',
+          title: 'التطبيقات والإشارات (Apps & Bookmarks)',
+          desc: 'Antigravity · AutoCAD 2020 · Filee · Gemini · Gmail · WhatsApp',
+          icon: 'rocket_launch',
+          iconColor: 'text-secondary',
+          items: [
+            { title: 'Antigravity', icon: 'rocket_launch', tag: 'إشارات', shortcut: 'Launch' },
+            { title: 'Autocad 2020 - english', icon: 'design_services', tag: 'إشارات', shortcut: 'Launch' },
+            { title: 'Filee', icon: 'folder_zip', tag: 'إشارات', shortcut: 'Launch' },
+            { title: 'Gemini', icon: 'auto_awesome', tag: 'إشارات', shortcut: 'Launch' },
+            { title: 'Gmail', icon: 'mail', tag: 'إشارات', shortcut: 'Launch' },
+            { title: 'Whatsapp web', icon: 'chat', tag: 'إشارات', shortcut: 'Launch' }
+          ]
+        },
+        {
+          id: 'google',
+          title: 'أدوات جوجل (Google Workspace)',
+          desc: 'تقويم Google + Tasks · ملاحظات Keep · فتح Calendar في تبويب جديد',
+          icon: 'calendar_today',
+          iconColor: 'text-warning',
+          items: [
+            { title: 'تقويم Google (Google Calendar + Tasks)', icon: 'calendar_month', tag: 'Google', shortcut: 'Open' },
+            { title: 'ملاحظات Google Keep (notes)', icon: 'edit_note', tag: 'Google', shortcut: 'Open' },
+            { title: 'فتح Google Calendar في تبويب جديد', icon: 'open_in_new', tag: 'Google', shortcut: 'New Tab' }
+          ]
+        },
+        {
+          id: 'tabs',
+          title: 'التبويبات والعرض (Tabs & View)',
+          desc: 'تبويب جديد · تكرار · إعادة فتح · إغلاق · إظهار شريط الإشارات',
+          icon: 'tab',
+          iconColor: 'text-secondary',
+          items: [
+            { title: 'تبويب جديد (New Tab)', icon: 'add_box', tag: 'التبويبات', shortcut: 'Ctrl+T' },
+            { title: 'تكرار التبويب الحالي', icon: 'content_copy', tag: 'التبويبات', shortcut: 'Ctrl+Shift+D' },
+            { title: 'إعادة فتح آخر تبويب مغلق', icon: 'undo', tag: 'التبويبات', shortcut: 'Ctrl+Shift+T' },
+            { title: 'إغلاق التبويب الحالي', icon: 'close', tag: 'التبويبات', shortcut: 'Ctrl+W' },
+            { title: 'إظهار / إخفاء شريط الإشارات', icon: 'star', tag: 'العرض', shortcut: 'Ctrl+Shift+B' }
+          ]
+        },
+        {
+          id: 'system',
+          title: 'النظام والتخزين (System & Setup)',
+          desc: 'مجلد LOG · النسخة الاحتياطية · الإعدادات · حماية التطبيق · التحديثات',
+          icon: 'settings',
+          iconColor: 'text-primary',
+          items: [
+            { title: 'فتح مجلد التخزين الرئيسي (LOG)', icon: 'folder_special', tag: 'النظام', shortcut: 'Open' },
+            { title: 'استيراد وتصدير النسخة الاحتياطية', icon: 'save', tag: 'النظام', shortcut: 'Backup' },
+            { title: 'الإعدادات وتخصيص القائمة (Settings)', icon: 'settings', tag: 'النظام', shortcut: 'Config' },
+            { title: 'حماية التطبيق وكلمة المرور', icon: 'lock', tag: 'النظام', shortcut: 'Security' },
+            { title: 'فحص التحديثات (Check for Updates)', icon: 'system_update_alt', tag: 'النظام', shortcut: 'Update' }
+          ]
+        },
+        {
+          id: 'themes',
+          title: 'التخصيص والثيمات (Customize & Themes)',
+          desc: 'الوضع الداكن / الفاتح · ثيمات أومارتشي ثنائية الألوان · الإعدادات',
+          icon: 'palette',
+          iconColor: 'text-secondary',
+          items: [
+            { title: 'ثيمات أومارتشي ثنائية الألوان (Omarchy Themes)', icon: 'palette', tag: 'ثيمات', shortcut: 'Carousel' },
+            { title: 'تخصيص اختصارات وأوامر القائمة (Customize)', icon: 'tune', tag: 'تخصيص', shortcut: 'Edit' },
+            { title: 'حول منظومة راصد الهندسية (v0.46.5)', icon: 'terminal', tag: 'راصد', shortcut: 'About' }
+          ]
+        }
+      ];
+
+      const dualThemes = [
+        {
+          id: 'rasd-cyber',
+          name: 'RASD Cyber',
+          pair: 'Cyan + Emerald',
+          c1: '#06B6D4',
+          c2: '#10B981',
+          darkBg: '#0B0F14',
+          darkCard: '#111720',
+          darkBorder: '#1E293B',
+          darkText: '#EEF1F8',
+          lightBg: '#F1F5F9',
+          lightCard: '#FFFFFF',
+          lightBorder: '#CBD5E1',
+          lightText: '#0F172A'
+        },
+        {
+          id: 'tokyo-night',
+          name: 'Tokyo Night',
+          pair: 'Blue + Violet',
+          c1: '#3B82F6',
+          c2: '#A855F7',
+          darkBg: '#0D1117',
+          darkCard: '#151B26',
+          darkBorder: '#242E42',
+          darkText: '#E2E8F0',
+          lightBg: '#F3F4F8',
+          lightCard: '#FFFFFF',
+          lightBorder: '#CBD5E1',
+          lightText: '#1E1B4B'
+        },
+        {
+          id: 'nordic-frost',
+          name: 'Nordic Frost',
+          pair: 'Sky + Mint',
+          c1: '#38BDF8',
+          c2: '#2DD4BF',
+          darkBg: '#0B1218',
+          darkCard: '#121D26',
+          darkBorder: '#1E3240',
+          darkText: '#E6F4F9',
+          lightBg: '#F0F7FA',
+          lightCard: '#FFFFFF',
+          lightBorder: '#BAE6FD',
+          lightText: '#0C4A6E'
+        },
+        {
+          id: 'gruvbox-forge',
+          name: 'Gruvbox Forge',
+          pair: 'Amber + Coral',
+          c1: '#F59E0B',
+          c2: '#F97316',
+          darkBg: '#12100E',
+          darkCard: '#1B1714',
+          darkBorder: '#332B24',
+          darkText: '#FEF3C7',
+          lightBg: '#FAF6F0',
+          lightCard: '#FFFFFF',
+          lightBorder: '#FDE68A',
+          lightText: '#451A03'
+        },
+        {
+          id: 'rose-pine',
+          name: 'Rosé Pine',
+          pair: 'Rose + Gold',
+          c1: '#F43F5E',
+          c2: '#EAB308',
+          darkBg: '#120D14',
+          darkCard: '#1B141E',
+          darkBorder: '#36263D',
+          darkText: '#FFE4E6',
+          lightBg: '#FAF4F6',
+          lightCard: '#FFFFFF',
+          lightBorder: '#FECDD3',
+          lightText: '#4C0519'
+        }
+      ];
+
+      let currentMode = 'dark';
+      let currentThemeId = 'rasd-cyber';
+      try {
+        currentMode = localStorage.getItem('rasd_mode') || 'dark';
+        currentThemeId = localStorage.getItem('rasd_theme') || 'rasd-cyber';
+      } catch (e) {}
+
+      const launcherCard = document.querySelector('section[aria-label="قائمة الوصول السريع بأسلوب أومارتشي"]');
+      const listEl = document.getElementById('launcher-list');
+      const themesPanel = document.getElementById('themes-panel');
+      const themeCarousel = document.getElementById('theme-carousel');
+      const activeThemeLabel = document.getElementById('active-theme-label');
+      const modeDarkBtn = document.getElementById('mode-dark-btn');
+      const modeLightBtn = document.getElementById('mode-light-btn');
+      const searchEl = document.getElementById('launcher-search');
+      const clearSearchBtn = document.getElementById('clear-search-btn');
+      const submenuHeader = document.getElementById('submenu-header');
+      const submenuTitle = document.getElementById('submenu-title');
+      const backBtn = document.getElementById('back-to-root-btn');
+      const countPill = document.getElementById('launcher-count-pill');
+      const toastEl = document.getElementById('launcher-toast');
+      const toastText = document.getElementById('launcher-toast-text');
+      const customizeBtn = document.getElementById('customize-btn');
+
+      let activeCategory = null;
+      let toastTimer = null;
+
+      function showToast(msg) {
+        toastText.textContent = msg;
+        toastEl.hidden = false;
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2200);
+      }
+
+      function applyTheme(themeId, mode) {
+        currentThemeId = themeId;
+        currentMode = mode;
+        const theme = dualThemes.find(t => t.id === themeId) || dualThemes[0];
+        try {
+          localStorage.setItem('rasd_theme', theme.id);
+          localStorage.setItem('rasd_mode', mode);
+        } catch (e) {}
+
+        const isDark = mode === 'dark';
+        const bg = isDark ? theme.darkBg : theme.lightBg;
+        const card = isDark ? theme.darkCard : theme.lightCard;
+        const border = isDark ? theme.darkBorder : theme.lightBorder;
+        const text = isDark ? theme.darkText : theme.lightText;
+
+        document.body.style.backgroundColor = bg;
+        document.body.style.color = text;
+        const rootShell = document.querySelector('.omarchy-grid-bg');
+        if (rootShell) rootShell.style.backgroundColor = bg;
+
+        if (launcherCard) {
+          launcherCard.style.backgroundColor = card;
+          launcherCard.style.borderColor = theme.c1;
+          launcherCard.style.color = text;
+        }
+        const headerEl = document.querySelector('header');
+        const footerEl = document.querySelector('footer');
+        if (headerEl) { headerEl.style.backgroundColor = card; headerEl.style.borderColor = border; }
+        if (footerEl) { footerEl.style.backgroundColor = card; footerEl.style.borderColor = border; }
+
+        // Update 2-color pixel RASD logo
+        const logoPaths = document.querySelectorAll('header svg path');
+        if (logoPaths.length === 4) {
+          logoPaths[0].setAttribute('fill', theme.c1);
+          logoPaths[1].setAttribute('fill', theme.c2);
+          logoPaths[2].setAttribute('fill', theme.c1);
+          logoPaths[3].setAttribute('fill', theme.c2);
+        }
+
+        if (activeThemeLabel) {
+          activeThemeLabel.textContent = theme.name + ' (' + theme.pair + ') · ' + (isDark ? 'Dark' : 'Light');
+          activeThemeLabel.style.color = theme.c1;
+        }
+
+        if (modeDarkBtn && modeLightBtn) {
+          if (isDark) {
+            modeDarkBtn.style.backgroundColor = theme.c2;
+            modeDarkBtn.style.color = '#002113';
+            modeLightBtn.style.backgroundColor = 'transparent';
+            modeLightBtn.style.color = '#94A3B8';
+          } else {
+            modeLightBtn.style.backgroundColor = theme.c1;
+            modeLightBtn.style.color = '#FFFFFF';
+            modeDarkBtn.style.backgroundColor = 'transparent';
+            modeDarkBtn.style.color = '#64748B';
+          }
+        }
+      }
+
+      function renderThemeCarousel() {
+        if (!themeCarousel) return;
+        themeCarousel.innerHTML = '';
+        const isDark = currentMode === 'dark';
+
+        dualThemes.forEach((t) => {
+          const isSelected = t.id === currentThemeId;
+          const bg = isDark ? t.darkBg : t.lightBg;
+          const cardBg = isDark ? t.darkCard : t.lightCard;
+          const borderCol = isSelected ? t.c1 : (isDark ? t.darkBorder : t.lightBorder);
+          const textCol = isDark ? t.darkText : t.lightText;
+
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.style.backgroundColor = bg;
+          card.style.borderColor = borderCol;
+          card.className = 'p-gutter-sm rounded-md border flex flex-col gap-gutter-sm text-left transition-all duration-state-change cursor-pointer';
+          card.innerHTML = `
+            <div style="background-color:${cardBg}; border-color:${borderCol};" class="w-full rounded-sm border p-gutter-sm flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <svg viewBox="0 0 260 72" class="w-12 h-3.5" aria-hidden="true">
+                  <path d="M8 8 H48 V20 H56 V36 H48 V42 H56 V64 H42 V44 H22 V64 H8 Z M22 20 V32 H42 V20 Z" fill="${t.c1}" />
+                  <path d="M72 16 H80 V8 H108 V16 H116 V64 H102 V44 H86 V64 H72 Z M86 20 V32 H102 V20 Z" fill="${t.c2}" />
+                  <path d="M132 16 H140 V8 H176 V20 H146 V30 H172 V38 H180 V56 H172 V64 H132 V52 H164 V42 H138 V34 H132 Z" fill="${t.c1}" />
+                  <path d="M196 8 H236 V16 H244 V56 H236 V64 H196 Z M210 20 V52 H230 V20 Z" fill="${t.c2}" />
+                </svg>
+                <span style="background-color:${t.c2};" class="w-2 h-2 rounded-full"></span>
+              </div>
+              <div class="flex items-center gap-gutter-xs">
+                <span style="background-color:${t.c1};" class="h-1.5 flex-1 rounded-full"></span>
+                <span style="background-color:${t.c2};" class="h-1.5 w-6 rounded-full"></span>
+              </div>
+            </div>
+            <div class="flex items-center justify-between w-full px-gutter-xs" dir="ltr">
+              <span style="color:${textCol};" class="font-mono text-mono-sm font-semibold">${t.name}</span>
+              <span style="color:${t.c1};" class="font-mono text-mono-sm">${isSelected ? 'ACTIVE' : t.pair}</span>
+            </div>
+          `;
+          card.addEventListener('click', () => {
+            applyTheme(t.id, currentMode);
+            renderThemeCarousel();
+            showToast('Theme applied: ' + t.name + ' (' + currentMode.toUpperCase() + ')');
+          });
+          themeCarousel.appendChild(card);
+        });
+      }
+
+      function renderRoot() {
+        activeCategory = null;
+        submenuHeader.hidden = true;
+        themesPanel.hidden = true;
+        listEl.hidden = false;
+        if (launcherCard) {
+          launcherCard.classList.remove('max-w-3xl');
+          launcherCard.classList.add('max-w-xl');
+        }
+        countPill.textContent = categories.length + ' / 27';
+        listEl.innerHTML = '';
+
+        categories.forEach((cat, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = idx === 0
+            ? 'launcher-row w-full px-gutter-md py-gutter-md rounded bg-surface-container-high border border-secondary text-on-surface flex items-center justify-between gap-gutter-md transition-colors duration-state-change cursor-pointer'
+            : 'launcher-row w-full px-gutter-md py-gutter-md rounded bg-surface-container-low border border-transparent hover:bg-surface-container-high hover:border-outline text-on-surface flex items-center justify-between gap-gutter-md transition-colors duration-state-change cursor-pointer';
+          btn.innerHTML = `
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-md ${cat.iconColor} shrink-0" aria-hidden="true">${cat.icon}</span>
+              <span class="flex flex-col items-start text-right min-w-0">
+                <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">${cat.title}</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">${cat.desc}</span>
+              </span>
+            </span>
+            <span class="flex items-center gap-gutter-sm shrink-0">
+              <span data-design-text-token="mono-sm" dir="ltr" class="px-gutter-sm py-0.5 rounded-sm bg-surface-container border border-outline text-on-surface-variant font-mono text-mono-sm tabular-nums">${cat.id === 'themes' ? dualThemes.length : cat.items.length}</span>
+              <span class="material-symbols-outlined text-title-md text-secondary" aria-hidden="true">chevron_left</span>
+            </span>
+          `;
+          btn.addEventListener('click', () => renderCategory(cat));
+          listEl.appendChild(btn);
+        });
+      }
+
+      function renderItems(items) {
+        themesPanel.hidden = true;
+        listEl.hidden = false;
+        listEl.innerHTML = '';
+        if (items.length === 0) {
+          listEl.innerHTML = '<div class="p-gutter-xl text-center font-body text-body-md text-on-surface-variant">لا توجد نتائج مطابقة للبحث</div>';
+          return;
+        }
+        items.forEach((item, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = idx === 0
+            ? 'launcher-row w-full px-gutter-md py-gutter-sm rounded bg-surface-container-high border border-secondary text-on-surface flex items-center justify-between gap-gutter-md transition-colors duration-state-change cursor-pointer'
+            : 'launcher-row w-full px-gutter-md py-gutter-sm rounded bg-surface-container-low border border-transparent hover:bg-surface-container-high hover:border-outline text-on-surface flex items-center justify-between gap-gutter-md transition-colors duration-state-change cursor-pointer';
+          btn.innerHTML = `
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-md text-secondary shrink-0" aria-hidden="true">${item.icon}</span>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface truncate">${item.title}</span>
+            </span>
+            <span class="flex items-center gap-gutter-sm shrink-0">
+              <span data-design-text-token="mono-sm" dir="ltr" class="px-gutter-sm py-0.5 rounded-sm bg-surface-container border border-outline font-mono text-mono-sm text-on-surface-variant">${item.shortcut}</span>
+              <span data-design-text-token="label-sm" class="px-gutter-sm py-0.5 rounded-sm bg-secondary-container text-on-secondary-container font-label text-label-sm">${item.tag}</span>
+            </span>
+          `;
+          btn.addEventListener('click', () => showToast('Executing: ' + item.title));
+          listEl.appendChild(btn);
+        });
+      }
+
+      function renderCategory(cat) {
+        activeCategory = cat;
+        submenuHeader.hidden = false;
+        submenuTitle.textContent = cat.title;
+
+        if (cat.id === 'themes') {
+          listEl.hidden = true;
+          themesPanel.hidden = false;
+          if (launcherCard) {
+            launcherCard.classList.remove('max-w-xl');
+            launcherCard.classList.add('max-w-3xl');
+          }
+          countPill.textContent = dualThemes.length + ' THEMES';
+          renderThemeCarousel();
+          return;
+        }
+
+        if (launcherCard) {
+          launcherCard.classList.remove('max-w-3xl');
+          launcherCard.classList.add('max-w-xl');
+        }
+        countPill.textContent = cat.items.length + ' / 27';
+        renderItems(cat.items);
+      }
+
+      if (modeDarkBtn) {
+        modeDarkBtn.addEventListener('click', () => {
+          applyTheme(currentThemeId, 'dark');
+          renderThemeCarousel();
+          showToast('Base Mode: Dark');
+        });
+      }
+      if (modeLightBtn) {
+        modeLightBtn.addEventListener('click', () => {
+          applyTheme(currentThemeId, 'light');
+          renderThemeCarousel();
+          showToast('Base Mode: Light');
+        });
+      }
+
+      searchEl.addEventListener('input', () => {
+        const q = searchEl.value.trim().toLowerCase();
+        clearSearchBtn.hidden = !q;
+        if (!q) {
+          if (activeCategory) renderCategory(activeCategory);
+          else renderRoot();
+          return;
+        }
+        submenuHeader.hidden = true;
+        if (launcherCard) {
+          launcherCard.classList.remove('max-w-3xl');
+          launcherCard.classList.add('max-w-xl');
+        }
+        const allItems = categories.flatMap(c => c.items);
+        const matches = allItems.filter(it => it.title.toLowerCase().includes(q) || it.tag.toLowerCase().includes(q));
+        countPill.textContent = matches.length + ' / 27';
+        renderItems(matches);
+      });
+
+      clearSearchBtn.addEventListener('click', () => {
+        searchEl.value = '';
+        clearSearchBtn.hidden = true;
+        renderRoot();
+      });
+
+      backBtn.addEventListener('click', renderRoot);
+      customizeBtn.addEventListener('click', () => renderCategory(categories[5]));
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && activeCategory) {
+          renderRoot();
+        }
+      });
+
+      // Attach initial static category click handlers
+      document.querySelectorAll('[data-cat]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const cat = categories.find(c => c.id === btn.dataset.cat);
+          if (cat) renderCategory(cat);
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

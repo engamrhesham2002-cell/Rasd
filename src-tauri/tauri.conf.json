@@ -1,0 +1,68 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Rasd",
+  "version": "1.0.0",
+  "identifier": "com.amrhesham.rasd",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Rasd | مدير ملفات المشاريع",
+        "width": 1360,
+        "height": 840,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true,
+        "fullscreen": false,
+        "decorations": false,
+        "transparent": false,
+        "center": true,
+        "shadow": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "ENG. Amr Hesham",
+    "copyright": "Copyright © 2026 ENG. Amr Hesham. All rights reserved.",
+    "shortDescription": "RASD (رصد) — Offline-First Technical Office & Engineering Project Command Center",
+    "category": "Productivity",
+    "homepage": "https://github.com/engamrhesham2002-cell/Rasd",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "resources/pdfium.dll": "pdfium.dll"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "installMode": "both",
+        "languages": ["Arabic", "English"],
+        "displayLanguageSelector": true,
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "windows/sidebar.bmp",
+        "headerImage": "windows/header.bmp",
+        "startMenuFolder": "Rasd",
+        "compression": "lzma",
+        "installerHooks": "./windows/hooks.nsh"
+      }
+    }
+  }
+}

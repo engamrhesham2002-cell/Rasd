@@ -1,0 +1,433 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RASD — Omarchy Welcome Screen</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#0B0F14',
+        'surface-container-low': '#0E131A',
+        'surface-container': '#111720',
+        'surface-container-high': '#161E29',
+        'surface-container-highest': '#1D2735',
+        'on-surface': '#EEF1F8',
+        'on-surface-variant': '#94A3B8',
+        'outline': '#1E293B',
+        'outline-variant': '#2B394D',
+        'primary': '#10B981',
+        'on-primary': '#002113',
+        'primary-container': '#003824',
+        'on-primary-container': '#6FFBBE',
+        'secondary': '#06B6D4',
+        'on-secondary': '#001F26',
+        'secondary-container': '#003640',
+        'on-secondary-container': '#ACEDFF',
+        'error': '#FF5449',
+        'on-error': '#410002',
+        'warning': '#F59E0B',
+        'on-warning': '#1F1400',
+        'success': '#10B981',
+        'on-success': '#002113',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'headline': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'title': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'body': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'label': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['28px', { lineHeight: '36px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '30px', letterSpacing: '-0.1px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .omarchy-grid-bg {
+      background-image:
+        linear-gradient(to right, rgba(30, 41, 59, 0.25) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(30, 41, 59, 0.25) 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div class="min-h-[1024px] flex flex-col justify-between bg-surface omarchy-grid-bg relative overflow-x-hidden" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- ===================================================================== -->
+    <!-- 1. MINIMAL OMARCHY TOP BAR                                            -->
+    <!-- ===================================================================== -->
+    <header class="w-full px-gutter-lg pt-gutter-md">
+      <div class="w-full px-gutter-md py-gutter-sm rounded-md bg-surface-container border border-outline flex flex-wrap items-center justify-between gap-gutter-md">
+        <!-- Left: RASD System Title -->
+        <div class="flex items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-secondary text-title-md" aria-hidden="true">terminal</span>
+          <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface">[RASD]</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary">SYSTEM://RASD_TERMINAL_v0.46.5</span>
+        </div>
+
+        <!-- Right: Window Controls -->
+        <div class="flex items-center gap-gutter-xs">
+          <button type="button" aria-label="Minimize" class="w-7 h-7 rounded-sm bg-surface-container-high border border-outline text-on-surface-variant hover:text-on-surface hover:border-outline-variant flex items-center justify-center transition-colors duration-state-change">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">─</span>
+          </button>
+          <button type="button" aria-label="Maximize" class="w-7 h-7 rounded-sm bg-surface-container-high border border-outline text-on-surface-variant hover:text-on-surface hover:border-outline-variant flex items-center justify-center transition-colors duration-state-change">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">□</span>
+          </button>
+          <button type="button" aria-label="Close" class="w-7 h-7 rounded-sm bg-surface-container-high border border-outline text-error hover:bg-error hover:text-on-error flex items-center justify-center transition-colors duration-state-change">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">×</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- ===================================================================== -->
+    <!-- 2. HYPRLAND TILED TERMINAL WINDOW (OMARCHY FASTFETCH BOOT)            -->
+    <!-- ===================================================================== -->
+    <main class="flex-1 flex items-center justify-center px-page-margin py-gutter-xl">
+      <section aria-label="RASD System Boot Terminal" class="w-full max-w-5xl rounded-md bg-surface-container border border-secondary shadow-none flex flex-col overflow-hidden">
+
+        <!-- Terminal Window Titlebar -->
+        <div class="px-gutter-lg py-gutter-md bg-surface-container-low border-b border-outline flex flex-wrap items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="w-2.5 h-2.5 rounded-full bg-primary" aria-hidden="true"></span>
+            <span data-design-text-token="mono-md" class="font-mono text-mono-md text-secondary">root@rasd:~$</span>
+            <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface">fastfetch --system-boot</span>
+          </div>
+          <div class="flex items-center gap-gutter-sm">
+            <span data-design-text-token="mono-sm" class="px-gutter-sm py-gutter-xs rounded-sm bg-secondary-container text-on-secondary-container font-mono text-mono-sm">OMARCHY // HYPRLAND</span>
+            <span data-design-text-token="mono-sm" class="px-gutter-sm py-gutter-xs rounded-sm bg-primary-container text-on-primary-container font-mono text-mono-sm">OFFLINE-FIRST</span>
+          </div>
+        </div>
+
+        <!-- Terminal Body -->
+        <div class="p-gutter-xl flex flex-col gap-gutter-xl">
+
+          <!-- Top Split: Iconic Pixel RASD Logo + Fastfetch Specs -->
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-gutter-xl items-center">
+
+            <!-- Left: Retro-Block RASD Emblem + Arabic Subtitle -->
+            <div class="md:col-span-5 flex flex-col items-start gap-gutter-md p-gutter-lg rounded-md bg-surface-container-low border border-outline">
+              <!-- Pixel-Block RASD SVG Logo matching reference silhouette -->
+              <svg viewBox="0 0 260 72" class="w-full max-w-xs h-auto" role="img" aria-label="RASD Pixel Block Wordmark">
+                <!-- R -->
+                <path d="M8 8 H48 V20 H56 V36 H48 V42 H56 V64 H42 V44 H22 V64 H8 Z M22 20 V32 H42 V20 Z" fill="#06B6D4"></path>
+                <!-- A -->
+                <path d="M72 16 H80 V8 H108 V16 H116 V64 H102 V44 H86 V64 H72 Z M86 20 V32 H102 V20 Z" fill="#10B981"></path>
+                <!-- S -->
+                <path d="M132 16 H140 V8 H176 V20 H146 V30 H172 V38 H180 V56 H172 V64 H132 V52 H164 V42 H138 V34 H132 Z" fill="#06B6D4"></path>
+                <!-- D -->
+                <path d="M196 8 H236 V16 H244 V56 H236 V64 H196 Z M210 20 V52 H230 V20 Z" fill="#10B981"></path>
+              </svg>
+              <div class="flex items-center justify-between w-full pt-gutter-sm border-t border-outline">
+                <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface" dir="rtl">منظومة راصد الهندسية</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary">v0.46.5</span>
+              </div>
+              <!-- Color Palette Swatches (Classic Fastfetch Touch) -->
+              <div class="flex items-center gap-gutter-xs" aria-hidden="true">
+                <span class="w-4 h-2.5 rounded-sm bg-surface-container-highest border border-outline-variant"></span>
+                <span class="w-4 h-2.5 rounded-sm bg-primary"></span>
+                <span class="w-4 h-2.5 rounded-sm bg-secondary"></span>
+                <span class="w-4 h-2.5 rounded-sm bg-warning"></span>
+                <span class="w-4 h-2.5 rounded-sm bg-error"></span>
+                <span class="w-4 h-2.5 rounded-sm bg-on-surface"></span>
+              </div>
+            </div>
+
+            <!-- Right: Fastfetch System Telemetry Table -->
+            <div class="md:col-span-7 flex flex-col gap-gutter-sm">
+              <div class="flex items-center gap-gutter-sm pb-gutter-xs border-b border-outline">
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-primary">eng.amr@rasd-command-center</span>
+              </div>
+
+              <dl class="grid grid-cols-1 gap-gutter-sm pt-gutter-xs">
+                <div class="grid grid-cols-12 items-baseline gap-gutter-sm">
+                  <dt data-design-text-token="mono-md" class="col-span-4 sm:col-span-3 font-mono text-mono-md text-secondary">OS</dt>
+                  <dd data-design-text-token="mono-md" class="col-span-8 sm:col-span-9 font-mono text-mono-md text-on-surface">Rasd Engineering Core v0.46.5 [Linux/Win32 Hybrid]</dd>
+                </div>
+                <div class="grid grid-cols-12 items-baseline gap-gutter-sm">
+                  <dt data-design-text-token="mono-md" class="col-span-4 sm:col-span-3 font-mono text-mono-md text-secondary">KERNEL</dt>
+                  <dd data-design-text-token="mono-md" class="col-span-8 sm:col-span-9 font-mono text-mono-md text-on-surface">Python 3.x Tkinter Tiling Engine</dd>
+                </div>
+                <div class="grid grid-cols-12 items-baseline gap-gutter-sm">
+                  <dt data-design-text-token="mono-md" class="col-span-4 sm:col-span-3 font-mono text-mono-md text-secondary">SHELL</dt>
+                  <dd data-design-text-token="mono-md" class="col-span-8 sm:col-span-9 font-mono text-mono-md text-on-surface">Omarchy Hyprland Tiling UI</dd>
+                </div>
+                <div class="grid grid-cols-12 items-baseline gap-gutter-sm">
+                  <dt data-design-text-token="mono-md" class="col-span-4 sm:col-span-3 font-mono text-mono-md text-secondary">UPTIME</dt>
+                  <dd data-design-text-token="mono-md" class="col-span-8 sm:col-span-9 font-mono text-mono-md text-primary">Ready for Operation</dd>
+                </div>
+                <div class="grid grid-cols-12 items-baseline gap-gutter-sm">
+                  <dt data-design-text-token="mono-md" class="col-span-4 sm:col-span-3 font-mono text-mono-md text-secondary">DEVELOPER</dt>
+                  <dd data-design-text-token="mono-md" class="col-span-8 sm:col-span-9 font-mono text-mono-md text-on-surface">ENG. Amr Hesham [Alexandria, Egypt]</dd>
+                </div>
+                <div class="grid grid-cols-12 items-baseline gap-gutter-sm">
+                  <dt data-design-text-token="mono-md" class="col-span-4 sm:col-span-3 font-mono text-mono-md text-secondary">DATABASE</dt>
+                  <dd data-design-text-token="mono-md" class="col-span-8 sm:col-span-9 font-mono text-mono-md text-on-surface">SQLite WAL Mode [Secure]</dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+
+          <!-- Links Section (Exact Project Links Preserved) -->
+          <div class="flex flex-col gap-gutter-sm">
+            <a href="https://github.com/engamrhesham2002-cell/Rasd" target="_blank" rel="noopener noreferrer" class="px-gutter-lg py-gutter-md rounded bg-surface-container-low border border-outline hover:border-secondary hover:bg-surface-container-high flex flex-wrap items-center justify-between gap-gutter-md transition-colors duration-state-change group">
+              <div class="flex items-center gap-gutter-lg min-w-0">
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-secondary w-24 shrink-0">GITHUB:</span>
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface underline decoration-outline-variant group-hover:decoration-secondary truncate">github.com/engamrhesham2002-cell/Rasd</span>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary shrink-0">[OPEN ↗]</span>
+            </a>
+
+            <a href="https://www.linkedin.com/in/amr-hesham-mahmoud-zaki" target="_blank" rel="noopener noreferrer" class="px-gutter-lg py-gutter-md rounded bg-surface-container-low border border-outline hover:border-secondary hover:bg-surface-container-high flex flex-wrap items-center justify-between gap-gutter-md transition-colors duration-state-change group">
+              <div class="flex items-center gap-gutter-lg min-w-0">
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-secondary w-24 shrink-0">LINKEDIN:</span>
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface underline decoration-outline-variant group-hover:decoration-secondary truncate">linkedin.com/in/amr-hesham-mahmoud-zaki</span>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary shrink-0">[OPEN ↗]</span>
+            </a>
+          </div>
+
+          <!-- Action Footer inside Terminal -->
+          <div class="pt-gutter-md border-t border-outline flex flex-wrap items-center justify-between gap-gutter-md">
+            <div class="flex flex-wrap items-center gap-gutter-md">
+              <div class="flex items-center gap-gutter-xs">
+                <kbd data-design-text-token="mono-sm" class="px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-high border border-outline-variant font-mono text-mono-sm text-on-surface">ENTER</kbd>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">Boot Matrix Sequence</span>
+              </div>
+              <div class="flex items-center gap-gutter-xs">
+                <kbd data-design-text-token="mono-sm" class="px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-high border border-outline-variant font-mono text-mono-sm text-on-surface">SUPER+1..4</kbd>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">Switch Module</span>
+              </div>
+            </div>
+
+            <button id="enter-btn" type="button" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="px-gutter-xl py-gutter-md rounded bg-primary text-on-primary hover:bg-on-primary-container font-mono text-mono-md flex items-center gap-gutter-sm transition-colors duration-state-change cursor-pointer">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">bolt</span>
+              <span data-design-text-token="mono-md">[ INITIALIZE_SYSTEM // ENTER ]</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ===================================================================== -->
+    <!-- 3. OMARCHY BOTTOM KEYBIND / TELEMETRY BAR                             -->
+    <!-- ===================================================================== -->
+    <footer class="w-full px-gutter-lg pb-gutter-md">
+      <div class="w-full px-gutter-md py-gutter-xs rounded-md bg-surface-container border border-outline flex flex-wrap items-center justify-between gap-gutter-md">
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">RASD // TECHNICAL OFFICE COMMAND CENTER · ALEXANDRIA, EG</span>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary">READY · CLICK ENTER TO LAUNCH MATRIX BOOT</span>
+      </div>
+    </footer>
+
+    <!-- ===================================================================== -->
+    <!-- 4. FULL-SCREEN MATRIX RASD TEXT SCROLL ANIMATION OVERLAY              -->
+    <!-- ===================================================================== -->
+    <div id="matrix-overlay" hidden class="fixed inset-0 z-50 bg-surface flex items-center justify-center">
+      <canvas id="matrix-canvas" class="absolute inset-0 w-full h-full block"></canvas>
+
+      <!-- Center Boot Status Card -->
+      <div class="relative z-10 max-w-md w-full mx-gutter-lg p-gutter-xl rounded-md bg-surface-container/95 border border-primary flex flex-col items-center gap-gutter-md text-center">
+        <span class="material-symbols-outlined text-primary text-display-md" aria-hidden="true">terminal</span>
+        <h2 id="matrix-status-title" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">INITIALIZING RASD...</h2>
+        <p id="matrix-status-sub" data-design-text-token="mono-md" class="font-mono text-mono-md text-primary">STREAMING CORE MODULES // SQLITE WAL MOUNTED</p>
+        <div class="w-full h-2 rounded-full bg-surface-container-highest overflow-hidden border border-outline">
+          <div id="matrix-progress-bar" class="h-full bg-primary transition-all duration-surface-enter" style="width: 0%;"></div>
+        </div>
+        <div id="matrix-complete-actions" hidden class="flex flex-wrap items-center justify-center gap-gutter-sm pt-gutter-sm">
+          <button id="replay-matrix-btn" type="button" class="px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary font-mono text-mono-sm font-semibold hover:bg-on-primary-container transition-colors duration-state-change cursor-pointer">
+            Replay Matrix Boot
+          </button>
+          <button id="close-matrix-btn" type="button" class="px-gutter-lg py-gutter-sm rounded bg-surface-container-high border border-outline-variant text-on-surface font-mono text-mono-sm hover:border-secondary transition-colors duration-state-change cursor-pointer">
+            Return to Welcome
+          </button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- MATRIX RASD SCROLL ANIMATION SCRIPT                                     -->
+  <!-- ======================================================================= -->
+  <script>
+    (function () {
+      const enterBtn = document.getElementById('enter-btn');
+      const overlay = document.getElementById('matrix-overlay');
+      const canvas = document.getElementById('matrix-canvas');
+      const ctx = canvas.getContext('2d');
+      const statusTitle = document.getElementById('matrix-status-title');
+      const statusSub = document.getElementById('matrix-status-sub');
+      const progressBar = document.getElementById('matrix-progress-bar');
+      const completeActions = document.getElementById('matrix-complete-actions');
+      const replayBtn = document.getElementById('replay-matrix-btn');
+      const closeBtn = document.getElementById('close-matrix-btn');
+
+      const rasdTokens = ['R', 'A', 'S', 'D', 'RASD', 'راصد', '0', '1', '>', '_'];
+      let animId = null;
+      let columns = [];
+      let fontSize = 18;
+      let startTime = 0;
+      const DURATION_MS = 1800;
+
+      function resizeCanvas() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        const colCount = Math.ceil(canvas.width / (fontSize * 1.15));
+        columns = [];
+        for (let i = 0; i < colCount; i++) {
+          columns.push({
+            y: Math.random() * -40,
+            speed: 1.4 + Math.random() * 2.2,
+            tokenIndex: Math.floor(Math.random() * rasdTokens.length)
+          });
+        }
+      }
+
+      function drawFrame(now) {
+        const elapsed = now - startTime;
+        const pct = Math.min(100, Math.round((elapsed / DURATION_MS) * 100));
+        progressBar.style.width = pct + '%';
+
+        // Fast fade trail
+        ctx.fillStyle = 'rgba(11, 15, 20, 0.18)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.font = '700 ' + fontSize + 'px "JetBrains Mono", monospace';
+
+        for (let i = 0; i < columns.length; i++) {
+          const col = columns[i];
+          const x = i * (fontSize * 1.15);
+          const char = rasdTokens[col.tokenIndex % rasdTokens.length];
+          const yPos = col.y * fontSize;
+
+          // Bright lead character
+          ctx.fillStyle = '#EEF1F8';
+          ctx.fillText(char, x, yPos);
+
+          // Glowing emerald/cyan trail character right behind
+          ctx.fillStyle = i % 3 === 0 ? '#06B6D4' : '#10B981';
+          ctx.fillText(rasdTokens[(col.tokenIndex + 1) % rasdTokens.length], x, yPos - fontSize);
+
+          col.y += col.speed;
+          col.tokenIndex++;
+
+          if (yPos > canvas.height && Math.random() > 0.92) {
+            col.y = 0;
+          }
+        }
+
+        if (elapsed < DURATION_MS) {
+          if (pct > 60) {
+            statusSub.textContent = 'LOADING PROJECTS & LOG MAP // HYPRLAND READY';
+          }
+          animId = requestAnimationFrame(drawFrame);
+        } else {
+          statusTitle.textContent = 'SYSTEM INITIALIZED';
+          statusSub.textContent = 'RASD COMMAND CENTER // READY FOR OPERATION';
+          completeActions.hidden = false;
+          // Keep gentle background rain running slowly
+          animId = requestAnimationFrame(drawFrame);
+        }
+      }
+
+      function startMatrixBoot() {
+        if (animId) cancelAnimationFrame(animId);
+        overlay.hidden = false;
+        completeActions.hidden = true;
+        statusTitle.textContent = 'INITIALIZING RASD...';
+        statusSub.textContent = 'STREAMING CORE MODULES // SQLITE WAL MOUNTED';
+        progressBar.style.width = '0%';
+        resizeCanvas();
+        ctx.fillStyle = '#0B0F14';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        startTime = performance.now();
+        animId = requestAnimationFrame(drawFrame);
+      }
+
+      function stopMatrixBoot() {
+        if (animId) cancelAnimationFrame(animId);
+        animId = null;
+        overlay.hidden = true;
+      }
+
+      enterBtn.addEventListener('click', startMatrixBoot);
+      replayBtn.addEventListener('click', startMatrixBoot);
+      closeBtn.addEventListener('click', stopMatrixBoot);
+
+      window.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && overlay.hidden) {
+          startMatrixBoot();
+        } else if (e.key === 'Escape' && !overlay.hidden) {
+          stopMatrixBoot();
+        }
+      });
+
+      window.addEventListener('resize', function () {
+        if (!overlay.hidden) resizeCanvas();
+      });
+    })();
+  </script>
+
+
+</body></html>

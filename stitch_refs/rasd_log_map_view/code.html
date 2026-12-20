@@ -1,0 +1,992 @@
+<!DOCTYPE html><html lang="en" dir="ltr"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rasd - Log Map View (1,200 Files)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#0B0F14',
+        'surface-container-low': '#0E131A',
+        'surface-container': '#111720',
+        'surface-container-high': '#161E29',
+        'surface-container-highest': '#1D2735',
+        'on-surface': '#EEF1F8',
+        'on-surface-variant': '#94A3B8',
+        'outline': '#1E293B',
+        'outline-variant': '#2B394D',
+        'primary': '#10B981',
+        'on-primary': '#002113',
+        'primary-container': '#003824',
+        'on-primary-container': '#6FFBBE',
+        'secondary': '#06B6D4',
+        'on-secondary': '#001F26',
+        'secondary-container': '#003640',
+        'on-secondary-container': '#ACEDFF',
+        'error': '#FF5449',
+        'on-error': '#410002',
+        'warning': '#F59E0B',
+        'on-warning': '#1F1400',
+        'success': '#10B981',
+        'on-success': '#002113',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'headline': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'title': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'body': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'label': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['28px', { lineHeight: '36px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '30px', letterSpacing: '-0.1px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    #city-map-canvas {
+      cursor: grab;
+      touch-action: none;
+    }
+    #city-map-canvas:active {
+      cursor: grabbing;
+    }
+    .omarchy-grid-bg {
+      background-image:
+        linear-gradient(to right, rgba(30, 41, 59, 0.25) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(30, 41, 59, 0.25) 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary-container selection:text-on-primary-container">
+
+  <div class="min-h-[1024px] flex flex-col bg-surface omarchy-grid-bg p-gutter-md gap-gutter-md overflow-x-hidden" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- ===================================================================== -->
+    <!-- 1. OMARCHY / HYPRLAND TOP BAR                                         -->
+    <!-- ===================================================================== -->
+    <header class="sticky top-0 z-30 rounded-md bg-surface-container border border-outline px-gutter-lg py-gutter-sm flex flex-wrap items-center justify-between gap-gutter-md">
+      <!-- App Title + Omarchy Workspaces + Map Scope Toggle -->
+      <div class="flex items-center gap-gutter-md flex-wrap">
+        <div class="flex items-center gap-gutter-sm px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-low border border-outline">
+          <svg viewBox="0 0 260 72" class="w-14 h-4 shrink-0" role="img" aria-label="RASD">
+            <path d="M8 8 H48 V20 H56 V36 H48 V42 H56 V64 H42 V44 H22 V64 H8 Z M22 20 V32 H42 V20 Z" fill="#06B6D4"></path>
+            <path d="M72 16 H80 V8 H108 V16 H116 V64 H102 V44 H86 V64 H72 Z M86 20 V32 H102 V20 Z" fill="#10B981"></path>
+            <path d="M132 16 H140 V8 H176 V20 H146 V30 H172 V38 H180 V56 H172 V64 H132 V52 H164 V42 H138 V34 H132 Z" fill="#06B6D4"></path>
+            <path d="M196 8 H236 V16 H244 V56 H236 V64 H196 Z M210 20 V52 H230 V20 Z" fill="#10B981"></path>
+          </svg>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary">SYSTEM://LOG_MAP_VIEW</span>
+        </div>
+
+        <!-- Omarchy Workspaces Switcher (1..5) -->
+        <div id="omarchy-workspaces" role="group" aria-label="Workspaces" class="flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-low border border-outline">
+          <span class="material-symbols-outlined text-label-lg text-secondary mr-1" aria-hidden="true">view_quilt</span>
+          <button type="button" data-ws="1" class="ws-btn px-2 py-0.5 rounded-sm bg-primary text-on-primary font-mono text-mono-sm">1</button>
+          <button type="button" data-ws="2" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm">2</button>
+          <button type="button" data-ws="3" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm">3</button>
+          <button type="button" data-ws="4" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm">4</button>
+          <button type="button" data-ws="5" class="ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm">5</button>
+        </div>
+
+        <!-- Global World Map vs Single Project Map Scope Toggle -->
+        <div role="group" aria-label="Map Scope" class="inline-flex items-center gap-gutter-xs p-0.5 rounded bg-surface-container-low border border-outline">
+          <button id="scope-global-btn" type="button" aria-pressed="true" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-primary-container text-on-primary-container font-label text-label-sm transition-colors duration-state-change cursor-pointer">
+            <span class="material-symbols-outlined text-label-lg" aria-hidden="true">public</span>
+            <span data-design-text-token="label-sm">خريطة عالم المشاريع (All)</span>
+          </button>
+          <button id="scope-project-btn" type="button" aria-pressed="false" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-transparent text-on-surface-variant hover:text-on-surface font-label text-label-sm transition-colors duration-state-change cursor-pointer">
+            <span class="material-symbols-outlined text-label-lg" aria-hidden="true">apartment</span>
+            <span data-design-text-token="label-sm">خريطة المشروع (Palm Tower)</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Search + Live LOD Zoom Indicator + Reset View -->
+      <div class="flex items-center gap-gutter-md flex-wrap">
+        <label class="relative flex items-center w-64 sm:w-80 rounded bg-surface border border-outline px-gutter-md py-gutter-xs gap-gutter-sm focus-within:border-secondary focus-within:ring-1 focus-within:ring-secondary transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-label-lg text-secondary shrink-0" aria-hidden="true">search</span>
+          <input id="map-search" type="search" placeholder="Search 1,200 files or sectors..." class="w-full bg-transparent border-0 p-0 font-body text-body-md text-on-surface placeholder:text-on-surface-variant focus:ring-0 focus:outline-none">
+          <span data-design-text-token="mono-sm" id="search-matches" class="font-mono text-mono-sm text-secondary shrink-0 hidden"></span>
+        </label>
+
+        <!-- Live LOD Zoom Level Indicator -->
+        <div class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-surface-container-low border border-outline">
+          <span class="material-symbols-outlined text-label-lg text-secondary" aria-hidden="true">layers</span>
+          <span data-design-text-token="mono-sm" id="zoom-indicator" class="font-mono text-mono-sm text-on-surface tabular-nums">Zoom: Building Level (LOD 3 · 145%)</span>
+        </div>
+
+        <button id="reset-view-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-surface-container-low border border-outline text-on-surface hover:bg-surface-container-high hover:border-outline-variant font-label text-label-md transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-label-lg text-primary" aria-hidden="true">center_focus_strong</span>
+          <span data-design-text-token="label-md">Reset View</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ===================================================================== -->
+    <!-- 2. HYPRLAND TILED WORKSPACE: 60FPS WORLD MAP + INSPECTOR WINDOW       -->
+    <!-- ===================================================================== -->
+    <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-gutter-md items-stretch min-w-0">
+
+      <!-- 2A. ACTIVE TILED WINDOW: SPATIAL CITY-OF-FILES MAP VIEWPORT -->
+      <section aria-label="1,200-File City World Map" class="lg:col-span-9 min-w-0 rounded-md bg-surface-container border border-secondary overflow-hidden flex flex-col">
+        <!-- Tiled Window Titlebar -->
+        <div class="px-gutter-lg py-gutter-xs bg-surface-container-low border-b border-outline flex flex-wrap items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="w-2.5 h-2.5 rounded-full bg-primary" aria-hidden="true"></span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary">root@rasd:~/Log$</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface">map --lod=4 --nested</span>
+          </div>
+          <span data-design-text-token="mono-sm" class="px-gutter-sm py-0.5 rounded-sm bg-secondary-container text-on-secondary-container font-mono text-mono-sm">OMARCHY // HYPRLAND</span>
+        </div>
+
+        <div class="relative flex-1 bg-surface overflow-hidden flex flex-col justify-between min-h-96">
+        <!-- Full-bleed Spatial Canvas -->
+        <canvas id="city-map-canvas" class="absolute inset-0 w-full h-full block"></canvas>
+
+        <!-- Top-Left Viewport Telemetry Pill -->
+        <div class="relative z-10 p-gutter-md flex items-center justify-between pointer-events-none">
+          <div class="inline-flex items-center gap-gutter-md px-gutter-md py-gutter-xs rounded bg-surface-container/90 border border-outline pointer-events-auto">
+            <span data-design-text-token="mono-sm" id="lod-telemetry" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">5 Districts · 20 Sectors · 80 Blocks · 240 Sub-Blocks · 1,200 Files</span>
+            <span class="w-1 h-1 rounded-full bg-outline-variant" aria-hidden="true"></span>
+            <span data-design-text-token="mono-sm" id="visible-telemetry" class="font-mono text-mono-sm text-secondary tabular-nums">In View: 0</span>
+          </div>
+        </div>
+
+        <!-- Floating Bottom HUD: Legend + LOD Pills + Live Mini-map + Zoom Controls -->
+        <div class="relative z-10 p-gutter-md flex flex-wrap items-end justify-between gap-gutter-md pointer-events-none">
+          <!-- Legend + LOD Quick Switcher -->
+          <div class="flex flex-wrap items-center gap-gutter-sm pointer-events-auto">
+            <div class="inline-flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md bg-surface-container/95 border border-outline">
+              <div class="inline-flex items-center gap-gutter-xs">
+                <span class="w-2.5 h-2.5 rounded-sm bg-secondary" aria-hidden="true"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface">CAD = Cyan</span>
+              </div>
+              <div class="inline-flex items-center gap-gutter-xs">
+                <span class="w-2.5 h-2.5 rounded-sm bg-primary" aria-hidden="true"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface">Excel = Green</span>
+              </div>
+              <div class="inline-flex items-center gap-gutter-xs">
+                <span class="w-2.5 h-2.5 rounded-sm bg-warning" aria-hidden="true"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface">PDF = Amber</span>
+              </div>
+            </div>
+
+            <!-- Interactive 4-Tier LOD Level Switcher -->
+            <div role="group" aria-label="LOD Level" class="inline-flex items-center gap-gutter-xs p-gutter-xs rounded-md bg-surface-container/95 border border-outline">
+              <button type="button" data-lod-target="1" class="lod-pill px-gutter-sm py-1 rounded-sm font-mono text-mono-sm text-on-surface-variant hover:text-on-surface">
+                <span data-design-text-token="mono-sm">LOD 1: Districts</span>
+              </button>
+              <button type="button" data-lod-target="2" class="lod-pill px-gutter-sm py-1 rounded-sm font-mono text-mono-sm text-on-surface-variant hover:text-on-surface">
+                <span data-design-text-token="mono-sm">LOD 2: Sectors</span>
+              </button>
+              <button type="button" data-lod-target="3" class="lod-pill px-gutter-sm py-1 rounded-sm font-mono text-mono-sm text-on-surface-variant hover:text-on-surface">
+                <span data-design-text-token="mono-sm">LOD 3: Blocks</span>
+              </button>
+              <button type="button" data-lod-target="4" class="lod-pill px-gutter-sm py-1 rounded-sm bg-secondary-container text-on-secondary-container font-mono text-mono-sm">
+                <span data-design-text-token="mono-sm">LOD 4: Files</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Compact Live Mini-map + (+/-) Zoom Controls -->
+          <div class="flex items-end gap-gutter-sm pointer-events-auto">
+            <div class="flex flex-col rounded-md bg-surface-container/95 border border-outline overflow-hidden">
+              <button id="zoom-in-btn" type="button" aria-label="Zoom in" class="w-9 h-9 flex items-center justify-center text-on-surface hover:bg-surface-container-high border-b border-outline transition-colors">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+              </button>
+              <button id="zoom-out-btn" type="button" aria-label="Zoom out" class="w-9 h-9 flex items-center justify-center text-on-surface hover:bg-surface-container-high transition-colors">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">remove</span>
+              </button>
+            </div>
+
+            <div class="w-52 rounded-md bg-surface-container/95 border border-outline-variant p-gutter-sm flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">MINI-MAP</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary">4-LVL NESTED</span>
+              </div>
+              <canvas id="minimap-canvas" width="192" height="108" class="w-full h-24 rounded-sm bg-surface border border-outline cursor-pointer"></canvas>
+            </div>
+          </div>
+        </div>
+
+        </div>
+      </section>
+
+      <!-- 2B. TILED WINDOW: RIGHT SIDE INSPECTOR PANEL -->
+      <aside aria-label="Building Inspector Panel" class="lg:col-span-3 min-w-0 rounded-md bg-surface-container border border-outline overflow-hidden flex flex-col justify-between">
+        <!-- Tiled Window Titlebar -->
+        <div class="px-gutter-lg py-gutter-xs bg-surface-container-low border-b border-outline flex items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-xs">
+            <span class="w-2 h-2 rounded-full bg-secondary" aria-hidden="true"></span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-secondary">inspect --building</span>
+          </div>
+          <span data-design-text-token="mono-sm" id="inspector-badge" class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-sm bg-secondary-container text-on-secondary-container">CAD</span>
+        </div>
+
+        <div class="p-gutter-lg flex flex-col justify-between gap-gutter-lg flex-1">
+        <div class="flex flex-col gap-gutter-lg">
+          <div class="flex items-center justify-between border-b border-outline pb-gutter-md">
+            <div class="flex items-center gap-gutter-xs">
+              <span class="material-symbols-outlined text-title-md text-secondary" aria-hidden="true">apartment</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">BUILDING INSPECTOR</span>
+            </div>
+          </div>
+
+          <div class="rounded-md bg-surface-container-low border border-outline p-gutter-lg flex flex-col items-center text-center gap-gutter-sm">
+            <div id="inspector-icon-box" class="w-14 h-14 rounded-md bg-secondary-container text-on-secondary-container flex items-center justify-center">
+              <span id="inspector-icon" class="material-symbols-outlined text-display-md" aria-hidden="true">design_services</span>
+            </div>
+            <h2 data-design-text-token="mono-md" id="inspector-name" class="font-mono text-mono-md text-on-surface break-all">SP-0001.dwg</h2>
+            <span data-design-text-token="mono-sm" id="inspector-kind" class="font-mono text-mono-sm text-on-surface-variant">CAD · AutoCAD DWG</span>
+          </div>
+
+          <div class="flex flex-col gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Nested Hierarchy (4 Levels)</span>
+              <span data-design-text-token="mono-sm" id="inspector-sector" class="font-mono text-mono-sm text-on-surface">CP 25 &gt; SEC_A &gt; BLK_01 &gt; PKG_R01</span>
+            </div>
+
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">File Path</span>
+              <div class="p-gutter-sm rounded-sm bg-surface border border-outline">
+                <span data-design-text-token="mono-sm" id="inspector-path" class="font-mono text-mono-sm text-secondary break-all">D:\RASD\Log\CP 25 - Main Spine\SEC_A_Grading\BLK_01_North\PKG_R01\SP-0001.dwg</span>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-gutter-md">
+              <div class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Last Modified</span>
+                <span data-design-text-token="mono-sm" id="inspector-date" class="font-mono text-mono-sm text-on-surface tabular-nums">11-12-2026 14:18</span>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">File Size</span>
+                <span data-design-text-token="mono-sm" id="inspector-size" class="font-mono text-mono-sm text-primary tabular-nums">14.2 MB</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-gutter-sm pt-gutter-md border-t border-outline">
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary font-label text-label-lg hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">open_in_new</span>
+            <span data-design-text-token="label-lg">Open File</span>
+          </button>
+        </div>
+        </div>
+      </aside>
+
+    </main>
+
+    <!-- ===================================================================== -->
+    <!-- 3. OMARCHY BOTTOM KEYBIND / TELEMETRY BAR                             -->
+    <!-- ===================================================================== -->
+    <footer class="w-full px-gutter-md py-gutter-xs rounded-md bg-surface-container border border-outline flex flex-wrap items-center justify-between gap-gutter-md">
+      <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">RASD (راصد) // SPATIAL LOG MAP · 1,200 FILES</span>
+      <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary">SCROLL TO ZOOM LOD 1–4 · DRAG TO PAN</span>
+    </footer>
+
+  </div>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('city-map-canvas');
+      const ctx = canvas.getContext('2d');
+      const miniCanvas = document.getElementById('minimap-canvas');
+      const miniCtx = miniCanvas.getContext('2d');
+
+      const zoomIndicator = document.getElementById('zoom-indicator');
+      const visibleTelemetry = document.getElementById('visible-telemetry');
+      const lodTelemetry = document.getElementById('lod-telemetry');
+      const zoomInBtn = document.getElementById('zoom-in-btn');
+      const zoomOutBtn = document.getElementById('zoom-out-btn');
+      const resetViewBtn = document.getElementById('reset-view-btn');
+      const lodPills = document.querySelectorAll('.lod-pill');
+      const searchInput = document.getElementById('map-search');
+      const searchMatchesEl = document.getElementById('search-matches');
+      const scopeGlobalBtn = document.getElementById('scope-global-btn');
+      const scopeProjectBtn = document.getElementById('scope-project-btn');
+      const wsButtons = document.querySelectorAll('#omarchy-workspaces .ws-btn');
+      let mapScope = 'global'; // 'global' = all 5 projects (1,200 files), 'project' = Palm Tower (D1, 240 files)
+
+      const inspectorName = document.getElementById('inspector-name');
+      const inspectorPath = document.getElementById('inspector-path');
+      const inspectorDate = document.getElementById('inspector-date');
+      const inspectorSize = document.getElementById('inspector-size');
+      const inspectorKind = document.getElementById('inspector-kind');
+      const inspectorBadge = document.getElementById('inspector-badge');
+      const inspectorSector = document.getElementById('inspector-sector');
+      const inspectorIcon = document.getElementById('inspector-icon');
+
+      // World Dimensions: 5200 x 3600 virtual engineering metropolis
+      const WORLD_W = 5200;
+      const WORLD_H = 3600;
+
+      // 5 Districts -> 4 Sectors each (20) -> 4 Blocks each (80) -> 3 Sub-Blocks each (240) -> 5 Files each = 1,200 Files!
+      const districtSpecs = [
+        { id: 'D1', name: 'CP 25 - Main Spine',       x: 1850, y: 1180, w: 1500, h: 1120, color: '#06B6D4', prefix: 'SP' },
+        { id: 'D2', name: 'Irrigation Networks',      x: 160,  y: 160,  w: 1500, h: 1120, color: '#10B981', prefix: 'IR' },
+        { id: 'D3', name: 'Submittals',               x: 3540, y: 160,  w: 1500, h: 1120, color: '#F59E0B', prefix: 'SB' },
+        { id: 'D4', name: 'Structural & Foundations', x: 160,  y: 2320, w: 1500, h: 1120, color: '#06B6D4', prefix: 'ST' },
+        { id: 'D5', name: 'MEP & Utilities',          x: 3540, y: 2320, w: 1500, h: 1120, color: '#10B981', prefix: 'MP' }
+      ];
+
+      const sectors = [];
+      const blocks = [];
+      const subBlocks = [];
+      const buildings = [];
+      const fileTypes = [
+        { ext: '.dwg',  kind: 'CAD · AutoCAD DWG',    badge: 'CAD',   color: '#06B6D4', fill: '#003640', icon: 'design_services' },
+        { ext: '.xlsx', kind: 'Excel · BOQ Workbook', badge: 'Excel', color: '#10B981', fill: '#003824', icon: 'table_chart' },
+        { ext: '.pdf',  kind: 'PDF · Vector Sheet',   badge: 'PDF',   color: '#F59E0B', fill: '#2B2004', icon: 'picture_as_pdf' }
+      ];
+
+      const secNames = ['SEC_A_Grading', 'SEC_B_Utilities', 'SEC_C_Drainage', 'SEC_D_AsBuilt'];
+      const blkNames = ['BLK_01_North', 'BLK_02_South', 'BLK_03_East', 'BLK_04_West'];
+      const pkgNames = ['PKG_R01', 'PKG_R02', 'PKG_R03'];
+
+      let globalIdx = 1;
+      districtSpecs.forEach((d) => {
+        d.fileCount = 240; // 4 * 4 * 3 * 5
+        const dPad = 28;
+        const dTop = 52;
+        const sGap = 20;
+        const secW = (d.w - dPad * 2 - sGap) / 2;
+        const secH = (d.h - dTop - dPad - sGap) / 2;
+
+        for (let s = 0; s < 4; s++) {
+          const sr = Math.floor(s / 2);
+          const sc = s % 2;
+          const sx = d.x + dPad + sc * (secW + sGap);
+          const sy = d.y + dTop + sr * (secH + sGap);
+          const secName = secNames[s];
+          sectors.push({ district: d, name: secName, x: sx, y: sy, w: secW, h: secH, color: d.color });
+
+          const sPad = 14;
+          const sTop = 28;
+          const bGap = 12;
+          const blkW = (secW - sPad * 2 - bGap) / 2;
+          const blkH = (secH - sTop - sPad - bGap) / 2;
+
+          for (let b = 0; b < 4; b++) {
+            const br = Math.floor(b / 2);
+            const bc = b % 2;
+            const bx = sx + sPad + bc * (blkW + bGap);
+            const by = sy + sTop + br * (blkH + bGap);
+            const blkName = blkNames[b];
+            blocks.push({ district: d, sectorName: secName, name: blkName, x: bx, y: by, w: blkW, h: blkH });
+
+            // 3 Sub-Blocks inside each Block (horizontal or 3-column strip)
+            const kPad = 8;
+            const kTop = 20;
+            const kGap = 6;
+            const subW = (blkW - kPad * 2 - kGap * 2) / 3;
+            const subH = blkH - kTop - kPad;
+
+            for (let k = 0; k < 3; k++) {
+              const kx = bx + kPad + k * (subW + kGap);
+              const ky = by + kTop;
+              const pkgName = pkgNames[k];
+              subBlocks.push({ district: d, sectorName: secName, blockName: blkName, name: pkgName, x: kx, y: ky, w: subW, h: subH });
+
+              // 5 Files stacked cleanly inside each Sub-Block
+              const fPad = 5;
+              const fTop = 16;
+              const fGap = 4;
+              const fw = subW - fPad * 2;
+              const fh = (subH - fTop - fPad - fGap * 4) / 5;
+
+              for (let f = 0; f < 5; f++) {
+                const ft = fileTypes[(globalIdx + f) % fileTypes.length];
+                const num = String(globalIdx).padStart(4, '0');
+                const fileName = d.prefix + '-' + num + ft.ext;
+                const sizeMb = (((globalIdx * 17) % 180) / 10 + 1.2).toFixed(1) + ' MB';
+                const day = String(((globalIdx * 3) % 28) + 1).padStart(2, '0');
+                buildings.push({
+                  id: globalIdx,
+                  name: fileName,
+                  districtName: d.name,
+                  sectorName: secName,
+                  blockName: blkName,
+                  subBlockName: pkgName,
+                  path: 'D:\\RASD\\Log\\' + d.name + '\\' + secName + '\\' + blkName + '\\' + pkgName + '\\' + fileName,
+                  date: day + '-12-2026 14:18',
+                  size: sizeMb,
+                  kind: ft.kind,
+                  badge: ft.badge,
+                  color: ft.color,
+                  fill: ft.fill,
+                  icon: ft.icon,
+                  x: kx + fPad,
+                  y: ky + fTop + f * (fh + fGap),
+                  w: fw,
+                  h: fh
+                });
+                globalIdx++;
+              }
+            }
+          }
+        }
+      });
+
+      // Camera state: centered on CP 25 > SEC_A_Grading > BLK_01_North at LOD 4 (Files)
+      let camX = 2050;
+      let camY = 1360;
+      let zoom = 1.85;
+      let selectedId = 1;
+      let hoveredId = null;
+      let searchQuery = '';
+      let dragging = false;
+      let dragMoved = false;
+      let lastMouseX = 0;
+      let lastMouseY = 0;
+
+      function getLod(z) {
+        if (z < 0.42) return 1; // Districts
+        if (z < 0.85) return 2; // Sectors (Folders inside Districts)
+        if (z < 1.45) return 3; // Blocks + Sub-Blocks (Folders inside Folders inside Folders)
+        return 4;               // Individual Files
+      }
+
+      function selectBuilding(b) {
+        selectedId = b.id;
+        if (inspectorName) inspectorName.textContent = b.name;
+        if (inspectorPath) inspectorPath.textContent = b.path;
+        if (inspectorDate) inspectorDate.textContent = b.date;
+        if (inspectorSize) inspectorSize.textContent = b.size;
+        if (inspectorKind) inspectorKind.textContent = b.kind;
+        if (inspectorBadge) inspectorBadge.textContent = b.badge;
+        if (inspectorSector) inspectorSector.textContent = b.districtName + ' > ' + b.sectorName + ' > ' + b.blockName + ' > ' + b.subBlockName;
+        if (inspectorIcon) inspectorIcon.textContent = b.icon;
+        draw();
+      }
+
+      function updateHud() {
+        const lod = getLod(zoom);
+        const pct = Math.round(zoom * 100);
+        const labels = { 1: 'District Level', 2: 'Sector Level', 3: 'Block & Sub-Block Level', 4: 'File Level' };
+        if (zoomIndicator) {
+          zoomIndicator.textContent = 'Zoom: ' + labels[lod] + ' (LOD ' + lod + ' · ' + pct + '%)';
+        }
+        lodPills.forEach(pill => {
+          const active = Number(pill.dataset.lodTarget) === lod;
+          pill.className = active
+            ? 'lod-pill px-gutter-sm py-1 rounded-sm bg-secondary-container text-on-secondary-container font-mono text-mono-sm'
+            : 'lod-pill px-gutter-sm py-1 rounded-sm font-mono text-mono-sm text-on-surface-variant hover:text-on-surface';
+        });
+      }
+
+      function resizeCanvas() {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+        canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        draw();
+      }
+
+      function draw() {
+        const w = canvas.clientWidth || 960;
+        const h = canvas.clientHeight || 720;
+        const lod = getLod(zoom);
+
+        ctx.clearRect(0, 0, w, h);
+        ctx.fillStyle = '#0B0F14';
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.save();
+        ctx.translate(w / 2, h / 2);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-camX, -camY);
+
+        const viewLeft = camX - (w / 2) / zoom - 80;
+        const viewRight = camX + (w / 2) / zoom + 80;
+        const viewTop = camY - (h / 2) / zoom - 80;
+        const viewBottom = camY + (h / 2) / zoom + 80;
+
+        // 1. World Grid
+        const gridStep = lod === 1 ? 200 : 40;
+        const startX = Math.floor(viewLeft / gridStep) * gridStep;
+        const startY = Math.floor(viewTop / gridStep) * gridStep;
+        ctx.strokeStyle = 'rgba(30, 41, 59, 0.35)';
+        ctx.lineWidth = 1 / zoom;
+        ctx.beginPath();
+        for (let gx = startX; gx <= viewRight; gx += gridStep) {
+          ctx.moveTo(gx, viewTop);
+          ctx.lineTo(gx, viewBottom);
+        }
+        for (let gy = startY; gy <= viewBottom; gy += gridStep) {
+          ctx.moveTo(viewLeft, gy);
+          ctx.lineTo(viewRight, gy);
+        }
+        ctx.stroke();
+
+        const isProjectScope = mapScope === 'project';
+        const activeDistricts = isProjectScope ? districtSpecs.filter(d => d.id === 'D1') : districtSpecs;
+
+        // 2. Arterial Highways
+        if (!isProjectScope) {
+          ctx.strokeStyle = '#161E29';
+          ctx.lineWidth = 32;
+          ctx.beginPath();
+          ctx.moveTo(1755, 0); ctx.lineTo(1755, WORLD_H);
+          ctx.moveTo(3445, 0); ctx.lineTo(3445, WORLD_H);
+          ctx.moveTo(0, 1740); ctx.lineTo(WORLD_W, 1740);
+          ctx.stroke();
+
+          ctx.strokeStyle = 'rgba(6, 182, 212, 0.25)';
+          ctx.lineWidth = 1.5 / zoom;
+          ctx.setLineDash([16, 16]);
+          ctx.beginPath();
+          ctx.moveTo(1755, 0); ctx.lineTo(1755, WORLD_H);
+          ctx.moveTo(3445, 0); ctx.lineTo(3445, WORLD_H);
+          ctx.moveTo(0, 1740); ctx.lineTo(WORLD_W, 1740);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // 3. Level 1: City Districts (5 in Global, 1 in Project Scope)
+        activeDistricts.forEach((d) => {
+          if (d.x + d.w < viewLeft || d.x > viewRight || d.y + d.h < viewTop || d.y > viewBottom) return;
+          ctx.fillStyle = lod === 1 ? 'rgba(17, 23, 32, 0.94)' : 'rgba(14, 19, 26, 0.85)';
+          ctx.strokeStyle = d.color;
+          ctx.lineWidth = (lod === 1 ? 3 : 2) / zoom;
+          ctx.beginPath();
+          ctx.roundRect(d.x, d.y, d.w, d.h, 14);
+          ctx.fill();
+          ctx.stroke();
+
+          if (lod === 1) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.roundRect(d.x, d.y, d.w, d.h, 14);
+            ctx.clip();
+
+            const titlePx = Math.round(24 / zoom);
+            const subPx = Math.round(13 / zoom);
+            const padX = Math.round(20 / zoom);
+            const padY = Math.round(22 / zoom);
+
+            // Subtle header band inside the district card
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+            ctx.fillRect(d.x, d.y, d.w, padY + titlePx + subPx + Math.round(20 / zoom));
+
+            // Prominent District / Main Folder Name
+            ctx.fillStyle = '#EEF1F8';
+            ctx.font = '700 ' + titlePx + 'px "IBM Plex Sans Arabic", sans-serif';
+            ctx.fillText(d.name, d.x + padX, d.y + padY + titlePx * 0.85);
+
+            // Clear Hierarchy & File Count Subtitle
+            ctx.fillStyle = d.color;
+            ctx.font = '600 ' + subPx + 'px "JetBrains Mono", monospace';
+            ctx.fillText('4 Sectors · 16 Blocks · 48 Sub-Blocks · ' + d.fileCount + ' Files', d.x + padX, d.y + padY + titlePx + subPx * 1.35);
+
+            // Subtle tactical center emblem for macro overview
+            ctx.fillStyle = 'rgba(238, 241, 248, 0.06)';
+            ctx.font = '700 ' + Math.round(42 / zoom) + 'px "JetBrains Mono", monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(d.id + ' // ' + d.fileCount + ' FILES', d.x + d.w / 2, d.y + d.h * 0.62);
+            ctx.textAlign = 'left';
+
+            ctx.restore();
+          } else {
+            const headerPx = Math.max(24, Math.round(20 / zoom));
+            ctx.fillStyle = '#EEF1F8';
+            ctx.font = '700 ' + headerPx + 'px "IBM Plex Sans Arabic", sans-serif';
+            ctx.fillText(d.name + '  (' + d.fileCount + ')', d.x + 28, d.y + 38);
+          }
+        });
+
+        // 4. Level 2: Sectors (Folders inside Districts)
+        if (lod >= 2) {
+          sectors.forEach((sec) => {
+            if (isProjectScope && sec.district.id !== 'D1') return;
+            if (sec.x + sec.w < viewLeft || sec.x > viewRight || sec.y + sec.h < viewTop || sec.y > viewBottom) return;
+            ctx.fillStyle = 'rgba(11, 15, 20, 0.85)';
+            ctx.strokeStyle = '#2B394D';
+            ctx.lineWidth = 1.5 / zoom;
+            ctx.beginPath();
+            ctx.roundRect(sec.x, sec.y, sec.w, sec.h, 8);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = sec.color;
+            ctx.font = '600 12px "JetBrains Mono", monospace';
+            ctx.fillText(sec.name + '/', sec.x + 14, sec.y + 19);
+          });
+        }
+
+        // 5. Level 3: Blocks + Sub-Blocks (Folders inside Folders inside Folders)
+        if (lod >= 3) {
+          blocks.forEach((blk) => {
+            if (isProjectScope && blk.district.id !== 'D1') return;
+            if (blk.x + blk.w < viewLeft || blk.x > viewRight || blk.y + blk.h < viewTop || blk.y > viewBottom) return;
+            ctx.fillStyle = '#0E131A';
+            ctx.strokeStyle = '#1E293B';
+            ctx.lineWidth = 1 / zoom;
+            ctx.beginPath();
+            ctx.roundRect(blk.x, blk.y, blk.w, blk.h, 6);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = '#94A3B8';
+            ctx.font = '500 9px "JetBrains Mono", monospace';
+            ctx.fillText(blk.name + '/', blk.x + 8, blk.y + 13);
+          });
+
+          subBlocks.forEach((sub) => {
+            if (isProjectScope && sub.district.id !== 'D1') return;
+            if (sub.x + sub.w < viewLeft || sub.x > viewRight || sub.y + sub.h < viewTop || sub.y > viewBottom) return;
+            ctx.fillStyle = '#0B0F14';
+            ctx.strokeStyle = '#1E293B';
+            ctx.lineWidth = 0.8 / zoom;
+            ctx.beginPath();
+            ctx.roundRect(sub.x, sub.y, sub.w, sub.h, 4);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = '#94A3B8';
+            ctx.font = '500 7px "JetBrains Mono", monospace';
+            ctx.fillText(sub.name + '/', sub.x + 5, sub.y + 11);
+          });
+        }
+
+        // 6. Level 4 (and footprints at Level 3): File Buildings with strict ctx.clip()
+        let visibleCount = 0;
+        const totalScopeFiles = isProjectScope ? 240 : 1200;
+        if (lod >= 3) {
+          for (let i = 0; i < buildings.length; i++) {
+            const b = buildings[i];
+            if (isProjectScope && b.districtName !== 'CP 25 - Main Spine') continue;
+            if (b.x + b.w < viewLeft || b.x > viewRight || b.y + b.h < viewTop || b.y > viewBottom) continue;
+            visibleCount++;
+
+            const isSelected = b.id === selectedId;
+            const isHovered = b.id === hoveredId;
+            const isMatch = !searchQuery || b.name.toLowerCase().includes(searchQuery) || b.path.toLowerCase().includes(searchQuery);
+
+            ctx.globalAlpha = isMatch ? 1.0 : 0.18;
+
+            // 2.5D Shadow
+            ctx.fillStyle = '#05070A';
+            ctx.fillRect(b.x - 1.5, b.y + 2, b.w, b.h);
+
+            // Building Box
+            ctx.fillStyle = isSelected ? '#161E29' : (isHovered ? '#1D2735' : b.fill);
+            ctx.strokeStyle = isSelected ? '#EEF1F8' : b.color;
+            ctx.lineWidth = (isSelected ? 2 : 1) / zoom;
+            ctx.beginPath();
+            ctx.roundRect(b.x, b.y, b.w, b.h, 3);
+            ctx.fill();
+            ctx.stroke();
+
+            // LOD 4: Clipped Label + Size Badge (never overflows box!)
+            if (lod === 4) {
+              ctx.save();
+              ctx.beginPath();
+              ctx.rect(b.x + 2, b.y + 1, b.w - 4, b.h - 2);
+              ctx.clip();
+
+              ctx.fillStyle = b.color;
+              ctx.fillRect(b.x + 4, b.y + 5, 4, 4);
+
+              ctx.fillStyle = '#EEF1F8';
+              ctx.font = '500 7.5px "JetBrains Mono", monospace';
+              ctx.fillText(b.name, b.x + 11, b.y + 10);
+
+              ctx.fillStyle = '#94A3B8';
+              ctx.font = '400 6.5px "JetBrains Mono", monospace';
+              ctx.fillText(b.size, b.x + 11, b.y + 18);
+
+              ctx.restore();
+            }
+          }
+          ctx.globalAlpha = 1.0;
+        } else {
+          visibleCount = totalScopeFiles;
+        }
+
+        ctx.restore();
+
+        if (lodTelemetry) {
+          lodTelemetry.textContent = isProjectScope
+            ? '1 Project (Palm Tower) · 4 Sectors · 16 Blocks · 48 Sub-Blocks · 240 Files'
+            : '5 Districts · 20 Sectors · 80 Blocks · 240 Sub-Blocks · 1,200 Files';
+        }
+        if (visibleTelemetry) {
+          const totalLabel = isProjectScope ? '240' : '1,200';
+          visibleTelemetry.textContent = lod <= 2
+            ? (isProjectScope ? 'Project: 240 / 240' : 'Macro: 1,200 / 1,200')
+            : 'In View: ' + visibleCount + ' / ' + totalLabel;
+        }
+
+        updateHud();
+        drawMiniMap(w, h);
+      }
+
+      function drawMiniMap(viewW, viewH) {
+        const mw = miniCanvas.width;
+        const mh = miniCanvas.height;
+        const sx = mw / WORLD_W;
+        const sy = mh / WORLD_H;
+
+        miniCtx.clearRect(0, 0, mw, mh);
+        miniCtx.fillStyle = '#0B0F14';
+        miniCtx.fillRect(0, 0, mw, mh);
+
+        const activeDistricts = mapScope === 'project' ? districtSpecs.filter(d => d.id === 'D1') : districtSpecs;
+        activeDistricts.forEach((d) => {
+          miniCtx.fillStyle = 'rgba(22, 30, 41, 0.9)';
+          miniCtx.strokeStyle = d.color;
+          miniCtx.lineWidth = 1;
+          miniCtx.fillRect(d.x * sx, d.y * sy, d.w * sx, d.h * sy);
+          miniCtx.strokeRect(d.x * sx, d.y * sy, d.w * sx, d.h * sy);
+        });
+
+        const vw = (viewW / zoom) * sx;
+        const vh = (viewH / zoom) * sy;
+        const vx = (camX * sx) - vw / 2;
+        const vy = (camY * sy) - vh / 2;
+        miniCtx.strokeStyle = '#EEF1F8';
+        miniCtx.lineWidth = 1.5;
+        miniCtx.strokeRect(vx, vy, vw, vh);
+      }
+
+      function screenToWorld(clientX, clientY) {
+        const rect = canvas.getBoundingClientRect();
+        return {
+          wx: camX + ((clientX - rect.left) - rect.width / 2) / zoom,
+          wy: camY + ((clientY - rect.top) - rect.height / 2) / zoom
+        };
+      }
+
+      canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.15 : 0.87;
+        zoom = Math.max(0.2, Math.min(3.2, zoom * factor));
+        draw();
+      }, { passive: false });
+
+      canvas.addEventListener('mousedown', (e) => {
+        dragging = true;
+        dragMoved = false;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (dragging) {
+          const dx = e.clientX - lastMouseX;
+          const dy = e.clientY - lastMouseY;
+          if (Math.abs(dx) > 2 || Math.abs(dy) > 2) dragMoved = true;
+          camX = Math.max(0, Math.min(WORLD_W, camX - dx / zoom));
+          camY = Math.max(0, Math.min(WORLD_H, camY - dy / zoom));
+          lastMouseX = e.clientX;
+          lastMouseY = e.clientY;
+          draw();
+          return;
+        }
+        if (getLod(zoom) >= 3 && e.target === canvas) {
+          const { wx, wy } = screenToWorld(e.clientX, e.clientY);
+          const hit = buildings.find(b => wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h);
+          const nextHover = hit ? hit.id : null;
+          if (nextHover !== hoveredId) {
+            hoveredId = nextHover;
+            canvas.style.cursor = hit ? 'pointer' : 'grab';
+            draw();
+          }
+        }
+      });
+
+      window.addEventListener('mouseup', (e) => {
+        if (dragging && !dragMoved && e.target === canvas && getLod(zoom) >= 3) {
+          const { wx, wy } = screenToWorld(e.clientX, e.clientY);
+          const hit = buildings.find(b => wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h);
+          if (hit) selectBuilding(hit);
+        }
+        dragging = false;
+      });
+
+      miniCanvas.addEventListener('click', (e) => {
+        const rect = miniCanvas.getBoundingClientRect();
+        camX = ((e.clientX - rect.left) / rect.width) * WORLD_W;
+        camY = ((e.clientY - rect.top) / rect.height) * WORLD_H;
+        draw();
+      });
+
+      if (zoomInBtn) zoomInBtn.addEventListener('click', () => { zoom = Math.min(3.2, zoom * 1.25); draw(); });
+      if (zoomOutBtn) zoomOutBtn.addEventListener('click', () => { zoom = Math.max(0.2, zoom * 0.8); draw(); });
+      function setMapScope(nextScope) {
+        mapScope = nextScope;
+        try { localStorage.setItem('rasd_map_scope', mapScope); } catch (e) {}
+        const isGlobal = mapScope === 'global';
+        if (scopeGlobalBtn) {
+          scopeGlobalBtn.setAttribute('aria-pressed', String(isGlobal));
+          scopeGlobalBtn.className = isGlobal
+            ? 'inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-primary-container text-on-primary-container font-label text-label-sm transition-colors duration-state-change cursor-pointer'
+            : 'inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-transparent text-on-surface-variant hover:text-on-surface font-label text-label-sm transition-colors duration-state-change cursor-pointer';
+        }
+        if (scopeProjectBtn) {
+          scopeProjectBtn.setAttribute('aria-pressed', String(!isGlobal));
+          scopeProjectBtn.className = !isGlobal
+            ? 'inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-primary-container text-on-primary-container font-label text-label-sm transition-colors duration-state-change cursor-pointer'
+            : 'inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-transparent text-on-surface-variant hover:text-on-surface font-label text-label-sm transition-colors duration-state-change cursor-pointer';
+        }
+        if (isGlobal) {
+          camX = WORLD_W / 2; camY = WORLD_H / 2; zoom = 0.24;
+        } else {
+          camX = 2600; camY = 1740; zoom = 0.72;
+        }
+        draw();
+      }
+
+      if (scopeGlobalBtn) scopeGlobalBtn.addEventListener('click', () => setMapScope('global'));
+      if (scopeProjectBtn) scopeProjectBtn.addEventListener('click', () => setMapScope('project'));
+
+      function setActiveWs(wsId) {
+        try { localStorage.setItem('rasd_active_ws', wsId); } catch (e) {}
+        wsButtons.forEach((b) => {
+          const isAct = b.dataset.ws === wsId;
+          b.className = isAct
+            ? 'ws-btn px-2 py-0.5 rounded-sm bg-primary text-on-primary font-mono text-mono-sm'
+            : 'ws-btn px-2 py-0.5 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm';
+        });
+      }
+
+      wsButtons.forEach((btn) => {
+        btn.addEventListener('click', () => setActiveWs(btn.dataset.ws));
+      });
+
+      try {
+        const savedWs = localStorage.getItem('rasd_active_ws');
+        if (savedWs) setActiveWs(savedWs);
+        const savedScope = localStorage.getItem('rasd_map_scope');
+        if (savedScope === 'project' || savedScope === 'global') setMapScope(savedScope);
+        const savedTheme = localStorage.getItem('rasd_theme');
+        const savedMode = localStorage.getItem('rasd_mode');
+        if (savedTheme) document.documentElement.dataset.rasdTheme = savedTheme;
+        if (savedMode) document.documentElement.dataset.rasdMode = savedMode;
+      } catch (e) {}
+
+      if (resetViewBtn) resetViewBtn.addEventListener('click', () => {
+        if (mapScope === 'project') {
+          camX = 2600; camY = 1740; zoom = 0.72;
+        } else {
+          camX = 2050; camY = 1360; zoom = 1.85;
+        }
+        searchQuery = '';
+        if (searchInput) searchInput.value = '';
+        if (searchMatchesEl) searchMatchesEl.classList.add('hidden');
+        draw();
+      });
+
+      lodPills.forEach(pill => {
+        pill.addEventListener('click', () => {
+          const target = Number(pill.dataset.lodTarget);
+          if (target === 1) {
+            if (mapScope === 'project') { camX = 2600; camY = 1740; zoom = 0.36; }
+            else { camX = WORLD_W / 2; camY = WORLD_H / 2; zoom = 0.24; }
+          }
+          else if (target === 2) { camX = 2600; camY = 1740; zoom = 0.65; }
+          else if (target === 3) { zoom = 1.15; }
+          else { zoom = 1.85; }
+          draw();
+        });
+      });
+
+      if (searchInput) {
+        searchInput.addEventListener('input', () => {
+          searchQuery = searchInput.value.trim().toLowerCase();
+          if (!searchQuery) {
+            if (searchMatchesEl) searchMatchesEl.classList.add('hidden');
+            draw();
+            return;
+          }
+          const matches = buildings.filter(b => {
+            if (mapScope === 'project' && b.districtName !== 'CP 25 - Main Spine') return false;
+            return b.name.toLowerCase().includes(searchQuery) || b.path.toLowerCase().includes(searchQuery);
+          });
+          if (searchMatchesEl) {
+            searchMatchesEl.textContent = matches.length + ' found';
+            searchMatchesEl.classList.remove('hidden');
+          }
+          if (matches.length > 0) {
+            const first = matches[0];
+            camX = first.x + first.w / 2;
+            camY = first.y + first.h / 2;
+            if (zoom < 1.65) zoom = 1.85;
+            selectBuilding(first);
+          } else {
+            draw();
+          }
+        });
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(draw);
+      }
+    })();
+  </script>
+
+
+</body></html>

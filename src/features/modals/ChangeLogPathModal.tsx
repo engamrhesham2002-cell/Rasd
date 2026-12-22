@@ -23,6 +23,7 @@ export function ChangeLogPathModal() {
 
   const [newPath, setNewPath] = useState('');
   const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ChangeLogPathResult | null>(null);
 
@@ -72,6 +73,25 @@ export function ChangeLogPathModal() {
     void bridge.platform.openExternal(target).catch((e) => {
       pushToast('error', `${pick(lang, 'تعذّر فتح المجلد', 'Could not open folder')}: ${e instanceof Error ? e.message : String(e)}`);
     });
+  };
+
+  const browseFolder = async () => {
+    if (busy || picking) return;
+    setPicking(true);
+    setError(null);
+    try {
+      const picked = await bridge.platform.pickFolder(
+        pick(lang, 'اختر مجلد الحفظ (LOG)', 'Select LOG folder'),
+        newPath.trim() || currentRoot || null,
+      );
+      if (picked) {
+        setNewPath(picked);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPicking(false);
+    }
   };
 
   const report = result?.report ?? null;
@@ -178,21 +198,33 @@ export function ChangeLogPathModal() {
         <label htmlFor="log-path-input" className="font-label text-label-md text-on-surface">
           {pick(lang, 'المسار الجديد لمجلد المشاريع', 'New LOG folder path')}
         </label>
-        <input
-          id="log-path-input"
-          type="text"
-          value={newPath}
-          onChange={(e) => {
-            setNewPath(e.target.value);
-            if (error) setError(null);
-          }}
-          placeholder={pick(lang, 'مثال: D:\\Projects\\RasdLOG', 'e.g. D:\\Projects\\RasdLOG')}
-          dir="ltr"
-          spellCheck={false}
-          autoComplete="off"
-          disabled={busy}
-          className="w-full rounded bg-surface border border-outline px-gutter-md py-gutter-sm font-mono text-mono-md text-on-surface placeholder:text-on-surface-variant focus:border-secondary focus:outline-none disabled:opacity-60"
-        />
+        <div className="flex items-stretch gap-gutter-sm">
+          <input
+            id="log-path-input"
+            type="text"
+            value={newPath}
+            onChange={(e) => {
+              setNewPath(e.target.value);
+              if (error) setError(null);
+            }}
+            placeholder={pick(lang, 'مثال: D:\\Projects\\RasdLOG', 'e.g. D:\\Projects\\RasdLOG')}
+            dir="ltr"
+            spellCheck={false}
+            autoComplete="off"
+            disabled={busy || picking}
+            className="flex-1 min-w-0 rounded bg-surface border border-outline px-gutter-md py-gutter-sm font-mono text-mono-md text-on-surface placeholder:text-on-surface-variant focus:border-secondary focus:outline-none disabled:opacity-60"
+          />
+          <button
+            type="button"
+            onClick={() => void browseFolder()}
+            disabled={busy || picking}
+            title={pick(lang, 'استعراض لاختيار مجلد الحفظ', 'Browse for a LOG folder')}
+            className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-surface-container-high border border-outline text-on-surface hover:border-secondary font-label text-label-md transition-colors duration-state-change shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            <Icon name={picking ? 'hourglass_top' : 'folder_open'} className="text-label-lg text-secondary" />
+            <span>{pick(lang, 'استعراض', 'Browse')}</span>
+          </button>
+        </div>
         <p className="font-label text-label-sm text-on-surface-variant">
           {pick(
             lang,

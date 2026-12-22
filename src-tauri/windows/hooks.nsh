@@ -28,6 +28,22 @@
   ${EndIf}
 !macroend
 
+!macro NSIS_HOOK_PREFINISHPAGE
+  ; Fresh interactive per-machine installs create the Desktop shortcut on the Finish page
+  ; (after NSIS_HOOK_POSTINSTALL). Wrap it so the newly created shortcut also grants
+  ; BUILTIN\Users (S-1-5-32-545) Modify permission for UAC-free live theme icon updates.
+  Function RasdCreateDesktopShortcutWithAcl
+    Call CreateOrUpdateDesktopShortcut
+    ${If} ${FileExists} "$DESKTOP\${PRODUCTNAME}.lnk"
+      nsExec::ExecToStack 'icacls "$DESKTOP\${PRODUCTNAME}.lnk" /grant "*S-1-5-32-545:(M)"'
+      Pop $0
+      Pop $1
+    ${EndIf}
+  FunctionEnd
+  !undef MUI_FINISHPAGE_SHOWREADME_FUNCTION
+  !define MUI_FINISHPAGE_SHOWREADME_FUNCTION RasdCreateDesktopShortcutWithAcl
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   ; Reinforce Add/Remove Programs metadata (icon, publisher, GitHub links).
   ; Start Menu shortcut, Desktop shortcut, and "Launch Rasd" finish-page toggle
@@ -37,6 +53,28 @@
   WriteRegStr SHCTX "${UNINSTKEY}" "URLInfoAbout" "https://github.com/engamrhesham2002-cell/Rasd"
   WriteRegStr SHCTX "${UNINSTKEY}" "URLUpdateInfo" "https://github.com/engamrhesham2002-cell/Rasd/releases"
   WriteRegStr SHCTX "${UNINSTKEY}" "HelpLink" "https://github.com/engamrhesham2002-cell/Rasd"
+  ; Allow standard users to update Rasd shortcut IconLocation in-place on live theme switches
+  ; without UAC prompts or duplicate Desktop shortcuts (S-1-5-32-545 = BUILTIN\Users).
+  ${If} ${FileExists} "$DESKTOP\${PRODUCTNAME}.lnk"
+    nsExec::ExecToStack 'icacls "$DESKTOP\${PRODUCTNAME}.lnk" /grant "*S-1-5-32-545:(M)"'
+    Pop $0
+    Pop $1
+  ${EndIf}
+  ${If} ${FileExists} "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+    nsExec::ExecToStack 'icacls "$SMPROGRAMS\${PRODUCTNAME}.lnk" /grant "*S-1-5-32-545:(M)"'
+    Pop $0
+    Pop $1
+  ${EndIf}
+  ${If} ${FileExists} "$SMPROGRAMS\${PRODUCTNAME}\${PRODUCTNAME}.lnk"
+    nsExec::ExecToStack 'icacls "$SMPROGRAMS\${PRODUCTNAME}\${PRODUCTNAME}.lnk" /grant "*S-1-5-32-545:(M)"'
+    Pop $0
+    Pop $1
+  ${EndIf}
+  ; Refresh Windows Explorer icon cache immediately so updated RASD desktop/Start Menu icons appear.
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
+  nsExec::ExecToStack 'ie4uinit.exe -show'
+  Pop $0
+  Pop $1
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL

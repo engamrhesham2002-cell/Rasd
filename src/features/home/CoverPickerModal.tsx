@@ -26,6 +26,7 @@ export function CoverPickerModal({ project, onClose }: CoverPickerModalProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
   const [manualPath, setManualPath] = useState('');
 
   useEffect(() => {
@@ -65,6 +66,26 @@ export function CoverPickerModal({ project, onClose }: CoverPickerModalProps) {
     const ok = await clearCover(project);
     setBusy(null);
     if (ok) onClose();
+  };
+
+  const browseCoverImage = async () => {
+    if (busy !== null || picking) return;
+    setPicking(true);
+    try {
+      const picked = await bridge.platform.pickFile(
+        pick(lang, 'اختر صورة الغلاف', 'Select Cover Image'),
+        pick(lang, 'الصور', 'Images'),
+        'png;jpg;jpeg;webp;bmp;gif',
+      );
+      if (picked) {
+        setManualPath(picked);
+        setError(null);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPicking(false);
+    }
   };
 
   return (
@@ -109,12 +130,23 @@ export function CoverPickerModal({ project, onClose }: CoverPickerModalProps) {
             onChange={(e) => setManualPath(e.target.value)}
             placeholder="Drawings/cover.png"
             dir="ltr"
-            className="flex-1 min-w-[200px] rounded bg-surface border border-outline px-gutter-md py-gutter-xs font-mono text-mono-md text-on-surface placeholder:text-on-surface-variant focus:border-secondary focus:outline-none"
+            disabled={busy !== null || picking}
+            className="flex-1 min-w-[200px] rounded bg-surface border border-outline px-gutter-md py-gutter-xs font-mono text-mono-md text-on-surface placeholder:text-on-surface-variant focus:border-secondary focus:outline-none disabled:opacity-60"
           />
           <button
             type="button"
+            onClick={() => void browseCoverImage()}
+            disabled={busy !== null || picking}
+            title={pick(lang, 'استعراض لاختيار صورة غلاف', 'Browse for a cover image')}
+            className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm bg-surface-container-high border border-outline text-on-surface hover:border-secondary font-label text-label-md transition-colors duration-state-change cursor-pointer disabled:opacity-50"
+          >
+            <Icon name={picking ? 'hourglass_top' : 'folder_open'} className="text-label-lg text-secondary" />
+            <span>{pick(lang, 'استعراض', 'Browse')}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => void applyCover(manualPath)}
-            disabled={!manualPath.trim() || busy !== null}
+            disabled={!manualPath.trim() || busy !== null || picking}
             className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container font-label text-label-md transition-colors duration-state-change cursor-pointer disabled:opacity-50"
           >
             <Icon name="check" className="text-label-lg" />

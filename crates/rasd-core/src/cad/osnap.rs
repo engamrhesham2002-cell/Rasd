@@ -187,6 +187,9 @@ mod tests {
             lod_items: vec![],
             block_instance_count: 0,
             block_defs_used: 0,
+            block_defs: vec![],
+            block_instances: vec![],
+            images: vec![],
         };
         CadDocument::new(std::path::PathBuf::from("C:/tmp/snap.dxf"), geom, None, None, false)
     }
@@ -198,6 +201,7 @@ mod tests {
             color: [238, 241, 248],
             kind,
             bbox,
+            block_inst: crate::cad::model::NO_BLOCK_INST,
         }
     }
 

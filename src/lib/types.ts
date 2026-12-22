@@ -346,6 +346,8 @@ export interface TabItem {
   icon?: string;
   /** Project name for `project` tabs. */
   project?: string;
+  /** Optional initial subfolder relative path for `project` tabs opened on a folder. */
+  initialRel?: string;
   /** URL / path / tool id for `tool` & `bookmark` tabs. */
   target?: string;
   toolKind?: string;

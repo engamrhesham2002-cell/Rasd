@@ -78,8 +78,12 @@ function PreviewBody({
         type="button"
         title={lang === 'ar' ? 'تصغير المعاينة' : 'Minimize preview'}
         aria-label={lang === 'ar' ? 'تصغير المعاينة' : 'Minimize preview'}
-        className="inline-flex items-center justify-center w-7 h-7 rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-secondary hover:border-secondary transition-colors"
-        onClick={() => onSetFloatingState('minimized')}
+        className="inline-flex items-center justify-center w-7 h-7 rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-secondary hover:border-secondary transition-colors cursor-pointer"
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSetFloatingState('minimized');
+        }}
       >
         <Icon name="remove" className="text-title-md" />
       </button>
@@ -107,8 +111,12 @@ function PreviewBody({
               ? 'تكبير المعاينة'
               : 'Maximize preview'
         }
-        className="inline-flex items-center justify-center w-7 h-7 rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-secondary hover:border-secondary transition-colors"
-        onClick={() => onSetFloatingState(isMaximized ? 'normal' : 'maximized')}
+        className="inline-flex items-center justify-center w-7 h-7 rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-secondary hover:border-secondary transition-colors cursor-pointer"
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSetFloatingState(isMaximized ? 'normal' : 'maximized');
+        }}
       >
         <Icon name={isMaximized ? 'close_fullscreen' : 'open_in_full'} className="text-label-lg" />
       </button>
@@ -119,8 +127,12 @@ function PreviewBody({
       type="button"
       title={lang === 'ar' ? 'إغلاق المعاينة' : 'Close preview'}
       aria-label={lang === 'ar' ? 'إغلاق المعاينة' : 'Close preview'}
-      className="inline-flex items-center justify-center w-7 h-7 rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-error hover:border-error transition-colors"
-      onClick={actions.onClose}
+      className="inline-flex items-center justify-center w-7 h-7 rounded-sm bg-surface-container border border-outline text-on-surface-variant hover:text-error hover:border-error transition-colors cursor-pointer"
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        actions.onClose();
+      }}
     >
       <Icon name="close" className="text-title-md" />
     </button>
@@ -553,15 +565,16 @@ export function PreviewPanel(props: PreviewPanelProps) {
 
     return (
       <>
-        {/* Keep dialog & PreviewContent mounted when minimized so video playback / PDF page stays alive */}
+        {/* Keep dialog & PreviewContent mounted when minimized so video playback / PDF page stays alive.
+            Starts below the main app Titlebar (`top-[58px]`) so Minimize/Maximize/Close buttons remain clickable. */}
         <div
           role="dialog"
           aria-modal={!isMinimized}
           aria-hidden={isMinimized}
           className={
             isMinimized
-              ? 'hidden'
-              : `fixed inset-0 z-[60] bg-surface/75 backdrop-blur-sm flex items-center justify-center ${
+              ? 'hidden pointer-events-none'
+              : `fixed inset-x-0 bottom-0 top-[58px] z-[60] bg-surface/75 backdrop-blur-sm flex items-center justify-center ${
                   isMaximized ? 'p-3' : 'p-gutter-lg'
                 }`
           }
@@ -611,8 +624,12 @@ export function PreviewPanel(props: PreviewPanelProps) {
               type="button"
               title={lang === 'ar' ? 'استعادة المعاينة' : 'Restore preview'}
               aria-label={lang === 'ar' ? 'استعادة المعاينة' : 'Restore preview'}
-              className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-surface-container-low border border-outline text-on-surface-variant hover:text-secondary hover:border-secondary transition-colors shrink-0"
-              onClick={() => setFloatingState('normal')}
+              className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-surface-container-low border border-outline text-on-surface-variant hover:text-secondary hover:border-secondary transition-colors shrink-0 cursor-pointer"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                setFloatingState('normal');
+              }}
             >
               <Icon name="open_in_new" className="text-[14px]" />
             </button>
@@ -620,8 +637,12 @@ export function PreviewPanel(props: PreviewPanelProps) {
               type="button"
               title={lang === 'ar' ? 'تكبير المعاينة' : 'Maximize preview'}
               aria-label={lang === 'ar' ? 'تكبير المعاينة' : 'Maximize preview'}
-              className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-surface-container-low border border-outline text-on-surface-variant hover:text-secondary hover:border-secondary transition-colors shrink-0"
-              onClick={() => setFloatingState('maximized')}
+              className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-surface-container-low border border-outline text-on-surface-variant hover:text-secondary hover:border-secondary transition-colors shrink-0 cursor-pointer"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                setFloatingState('maximized');
+              }}
             >
               <Icon name="open_in_full" className="text-[14px]" />
             </button>
@@ -629,8 +650,12 @@ export function PreviewPanel(props: PreviewPanelProps) {
               type="button"
               title={lang === 'ar' ? 'إغلاق المعاينة' : 'Close preview'}
               aria-label={lang === 'ar' ? 'إغلاق المعاينة' : 'Close preview'}
-              className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-surface-container-low border border-outline text-on-surface-variant hover:text-error hover:border-error transition-colors shrink-0"
-              onClick={actions.onClose}
+              className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-surface-container-low border border-outline text-on-surface-variant hover:text-error hover:border-error transition-colors shrink-0 cursor-pointer"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                actions.onClose();
+              }}
             >
               <Icon name="close" className="text-[14px]" />
             </button>

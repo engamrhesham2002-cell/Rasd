@@ -92,8 +92,8 @@ interface AnimState {
 export class LogMapEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
-  private mini: HTMLCanvasElement;
-  private mctx: CanvasRenderingContext2D;
+  private mini: HTMLCanvasElement | null = null;
+  private mctx: CanvasRenderingContext2D | null = null;
   private cb: MapEngineCallbacks;
 
   private layout: MapLayout | null = null;
@@ -114,15 +114,12 @@ export class LogMapEngine {
   private lastHud: MapHud | null = null;
   private ro: ResizeObserver | null = null;
 
-  constructor(canvas: HTMLCanvasElement, mini: HTMLCanvasElement, cb: MapEngineCallbacks) {
+  constructor(canvas: HTMLCanvasElement, mini: HTMLCanvasElement | null, cb: MapEngineCallbacks) {
     this.canvas = canvas;
-    this.mini = mini;
     this.cb = cb;
     const ctx = canvas.getContext('2d');
-    const mctx = mini.getContext('2d');
-    if (!ctx || !mctx) throw new Error('Canvas 2D context unavailable');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
     this.ctx = ctx;
-    this.mctx = mctx;
 
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
     canvas.addEventListener('pointerdown', this.onPointerDown);
@@ -130,7 +127,7 @@ export class LogMapEngine {
     canvas.addEventListener('pointerup', this.onPointerUp);
     canvas.addEventListener('pointercancel', this.onPointerUp);
     canvas.addEventListener('pointerleave', this.onPointerLeave);
-    mini.addEventListener('click', this.onMiniClick);
+    this.setMiniCanvas(mini);
 
     if (typeof ResizeObserver !== 'undefined') {
       const parent = canvas.parentElement;
@@ -151,6 +148,19 @@ export class LogMapEngine {
     this.resize();
   }
 
+  setMiniCanvas(mini: HTMLCanvasElement | null): void {
+    if (this.mini === mini) return;
+    if (this.mini) {
+      this.mini.removeEventListener('click', this.onMiniClick);
+    }
+    this.mini = mini;
+    this.mctx = mini ? mini.getContext('2d') : null;
+    if (this.mini) {
+      this.mini.addEventListener('click', this.onMiniClick);
+    }
+    this.requestDraw();
+  }
+
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
@@ -163,7 +173,13 @@ export class LogMapEngine {
     this.canvas.removeEventListener('pointerup', this.onPointerUp);
     this.canvas.removeEventListener('pointercancel', this.onPointerUp);
     this.canvas.removeEventListener('pointerleave', this.onPointerLeave);
-    this.mini.removeEventListener('click', this.onMiniClick);
+    if (this.mini) {
+      this.mini.removeEventListener('click', this.onMiniClick);
+      this.mini.width = 0;
+      this.mini.height = 0;
+      this.mini = null;
+      this.mctx = null;
+    }
     window.removeEventListener('resize', this.onWindowResize);
     this.ro?.disconnect();
     this.ro = null;
@@ -172,8 +188,6 @@ export class LogMapEngine {
     this.hoverId = null;
     this.canvas.width = 0;
     this.canvas.height = 0;
-    this.mini.width = 0;
-    this.mini.height = 0;
   }
 
   // ---- public API ---------------------------------------------------------
@@ -565,6 +579,8 @@ export class LogMapEngine {
     // 6. File buildings (footprints at LOD 3, clipped labels at LOD 4)
     let visibleCount = 0;
     const q = this.query;
+    const buildingLimit = 6000;
+    let drawnBuildings = 0;
     if (lod >= 3) {
       for (let i = 0; i < layout.buildings.length; i++) {
         const b = layout.buildings[i];
@@ -574,9 +590,24 @@ export class LogMapEngine {
         visibleCount++;
         const isSelected = b.id === this.selectedId;
         const isHovered = b.id === this.hoverId;
+        const screenW = b.w * zoom;
+        const screenH = b.h * zoom;
+        if (!isSelected && !isHovered && (screenW < 1.5 || screenH < 1.5)) {
+          continue;
+        }
+        if (!isSelected && !isHovered && drawnBuildings >= buildingLimit) {
+          continue;
+        }
+        drawnBuildings++;
         const isMatch = !q || `${b.name}\n${b.path}\n${b.relPath}`.toLowerCase().includes(q);
 
         ctx.globalAlpha = isMatch ? 1 : 0.18;
+
+        if (screenW < 5 || screenH < 5) {
+          ctx.fillStyle = isSelected ? '#EEF1F8' : b.color || '#94A3B8';
+          ctx.fillRect(b.x, b.y, b.w, b.h);
+          continue;
+        }
 
         // 2.5D shadow
         ctx.fillStyle = '#05070A';
@@ -590,7 +621,7 @@ export class LogMapEngine {
         ctx.fill();
         ctx.stroke();
 
-        if (lod === 4) {
+        if (lod === 4 && screenW >= 24 && screenH >= 16) {
           ctx.save();
           ctx.beginPath();
           ctx.rect(b.x + 2, b.y + 1, b.w - 4, b.h - 2);
@@ -640,6 +671,7 @@ export class LogMapEngine {
   private drawMini(viewW: number, viewH: number, layout: MapLayout | null): void {
     const mini = this.mini;
     const ctx = this.mctx;
+    if (!mini || !ctx) return;
     const mw = mini.width;
     const mh = mini.height;
     ctx.clearRect(0, 0, mw, mh);
@@ -834,6 +866,7 @@ export class LogMapEngine {
   };
 
   private onMiniClick = (e: MouseEvent): void => {
+    if (!this.mini) return;
     const rect = this.mini.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const fx = clamp((e.clientX - rect.left) / rect.width, 0, 1);

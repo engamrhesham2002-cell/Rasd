@@ -117,6 +117,10 @@ fn root_like_prefix(scope_root: &std::path::Path) -> String {
     format!("{trimmed}{sep}")
 }
 
+fn prefix_upper_bound(prefix: &str) -> String {
+    format!("{prefix}\u{10FFFF}")
+}
+
 // ---------------------------------------------------------------------------
 // Project tag stats
 // ---------------------------------------------------------------------------
@@ -155,14 +159,14 @@ pub fn project_tag_stats(
 
     // 3) Folder tags: `tags` rows under the project root that are not indexed files.
     let prefix = root_like_prefix(&scope.root);
-    let pattern = format!("{}%", prefix);
+    let prefix_hi = prefix_upper_bound(&prefix);
     {
         let mut stmt = conn.prepare(
             "SELECT t.tag, COUNT(DISTINCT t.path) FROM tags t \
              LEFT JOIN files f ON lower(f.path)=lower(t.path) \
-             WHERE f.path IS NULL AND lower(t.path) LIKE ?1 GROUP BY t.tag",
+             WHERE f.path IS NULL AND lower(t.path) >= ?1 AND lower(t.path) < ?2 GROUP BY t.tag",
         )?;
-        let rows = stmt.query_map(params![pattern], |r| {
+        let rows = stmt.query_map(params![prefix, prefix_hi], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
         })?;
         for row in rows.flatten() {
@@ -302,7 +306,7 @@ pub fn set_project_tags(
     let added: Vec<String> = working_set.difference(&current_set).cloned().collect();
 
     let prefix = root_like_prefix(&scope.root);
-    let pattern = format!("{prefix}%");
+    let prefix_hi = prefix_upper_bound(&prefix);
     let now = now_stamp();
     let tx = conn.unchecked_transaction()?;
     for tag in &removed {
@@ -315,8 +319,8 @@ pub fn set_project_tags(
             params![tag, scope.project],
         )?;
         tx.execute(
-            "DELETE FROM tags WHERE tag=?1 AND lower(path) LIKE ?2",
-            params![tag, pattern],
+            "DELETE FROM tags WHERE tag=?1 AND lower(path) >= ?2 AND lower(path) < ?3",
+            params![tag, prefix, prefix_hi],
         )?;
     }
     for tag in &working {
@@ -355,8 +359,9 @@ pub fn set_project_tags(
 // Folder collector + specialties
 // ---------------------------------------------------------------------------
 
-/// Fast folder collector: top 2 levels from `read_dir`, all ancestor prefixes of
-/// indexed files, and existing `folder_tags.path` directories.
+/// Fast folder collector: top-level dirs from a single `read_dir(root)`,
+/// all ancestor prefixes of indexed files from SQLite, and `folder_tags.path` rows
+/// (avoiding nested `read_dir` and per-row disk `is_dir()` stats on hot paths).
 pub fn collect_project_folders_fast(
     conn: &Connection,
     project: &str,
@@ -366,28 +371,18 @@ pub fn collect_project_folders_fast(
     let root = &scope.root;
     let mut found: BTreeMap<String, String> = BTreeMap::new();
 
+    // Single top-level read_dir so empty root folders appear immediately.
     if let Ok(rd) = std::fs::read_dir(root) {
         for entry in rd.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
             if name.starts_with('.') || !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
                 continue;
             }
-            found.insert(name.clone(), name.clone());
-            if let Ok(sub) = std::fs::read_dir(entry.path()) {
-                for se in sub.flatten() {
-                    let sname = se.file_name().to_string_lossy().to_string();
-                    if sname.starts_with('.') || !se.file_type().map(|t| t.is_dir()).unwrap_or(false)
-                    {
-                        continue;
-                    }
-                    let rel = format!("{name}/{sname}");
-                    found.insert(rel.clone(), sname);
-                }
-            }
+            found.insert(name.clone(), name);
         }
     }
 
-    // Ancestors of indexed files.
+    // Ancestors of indexed files (all depths, pure SQLite read).
     let rels: Vec<String> = conn
         .prepare("SELECT DISTINCT rel FROM files WHERE project=?1")?
         .query_map(params![scope.project], |r| r.get::<_, Option<String>>(0))?
@@ -418,7 +413,7 @@ pub fn collect_project_folders_fast(
         }
     }
 
-    // Existing folder_tags paths.
+    // Folder_tags paths (pure SQLite — avoids per-row disk stat).
     let ft_paths: Vec<String> = conn
         .prepare("SELECT DISTINCT path FROM folder_tags WHERE project=?1")?
         .query_map(params![scope.project], |r| r.get::<_, Option<String>>(0))?
@@ -430,14 +425,8 @@ pub fn collect_project_folders_fast(
         if clean.is_empty() || clean == "." || clean.contains("..") {
             continue;
         }
-        let full = root.join(clean.replace('/', std::path::MAIN_SEPARATOR_STR));
-        if full.is_dir() {
-            let name = full
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| clean.clone());
-            found.entry(clean).or_insert(name);
-        }
+        let name = clean.rsplit('/').next().unwrap_or(&clean).to_string();
+        found.entry(clean).or_insert(name);
     }
 
     let mut out: Vec<FolderEntry> = found
@@ -446,6 +435,52 @@ pub fn collect_project_folders_fast(
         .collect();
     out.sort_by_key(|a| a.rel.to_lowercase());
     Ok(out)
+}
+
+/// Computes specialty tag counts directly from SQLite without enumerating folders
+/// or taking a write lock when the catalog is already in sync.
+pub fn project_specialty_stats(conn: &Connection, project: &str) -> CoreResult<Vec<TagStat>> {
+    let mut catalog: BTreeSet<String> = conn
+        .prepare("SELECT tag FROM folder_specialty_catalog WHERE project=?1")?
+        .query_map(params![project], |r| r.get::<_, String>(0))?
+        .flatten()
+        .collect();
+
+    let mut counts: BTreeMap<String, i64> = BTreeMap::new();
+    let mut missing_in_catalog = false;
+    {
+        let mut stmt = conn.prepare(
+            "SELECT tag, COUNT(DISTINCT path) FROM folder_tags WHERE project=?1 GROUP BY tag",
+        )?;
+        let rows = stmt.query_map(params![project], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })?;
+        for row in rows.flatten() {
+            if !catalog.contains(&row.0) {
+                missing_in_catalog = true;
+                catalog.insert(row.0.clone());
+            }
+            counts.insert(row.0, row.1);
+        }
+    }
+
+    if missing_in_catalog {
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO folder_specialty_catalog(project, tag, created) \
+             SELECT DISTINCT project, tag, created FROM folder_tags WHERE project=?1",
+            params![project],
+        );
+    }
+
+    let mut known: Vec<String> = catalog.into_iter().collect();
+    known.sort_by_key(|a| a.to_lowercase());
+    Ok(known
+        .iter()
+        .map(|t| TagStat {
+            tag: t.clone(),
+            count: *counts.get(t).unwrap_or(&0),
+        })
+        .collect())
 }
 
 pub fn folder_specialties_matrix(

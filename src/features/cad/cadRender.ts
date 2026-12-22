@@ -4,6 +4,7 @@
 // CSS pixels with Y pointing up in world space and down on screen.
 
 import type { CadMarkup, CadPoint, Lang } from '../../lib/types';
+import type { CadBlockHighlightDto, CadSpaceImageDto } from './cadQsTypes';
 import {
   packedRgb,
   type CadFrame,
@@ -77,6 +78,15 @@ export interface CadOverlay {
   cropRect?: CadWorldRect | null;
   /** Zoom-window rectangle in CSS pixels. */
   zoomRect?: { x0: number; y0: number; x1: number; y1: number } | null;
+  /** Highlighted block instances from Select Similar / QS inspection. */
+  selectedBlocks?: CadBlockHighlightDto[] | null;
+  /** Focused index within `selectedBlocks` (drawn with target pulse). */
+  focusedBlockIndex?: number;
+}
+
+export interface LoadedCadRasterImage {
+  meta: CadSpaceImageDto;
+  image: HTMLImageElement;
 }
 
 export const CAD_BG_HEX: Record<CadBackground, string> = {
@@ -315,10 +325,34 @@ function drawTextPrim(
   ctx.translate(sx, sy);
   ctx.rotate(-text.rotation);
   ctx.font = `500 ${px}px "IBM Plex Sans Arabic", "Segoe UI", sans-serif`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = text.hAlign === 1 ? 'center' : text.hAlign === 2 ? 'right' : 'left';
+  ctx.textBaseline =
+    text.vAlign === 3
+      ? 'top'
+      : text.vAlign === 2
+        ? 'middle'
+        : text.vAlign === 1
+          ? 'bottom'
+          : 'alphabetic';
   ctx.fillStyle = fillStyle;
-  ctx.fillText(text.text, 0, 0);
+  if (text.text.indexOf('\n') === -1) {
+    ctx.fillText(text.text, 0, 0);
+  } else {
+    const lines = text.text.split('\n');
+    const n = lines.length;
+    const lineH = px * 1.35;
+    for (let i = 0; i < n; i += 1) {
+      let ly: number;
+      if (text.vAlign === 3) {
+        ly = i * lineH;
+      } else if (text.vAlign === 2) {
+        ly = (i - (n - 1) * 0.5) * lineH;
+      } else {
+        ly = (i - (n - 1)) * lineH;
+      }
+      ctx.fillText(lines[i], 0, ly);
+    }
+  }
   ctx.restore();
 }
 
@@ -337,6 +371,56 @@ export function drawCadBackgroundAndGrid(
   ctx.fillRect(0, 0, width, height);
   drawGrid(ctx, camera, width, height, palette);
   ctx.restore();
+}
+
+/** Draws cached Space Raster Images (company logos, stamps, aerials) beneath vector linework. */
+export function drawCadImages(
+  ctx: CanvasRenderingContext2D,
+  images: LoadedCadRasterImage[] | null | undefined,
+  camera: CadCamera,
+  width: number,
+  height: number,
+): void {
+  if (!images || images.length === 0) return;
+  const size: CadViewportSize = { width, height };
+  for (let i = 0; i < images.length; i += 1) {
+    const item = images[i];
+    const el = item.image;
+    if (!el.complete || el.naturalWidth <= 0 || el.naturalHeight <= 0) continue;
+    const { origin, uVec, vVec, clipPts } = item.meta;
+    // Pixel (0, 0) = top-left = origin + vVec; (w, 0) = origin + uVec + vVec; (0, h) = origin.
+    const tl = worldToScreen(camera, origin[0] + vVec[0], origin[1] + vVec[1], size);
+    const tr = worldToScreen(
+      camera,
+      origin[0] + uVec[0] + vVec[0],
+      origin[1] + uVec[1] + vVec[1],
+      size,
+    );
+    const bl = worldToScreen(camera, origin[0], origin[1], size);
+    const nw = el.naturalWidth;
+    const nh = el.naturalHeight;
+    const a = (tr.x - tl.x) / nw;
+    const b = (tr.y - tl.y) / nw;
+    const c = (bl.x - tl.x) / nh;
+    const d = (bl.y - tl.y) / nh;
+    if (![a, b, c, d, tl.x, tl.y].every((n) => Number.isFinite(n))) continue;
+
+    ctx.save();
+    if (clipPts && clipPts.length >= 3) {
+      ctx.beginPath();
+      const p0 = worldToScreen(camera, clipPts[0][0], clipPts[0][1], size);
+      ctx.moveTo(p0.x, p0.y);
+      for (let k = 1; k < clipPts.length; k += 1) {
+        const pk = worldToScreen(camera, clipPts[k][0], clipPts[k][1], size);
+        ctx.lineTo(pk.x, pk.y);
+      }
+      ctx.closePath();
+      ctx.clip();
+    }
+    ctx.transform(a, b, c, d, tl.x, tl.y);
+    ctx.drawImage(el, 0, 0, nw, nh);
+    ctx.restore();
+  }
 }
 
 /**
@@ -1178,6 +1262,44 @@ export function drawCadOverlay(
     ctx.lineWidth = 1.5;
     ctx.setLineDash([5, 4]);
     ctx.strokeRect(rx + 0.5, ry + 0.5, rw, rh);
+    ctx.restore();
+  }
+
+  if (overlay.selectedBlocks && overlay.selectedBlocks.length > 0) {
+    const blocks = overlay.selectedBlocks;
+    const focusIdx = overlay.focusedBlockIndex ?? -1;
+    const accent = bg === 'light' ? '#0284C7' : '#38BDF8';
+    const focusAccent = bg === 'light' ? '#D97706' : '#FBBF24';
+    ctx.save();
+    for (let i = 0; i < blocks.length; i += 1) {
+      const bi = blocks[i];
+      const p0 = worldToScreen(camera, bi.bbox[0], bi.bbox[3], size);
+      const p1 = worldToScreen(camera, bi.bbox[2], bi.bbox[1], size);
+      const rx = Math.min(p0.x, p1.x);
+      const ry = Math.min(p0.y, p1.y);
+      const rw = Math.max(8, Math.abs(p1.x - p0.x));
+      const rh = Math.max(8, Math.abs(p1.y - p0.y));
+      const pad = 3;
+      if (rx + rw < -40 || ry + rh < -40 || rx > width + 40 || ry > height + 40) continue;
+      const isFocused = i === focusIdx;
+      const col = isFocused ? focusAccent : accent;
+      ctx.fillStyle = col;
+      ctx.globalAlpha = isFocused ? 0.22 : 0.1;
+      ctx.fillRect(rx - pad, ry - pad, rw + pad * 2, rh + pad * 2);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = isFocused ? 2.4 : 1.5;
+      ctx.setLineDash(isFocused ? [] : [5, 3]);
+      ctx.strokeRect(rx - pad, ry - pad, rw + pad * 2, rh + pad * 2);
+      if (isFocused) {
+        const cx = rx + rw / 2;
+        const cy = ry + rh / 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(10, Math.min(24, Math.max(rw, rh) * 0.65)), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.setLineDash([]);
     ctx.restore();
   }
 

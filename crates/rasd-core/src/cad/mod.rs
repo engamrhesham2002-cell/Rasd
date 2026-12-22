@@ -14,6 +14,7 @@ pub mod osnap;
 pub mod parser;
 pub mod pdf;
 pub mod preview;
+pub mod qs;
 pub mod text_shape;
 
 use crate::cad::cache::{
@@ -25,13 +26,13 @@ use crate::cad::converter::{
 };
 use crate::cad::geometry::{simplify_polyline, Pt};
 use crate::cad::model::{CadDocument, GeomKind, ViewportRequest};
-use crate::cad::parser::parse_dxf_bytes;
+use crate::cad::parser::parse_dxf_bytes_with_source;
 use crate::config::{read_config_string, AppPaths};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 pub const CAD_VIEWPORT_MAGIC: &[u8; 4] = b"RASD";
-pub const CAD_VIEWPORT_VERSION: u32 = 1;
+pub const CAD_VIEWPORT_VERSION: u32 = 2;
 pub const CAD_BUFFER_HEADER_BYTES: usize = 40;
 /// Visual-importance primitive cap per interactive LOD frame (zoomed-in views stay 100% full detail).
 pub const VIEWPORT_LOD_MAX_PRIMITIVES: usize = 40_000;
@@ -129,7 +130,7 @@ pub fn load_document(
             let _ = std::fs::create_dir_all(parent);
         }
         let _ = write_bytes_atomic(&dxf_cache, &bytes);
-        let geom = parse_dxf_bytes(&bytes, &name, "dxf", &sha)?;
+        let geom = parse_dxf_bytes_with_source(&bytes, &name, "dxf", &sha, canonical.parent())?;
         (geom, None, Some(dxf_cache))
     } else {
         let converter_label = find_converter(paths, detected.clone())
@@ -137,7 +138,7 @@ pub fn load_document(
         let dxf = convert_dwg_to_dxf(&canonical, paths, detected)?;
         let bytes = std::fs::read(&dxf)
             .map_err(|e| CadError::Io(format!("cannot read converted DXF: {e}")))?;
-        let geom = parse_dxf_bytes(&bytes, &name, "dwg", &sha)?;
+        let geom = parse_dxf_bytes_with_source(&bytes, &name, "dwg", &sha, canonical.parent())?;
         (geom, converter_label, Some(dxf))
     };
 
@@ -234,13 +235,14 @@ fn decimate_screen_polyline(pts: &[Pt], closed: bool, min_step: f64, out: &mut V
 ///
 /// Layout (little-endian):
 /// ```text
-/// "RASD" | u32 version=1 | f64 origin_x | f64 origin_y
+/// "RASD" | u32 version=2 | f64 origin_x | f64 origin_y
 /// | u32 polyline_count | u32 shape_count | u32 point_count | u32 text_count
 /// polylines: [u32 flags(bit0 closed, bit1 filled) | u32 0x00RRGGBB | u32 npts
 ///             | npts * (f32 x, f32 y)]
 /// shapes:    [u32 color | f32 cx | f32 cy | f32 r | f32 start_rad | f32 sweep_rad]
 /// points:    [u32 color | f32 x | f32 y]
 /// texts:     [u32 color | f32 x | f32 y | f32 height | f32 rotation_rad
+///             | u32 align (bits 0..8 h_align, bits 8..16 v_align)
 ///             | u32 byte_len | UTF-8 bytes]
 /// ```
 /// All coordinates are relative to the viewport center (`origin_x`, `origin_y`).
@@ -398,6 +400,8 @@ pub fn viewport_buffer(doc: &CadDocument, req: &ViewportRequest) -> Vec<u8> {
                 height,
                 rotation_deg,
                 text,
+                h_align,
+                v_align,
             } => {
                 if !req.show_text {
                     continue;
@@ -417,12 +421,14 @@ pub fn viewport_buffer(doc: &CadDocument, req: &ViewportRequest) -> Vec<u8> {
                 if slice.is_empty() {
                     continue;
                 }
+                let align: u32 = (*h_align as u32) | ((*v_align as u32) << 8);
                 n_text += 1;
                 texts.extend_from_slice(&color.to_le_bytes());
                 texts.extend_from_slice(&((*x - origin_x) as f32).to_le_bytes());
                 texts.extend_from_slice(&((*y - origin_y) as f32).to_le_bytes());
                 texts.extend_from_slice(&(*height as f32).to_le_bytes());
                 texts.extend_from_slice(&(rotation_deg.to_radians() as f32).to_le_bytes());
+                texts.extend_from_slice(&align.to_le_bytes());
                 texts.extend_from_slice(&(slice.len() as u32).to_le_bytes());
                 texts.extend_from_slice(slice.as_bytes());
             }
@@ -554,15 +560,16 @@ mod tests {
         assert!((rd_f32(&buffer, off + 20) - std::f32::consts::TAU).abs() < 1e-5);
         off += 24;
 
-        // Text: color, position, height, rotation, byte len, UTF-8 bytes.
+        // Text: color, position, height, rotation, align, byte len, UTF-8 bytes.
         assert_eq!(rd_u32(&buffer, off), pack(aci_to_rgb(1)));
         assert!((rd_f32(&buffer, off + 4) - (200.0 - 145.0)).abs() < 1e-3);
         assert!((rd_f32(&buffer, off + 8) - (200.0 - 145.0)).abs() < 1e-3);
         assert!((rd_f32(&buffer, off + 12) - 2.5).abs() < 1e-4);
         assert_eq!(rd_f32(&buffer, off + 16), 0.0);
-        let len = rd_u32(&buffer, off + 20) as usize;
-        assert_eq!(&buffer[off + 24..off + 24 + len], b"GF-101");
-        assert_eq!(off + 24 + len, buffer.len());
+        assert_eq!(rd_u32(&buffer, off + 20), 0); // Left + Baseline
+        let len = rd_u32(&buffer, off + 24) as usize;
+        assert_eq!(&buffer[off + 28..off + 28 + len], b"GF-101");
+        assert_eq!(off + 28 + len, buffer.len());
     }
 
     #[test]
@@ -750,6 +757,7 @@ mod tests {
                     filled: false,
                 },
                 bbox: [x, y, x + 0.2, y + 0.2],
+                block_inst: crate::cad::model::NO_BLOCK_INST,
             });
         }
         // 2,000 major road lines (200 units long)
@@ -765,6 +773,7 @@ mod tests {
                     filled: false,
                 },
                 bbox: [0.0, y, 200.0, y],
+                block_inst: crate::cad::model::NO_BLOCK_INST,
             });
         }
         // 1 dense 500-vertex curve spanning 80 units (~8 px at 10 units/px)
@@ -784,6 +793,7 @@ mod tests {
                 filled: false,
             },
             bbox: [0.0, 0.0, 80.0, 20.0],
+            block_inst: crate::cad::model::NO_BLOCK_INST,
         });
 
         let total = entities.len() as u32;
@@ -814,6 +824,9 @@ mod tests {
             lod_items: vec![],
             block_instance_count: 0,
             block_defs_used: 0,
+            block_defs: vec![],
+            block_instances: vec![],
+            images: vec![],
         };
         let doc = CadDocument::new(PathBuf::from("masterplan.dwg"), geom, None, None, false);
 

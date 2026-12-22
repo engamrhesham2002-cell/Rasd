@@ -48,6 +48,7 @@ import {
 import {
   drawCadBackgroundAndGrid,
   drawCadGeometry,
+  drawCadImages,
   drawCadOverlay,
   normalizeBackground,
   screenToWorld,
@@ -56,9 +57,12 @@ import {
   type CadCamera,
   type CadPreview,
   type CadWorldRect,
+  type LoadedCadRasterImage,
 } from './cadRender';
+import type { CadBlockHighlightDto, CadPickedBlockDto } from './cadQsTypes';
 import { CadLayersSidebar } from './CadLayersSidebar';
 import { CadLayoutsSwitcher } from './CadLayoutsSwitcher';
+import { CadQuantityScheduleModal } from './CadQuantityScheduleModal';
 import { ConverterPickerModal } from './ConverterPickerModal';
 
 export interface CadViewerPageProps {
@@ -66,7 +70,7 @@ export interface CadViewerPageProps {
 }
 
 type Phase = 'loading' | 'ready' | 'converterMissing' | 'error';
-type CadTool = 'pan' | 'zoom' | 'crop' | 'distance' | 'area' | 'cloud' | 'note';
+type CadTool = 'pan' | 'select' | 'zoom' | 'crop' | 'distance' | 'area' | 'cloud' | 'note';
 type MeasureTool = 'crop' | 'distance' | 'area' | 'cloud' | 'note';
 
 interface ScreenPoint {
@@ -159,6 +163,7 @@ interface ToolDef {
 
 const TOOL_DEFS: ToolDef[] = [
   { id: 'pan', icon: 'pan_tool', ar: 'تحريك', en: 'Pan' },
+  { id: 'select', icon: 'ads_click', ar: 'تحديد / حصر', en: 'Select / QS' },
   { id: 'zoom', icon: 'zoom_in', ar: 'تكبير نافذة', en: 'Zoom window' },
   { id: 'crop', icon: 'crop', ar: 'قص وتصدير', en: 'Window export' },
   { id: 'distance', icon: 'straighten', ar: 'مسافة', en: 'Distance' },
@@ -332,6 +337,12 @@ function toolHintText(
         'اسحب للتحريك • عجلة الفأرة للتكبير • Space + سحب للتحريك من أي أداة',
         'Drag to pan • Mouse wheel to zoom • Space + drag pans from any tool',
       );
+    case 'select':
+      return pick(
+        lang,
+        'انقر على أي بلوك لتحديده وعرض خيارات Select Similar وحصر الكميات',
+        'Click any block to inspect, Select Similar, and count quantities',
+      );
     case 'zoom':
       return pick(
         lang,
@@ -456,7 +467,16 @@ export function CadViewerPage({ context }: CadViewerPageProps) {
   const [noteAnchor, setNoteAnchor] = useState<CadPoint | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [cropBounds, setCropBounds] = useState<CadWorldRect | null>(null);
+  const [qsModalOpen, setQsModalOpen] = useState(false);
+  const [pickedBlock, setPickedBlock] = useState<CadPickedBlockDto | null>(null);
+  const [selectedBlocks, setSelectedBlocks] = useState<CadBlockHighlightDto[]>([]);
+  const [focusedBlockIdx, setFocusedBlockIdx] = useState(0);
   const [toasts, setToasts] = useState<LocalToast[]>([]);
+  const spaceImagesRef = useRef<LoadedCadRasterImage[]>([]);
+  const selectedBlocksRef = useRef<CadBlockHighlightDto[]>([]);
+  const focusedBlockIdxRef = useRef(0);
+  selectedBlocksRef.current = selectedBlocks;
+  focusedBlockIdxRef.current = focusedBlockIdx;
 
   // Canvas / camera refs (mutated at 60 fps without React re-renders).
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -515,7 +535,7 @@ export function CadViewerPage({ context }: CadViewerPageProps) {
     noteAnchor,
     noteDraft,
     cropBounds,
-    modalOpen: converterOpen || clearConfirmOpen || Boolean(quickPrint),
+    modalOpen: converterOpen || clearConfirmOpen || qsModalOpen || Boolean(quickPrint),
   };
 
   // Interaction refs.
@@ -648,6 +668,7 @@ export function CadViewerPage({ context }: CadViewerPageProps) {
     sctx.setTransform(1, 0, 0, 1, 0, 0);
     sctx.clearRect(0, 0, bw, bh);
     sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawCadImages(sctx, spaceImagesRef.current, cam, size.width, size.height);
     drawCadGeometry(sctx, frame, cam, size.width, size.height, {
       background,
       monochrome,
@@ -748,6 +769,8 @@ export function CadViewerPage({ context }: CadViewerPageProps) {
       marquee: ls.tool === 'crop' ? null : marqueeRef.current,
       cropRect: ls.tool === 'crop' && marqueeRef.current ? marqueeRef.current : ls.cropBounds,
       zoomRect: zoomRectRef.current,
+      selectedBlocks: selectedBlocksRef.current,
+      focusedBlockIndex: focusedBlockIdxRef.current,
     });
 
     // DOM readouts (no React re-render per pointer move).
@@ -1761,6 +1784,127 @@ export function CadViewerPage({ context }: CadViewerPageProps) {
     scheduleViewportFetch,
   ]);
 
+  // Fetch & decode cached Space Raster Images (logos, stamps, aerials) for the active space.
+  useEffect(() => {
+    if (browserOnly || phase !== 'ready' || !doc) {
+      spaceImagesRef.current = [];
+      return;
+    }
+    let cancelled = false;
+    const vis = Array.from(visibleLayers);
+    void bridge.cad
+      .spaceImages(doc.sha1, activeSpace, vis)
+      .then((list) => {
+        if (cancelled) return;
+        const loaded: LoadedCadRasterImage[] = list.map((meta) => {
+          const el = new Image();
+          el.onload = () => {
+            if (!cancelled) {
+              sceneSnapRef.current = null;
+              scheduleDraw();
+            }
+          };
+          el.src = meta.dataUrl;
+          return { meta, image: el };
+        });
+        spaceImagesRef.current = loaded;
+        sceneSnapRef.current = null;
+        scheduleDraw();
+      })
+      .catch(() => {
+        if (!cancelled) spaceImagesRef.current = [];
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [browserOnly, phase, doc, activeSpace, visibleLayers, scheduleDraw]);
+
+  const focusBlockInstance = useCallback(
+    (inst: CadBlockHighlightDto) => {
+      const size = sizeRef.current;
+      if (size.width < 1 || size.height < 1) return;
+      const cx = (inst.bbox[0] + inst.bbox[2]) * 0.5;
+      const cy = (inst.bbox[1] + inst.bbox[3]) * 0.5;
+      const bw = Math.max(Math.abs(inst.bbox[2] - inst.bbox[0]), 1e-4);
+      const bh = Math.max(Math.abs(inst.bbox[3] - inst.bbox[1]), 1e-4);
+      const targetScale = Math.min(size.width / (bw * 6), size.height / (bh * 6));
+      const base = baseScaleRef.current > 0 ? baseScaleRef.current : 1;
+      cameraRef.current = {
+        cx,
+        cy,
+        scale: Math.max(base * 0.5, Math.min(base * 200, targetScale)),
+      };
+      scheduleDraw();
+      scheduleViewportFetch(true);
+    },
+    [scheduleDraw, scheduleViewportFetch],
+  );
+
+  const runSelectSimilar = useCallback(
+    async (blockName: string, layerFilter: string | null) => {
+      const ls = latestRef.current;
+      if (!ls.doc) return;
+      try {
+        const res = await bridge.cad.selectSimilar(ls.doc.sha1, {
+          space: ls.activeSpace,
+          blockName,
+          layerFilter,
+          bounds: ls.cropBounds,
+          visibleLayers: Array.from(ls.visibleLayers),
+        });
+        setSelectedBlocks(res.instances);
+        setFocusedBlockIdx(0);
+        if (res.instances.length > 0) {
+          focusBlockInstance(res.instances[0]);
+        }
+        setPickedBlock((prev) =>
+          prev && prev.blockName.toLowerCase() === blockName.toLowerCase()
+            ? { ...prev, totalInSpace: res.count }
+            : {
+                id: res.instances[0]?.id ?? 0,
+                blockName,
+                layer: layerFilter ?? res.instances[0]?.layer ?? '0',
+                layerColor: '#38BDF8',
+                insertPt: res.instances[0]?.insertPt ?? [0, 0],
+                bbox: res.instances[0]?.bbox ?? [0, 0, 0, 0],
+                scale: [1, 1],
+                rotationDeg: 0,
+                attribs: [],
+                totalInSpace: res.count,
+              },
+        );
+        pushToast(
+          'info',
+          pick(
+            ls.lang,
+            `تم تحديد ${res.count} نسخة من البلوك ${blockName}`,
+            `Selected ${res.count} instances of ${blockName}`,
+          ),
+        );
+        scheduleDraw();
+      } catch (err) {
+        pushToast('error', errorMessage(err));
+      }
+    },
+    [focusBlockInstance, pushToast, scheduleDraw],
+  );
+
+  const stepFocusedBlock = useCallback(
+    (delta: number) => {
+      const list = selectedBlocksRef.current;
+      if (list.length === 0) return;
+      const next = (focusedBlockIdxRef.current + delta + list.length) % list.length;
+      setFocusedBlockIdx(next);
+      focusBlockInstance(list[next]);
+      scheduleDraw();
+    },
+    [focusBlockInstance, scheduleDraw],
+  );
+
+  useEffect(() => {
+    scheduleDraw();
+  }, [selectedBlocks, focusedBlockIdx, scheduleDraw]);
+
   // Redraw for visual-only changes (background, markups, tool hints, notes).
   useEffect(() => {
     if (browserOnly) return;
@@ -1957,6 +2101,40 @@ export function CadViewerPage({ context }: CadViewerPageProps) {
       };
       zoomRectRef.current = null;
       scheduleDraw();
+      return;
+    }
+    if (ls.tool === 'select') {
+      const docNow = ls.doc;
+      if (!docNow) return;
+      const tol = Math.max(1e-4, 14 / Math.max(cameraRef.current.scale, 1e-12));
+      const vis = Array.from(ls.visibleLayers);
+      void bridge.cad
+        .pickBlock(docNow.sha1, {
+          space: ls.activeSpace,
+          x: raw[0],
+          y: raw[1],
+          tolerance: tol,
+          visibleLayers: vis,
+        })
+        .then((hit) => {
+          if (!mountedRef.current) return;
+          if (!hit) {
+            setPickedBlock(null);
+            setSelectedBlocks([]);
+            setFocusedBlockIdx(0);
+            scheduleDraw();
+            return;
+          }
+          setPickedBlock(hit);
+          setSelectedBlocks([
+            { id: hit.id, insertPt: hit.insertPt, bbox: hit.bbox, layer: hit.layer },
+          ]);
+          setFocusedBlockIdx(0);
+          scheduleDraw();
+        })
+        .catch(() => {
+          // ignore transient pick errors
+        });
       return;
     }
     if (!isMeasureTool(ls.tool)) return;
@@ -2430,6 +2608,22 @@ export function CadViewerPage({ context }: CadViewerPageProps) {
                 >
                   <Icon name="text_fields" className="text-label-lg" />
                   <span>{pick(lang, 'النصوص', 'Text')}</span>
+                </button>
+
+                {/* Quantity Schedule (Block QS) */}
+                <button
+                  type="button"
+                  className={GHOST_BTN}
+                  disabled={anyActionBusy}
+                  onClick={() => setQsModalOpen(true)}
+                  title={pick(
+                    lang,
+                    'فتح جدول حصر البلوكات (QS) مع التصدير إلى Excel و PDF و PNG',
+                    'Open Block Quantity Schedule (QS) with Excel, PDF & PNG export',
+                  )}
+                >
+                  <Icon name="table_chart" className="text-label-lg text-secondary" />
+                  <span>{pick(lang, 'جدول الحصر (QS)', 'Quantity Schedule')}</span>
                 </button>
 
                 {/* Export / print / external actions */}
@@ -3001,6 +3195,87 @@ export function CadViewerPage({ context }: CadViewerPageProps) {
                   </div>
                 ) : null}
 
+                {/* Floating Select Similar / Block QS action pill */}
+                {pickedBlock || selectedBlocks.length > 0 ? (
+                  <div className="pointer-events-auto self-center flex flex-wrap items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container/95 backdrop-blur-md border border-secondary/50 shadow-2xl">
+                    <Icon name="category" className="text-title-sm text-secondary shrink-0" />
+                    <span className="font-mono text-label-md text-on-surface font-semibold max-w-[180px] truncate">
+                      {pickedBlock?.blockName ?? ''}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-secondary/20 text-secondary font-mono text-label-sm font-bold tnum">
+                      {selectedBlocks.length > 1
+                        ? `${focusedBlockIdx + 1} / ${selectedBlocks.length}`
+                        : `${selectedBlocks.length || 1}`}
+                    </span>
+                    <span className="w-px h-4 bg-outline mx-0.5" aria-hidden="true" />
+                    {pickedBlock ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void runSelectSimilar(pickedBlock.blockName, null)}
+                          className={GHOST_BTN}
+                        >
+                          <Icon name="select_all" className="text-label-lg" />
+                          <span>{pick(lang, 'تحديد المشابه (البلوك)', 'Select Similar (Block)')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void runSelectSimilar(pickedBlock.blockName, pickedBlock.layer)
+                          }
+                          className={GHOST_BTN}
+                        >
+                          <Icon name="layers" className="text-label-lg" />
+                          <span>
+                            {pick(lang, 'المشابه (البلوك + الطبقة)', 'Similar (Block + Layer)')}
+                          </span>
+                        </button>
+                      </>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => setQsModalOpen(true)}
+                      className={PRIMARY_BTN}
+                    >
+                      <Icon name="table_chart" className="text-label-lg" />
+                      <span>{pick(lang, 'جدول الحصر', 'Open Schedule')}</span>
+                    </button>
+                    {selectedBlocks.length > 1 ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => stepFocusedBlock(-1)}
+                          className={ICON_BTN}
+                          title={pick(lang, 'النسخة السابقة', 'Previous instance')}
+                        >
+                          <Icon name="chevron_left" className="text-title-md" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => stepFocusedBlock(1)}
+                          className={ICON_BTN}
+                          title={pick(lang, 'النسخة التالية', 'Next instance')}
+                        >
+                          <Icon name="chevron_right" className="text-title-md" />
+                        </button>
+                      </>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPickedBlock(null);
+                        setSelectedBlocks([]);
+                        setFocusedBlockIdx(0);
+                        scheduleDraw();
+                      }}
+                      className={ICON_BTN}
+                      title={pick(lang, 'مسح التحديد', 'Clear selection')}
+                    >
+                      <Icon name="close" className="text-label-lg" />
+                    </button>
+                  </div>
+                ) : null}
+
                 <div className="w-full flex flex-wrap items-end justify-between gap-2">
                   {/* Coordinates readout */}
                   <div className="pointer-events-auto shrink-0 px-3 py-1.5 rounded-md bg-surface-container/90 backdrop-blur-sm border border-outline shadow-lg flex items-center gap-2">
@@ -3314,6 +3589,24 @@ export function CadViewerPage({ context }: CadViewerPageProps) {
             </div>
           </div>
         </div>
+      ) : null}
+
+      {/* Block Quantity Schedule modal --------------------------------------- */}
+      {doc ? (
+        <CadQuantityScheduleModal
+          open={qsModalOpen}
+          sha1={doc.sha1}
+          docName={doc.name}
+          activeSpace={activeSpace}
+          visibleLayers={Array.from(visibleLayers)}
+          cropBounds={cropBounds}
+          lang={lang}
+          onClose={() => setQsModalOpen(false)}
+          onHighlightBlock={(blockName, layerFilter) => {
+            void runSelectSimilar(blockName, layerFilter);
+          }}
+          onToast={pushToast}
+        />
       ) : null}
 
       {/* Quick Print Suite modal (standalone window mount) ------------------- */}

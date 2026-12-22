@@ -338,7 +338,7 @@ pub fn fetch_ics_body(url: &str) -> Result<String, String> {
         .build();
     let response = agent
         .get(&url)
-        .set("User-Agent", "Rasd-Desktop/1.0.0")
+        .set("User-Agent", "Rasd-Desktop/1.1.0")
         .set("Accept", "text/calendar, */*;q=0.5")
         .call()
         .map_err(|e| describe_ureq_error(e, "تعذر تنزيل تقويم ICS"))?;

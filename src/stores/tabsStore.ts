@@ -198,6 +198,17 @@ function schedulePersist(data: TabsData): void {
   }, 250);
 }
 
+function persistNow(data: TabsData): void {
+  writeCache(data);
+  if (persistTimer !== undefined) {
+    window.clearTimeout(persistTimer);
+    persistTimer = undefined;
+  }
+  bridge.settings
+    .set(TABS_SETTING_KEY, JSON.stringify({ tabs: data.tabs, activeTabs: data.activeTabs }))
+    .catch(() => undefined);
+}
+
 function tabLimitToast(): void {
   const app = useAppStore.getState();
   app.pushToast(
@@ -217,6 +228,7 @@ export interface TabsStore {
   hydrate: () => Promise<void>;
 
   openProject: (project: string, opts?: OpenTabOptions) => void;
+  openProjectFolderTab: (project: string, rel: string, title?: string, ws?: WorkspaceId) => void;
   openSearchTab: (project: string, opts?: OpenTabOptions) => void;
   openBookmarkTab: (bookmark: Bookmark, opts?: OpenTabOptions) => void;
   openGoogleHubTab: (kind: GoogleHubKind, opts?: OpenTabOptions) => void;
@@ -224,6 +236,7 @@ export interface TabsStore {
   openNewTab: (opts?: { ws?: WorkspaceId }) => void;
   duplicateActive: () => void;
   closeTab: (id: string, ws?: WorkspaceId) => void;
+  closeOtherTabs: (keepId: string, ws?: WorkspaceId) => void;
   closeActive: () => void;
   reopenClosed: () => void;
   cycleTab: (dir: 1 | -1) => void;
@@ -231,6 +244,7 @@ export interface TabsStore {
   activateTab: (id: string, ws?: WorkspaceId) => void;
   reorderTabs: (fromId: string, toId: string, ws?: WorkspaceId) => void;
   togglePin: (id: string, ws?: WorkspaceId) => void;
+  togglePinTab: (ws: WorkspaceId, tabId: string) => void;
   closeTabsForProject: (project: string) => void;
   updateTabTitle: (project: string, title: string) => void;
 }
@@ -290,7 +304,7 @@ export const useTabsStore = create<TabsStore>((set, get) => {
       const ws = opts?.ws ?? useAppStore.getState().activeWs;
       const state = get();
       const list = state.tabs[ws];
-      const existing = list.find((t) => t.kind === 'project' && t.project === project);
+      const existing = list.find((t) => t.kind === 'project' && t.project === project && !t.initialRel);
       if (existing && !opts?.newTab) {
         commit({
           tabs: state.tabs,
@@ -320,6 +334,26 @@ export const useTabsStore = create<TabsStore>((set, get) => {
         return;
       }
       addTab(ws, tab);
+    },
+
+    openProjectFolderTab: (project, rel, title, wsArg) => {
+      const ws = wsArg ?? useAppStore.getState().activeWs;
+      const cleanRel = rel
+        .trim()
+        .replace(/\\/g, '/')
+        .replace(/^\/+|\/+$/g, '');
+      const folderName = cleanRel ? cleanRel.split('/').filter(Boolean).pop() || project : project;
+      const tab: TabItem = {
+        id: newTabId('project'),
+        kind: 'project',
+        title: title?.trim() || folderName,
+        project,
+        initialRel: cleanRel || undefined,
+        icon: cleanRel ? 'folder' : 'architecture',
+        section: 'files',
+        createdAt: Date.now(),
+      };
+      addTab(ws, tab, true);
     },
 
     openSearchTab: (project, opts) => {
@@ -457,8 +491,8 @@ export const useTabsStore = create<TabsStore>((set, get) => {
       const idx = list.findIndex((t) => t.id === id);
       if (idx < 0) return;
       const tab = list[idx];
-      // The pinned home tab is the permanent anchor of every workspace.
-      if (tab.kind === 'home' && tab.pinned) return;
+      // Pinned tabs (including the permanent home tab) cannot be closed without unpinning first.
+      if (tab.pinned || tab.kind === 'home') return;
       let remaining = list.filter((t) => t.id !== id);
       let activeId = state.activeTabs[ws];
       if (activeId === id) {
@@ -476,6 +510,27 @@ export const useTabsStore = create<TabsStore>((set, get) => {
       commit(
         {
           tabs: { ...state.tabs, [ws]: sorted },
+          activeTabs: { ...state.activeTabs, [ws]: activeId },
+        },
+        closed,
+      );
+    },
+
+    closeOtherTabs: (keepId, wsArg) => {
+      const ws = wsArg ?? useAppStore.getState().activeWs;
+      const state = get();
+      const list = state.tabs[ws];
+      const toClose = list.filter((t) => t.id !== keepId && !t.pinned && t.kind !== 'home');
+      if (toClose.length === 0) return;
+      const remaining = sortTabs(list.filter((t) => t.id === keepId || t.pinned || t.kind === 'home'));
+      let activeId = state.activeTabs[ws];
+      if (!remaining.some((t) => t.id === activeId)) {
+        activeId = remaining.some((t) => t.id === keepId) ? keepId : (remaining[0]?.id ?? homeTabId(ws));
+      }
+      const closed = [...state.closed, ...toClose.map((tab) => ({ tab, ws }))].slice(-MAX_CLOSED);
+      commit(
+        {
+          tabs: { ...state.tabs, [ws]: remaining },
           activeTabs: { ...state.activeTabs, [ws]: activeId },
         },
         closed,
@@ -563,15 +618,24 @@ export const useTabsStore = create<TabsStore>((set, get) => {
       commit({ tabs: { ...state.tabs, [ws]: sortTabs(nextList) }, activeTabs: state.activeTabs });
     },
 
-    togglePin: (id, wsArg) => {
-      const ws = wsArg ?? useAppStore.getState().activeWs;
+    togglePinTab: (ws, tabId) => {
       const state = get();
       const list = state.tabs[ws];
-      const target = list.find((t) => t.id === id);
+      const target = list.find((t) => t.id === tabId);
       if (!target) return;
-      if (target.kind === 'home') return; // home stays pinned
-      const nextList = sortTabs(list.map((t) => (t.id === id ? { ...t, pinned: !t.pinned } : t)));
-      commit({ tabs: { ...state.tabs, [ws]: nextList }, activeTabs: state.activeTabs });
+      if (target.kind === 'home') return; // home stays permanently pinned
+      const nextList = sortTabs(list.map((t) => (t.id === tabId ? { ...t, pinned: !t.pinned } : t)));
+      const next: TabsData = {
+        tabs: { ...state.tabs, [ws]: nextList },
+        activeTabs: state.activeTabs,
+      };
+      set(next);
+      persistNow(next);
+    },
+
+    togglePin: (id, wsArg) => {
+      const ws = wsArg ?? useAppStore.getState().activeWs;
+      get().togglePinTab(ws, id);
     },
 
     closeTabsForProject: (project) => {

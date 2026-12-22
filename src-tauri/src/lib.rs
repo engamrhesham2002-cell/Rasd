@@ -58,6 +58,7 @@ pub fn run() {
                 return Ok(());
             }
             install_default_hook(app.handle());
+            commands::platform_cmd::apply_startup_app_icon(app.handle());
             prewarmer::spawn(app.handle().clone());
             quest_service::spawn_background(app.handle().clone());
             #[cfg(desktop)]
@@ -107,6 +108,7 @@ pub fn run() {
             commands::platform_cmd::list_printers,
             commands::platform_cmd::open_printer_properties,
             commands::platform_cmd::pick_file,
+            commands::platform_cmd::pick_folder,
             commands::platform_cmd::set_theme_app_icon,
             commands::log_map_cmd::log_map_layout,
             commands::log_map_cmd::log_map_cached,
@@ -228,6 +230,12 @@ pub fn run() {
             commands::cad_cmd::cad_clear_cache_reload,
             commands::cad_cmd::cad_viewport_buffer,
             commands::cad_cmd::cad_osnap,
+            commands::cad_cmd::cad_pick_block,
+            commands::cad_cmd::cad_select_similar,
+            commands::cad_cmd::cad_block_schedule,
+            commands::cad_cmd::cad_match_legend,
+            commands::cad_cmd::cad_export_qs_schedule,
+            commands::cad_cmd::cad_space_images,
             commands::cad_cmd::cad_load_markups,
             commands::cad_cmd::cad_save_markups,
             commands::cad_cmd::cad_clear_markups,

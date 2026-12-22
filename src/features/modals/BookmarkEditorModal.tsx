@@ -2,6 +2,7 @@
 // When editing, also exposes Delete. Scope can be global (`__GLOBAL__`) or any project.
 
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { bridge } from '../../lib/bridge';
 import { pick } from '../../lib/i18n';
 import type { BookmarkKind } from '../../lib/types';
 import { useAppStore } from '../../stores/app';
@@ -39,6 +40,17 @@ const ICON_PRESETS = [
   'cloud',
 ] as const;
 
+function deriveTitleFromPath(rawPath: string, kind: BookmarkKind): string {
+  const trimmed = rawPath.trim().replace(/[\\/]+$/, '');
+  if (!trimmed) return '';
+  const base = trimmed.split(/[\\/]/).pop() ?? trimmed;
+  if (kind === 'app') {
+    const stem = base.replace(/\.(exe|lnk|bat|cmd|msi)$/i, '');
+    return stem || base;
+  }
+  return base;
+}
+
 export function BookmarkEditorModal() {
   const lang = useAppStore((s) => s.lang);
   const bookmarkEditId = useAppStore((s) => s.bookmarkEditId);
@@ -68,6 +80,7 @@ export function BookmarkEditorModal() {
   const [color, setColor] = useState(existing?.color ?? 'secondary');
   const [scope, setScope] = useState(existing?.scope ?? defaultScope);
   const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Reset fields whenever the modal switches target (e.g. new -> edit).
@@ -148,6 +161,36 @@ export function BookmarkEditorModal() {
     else setError(pick(lang, 'تعذّر حذف الإشارة', 'Could not delete the bookmark'));
   };
 
+  const browseTarget = async () => {
+    if (busy || picking || kind === 'url') return;
+    setPicking(true);
+    setError(null);
+    try {
+      const picked =
+        kind === 'app'
+          ? await bridge.platform.pickFile(
+              pick(lang, 'اختر التطبيق', 'Select Application'),
+              pick(lang, 'التطبيقات', 'Applications'),
+              'exe;lnk;bat;cmd;msi',
+            )
+          : await bridge.platform.pickFolder(
+              pick(lang, 'اختر المجلد', 'Select Folder'),
+              target.trim() || null,
+            );
+      if (picked) {
+        setTarget(picked);
+        if (!title.trim()) {
+          const suggested = deriveTitleFromPath(picked, kind);
+          if (suggested) setTitle(suggested);
+        }
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPicking(false);
+    }
+  };
+
   const targetPlaceholder =
     kind === 'url'
       ? 'https://example.com'
@@ -218,17 +261,39 @@ export function BookmarkEditorModal() {
             <label htmlFor="bm-target" className="font-label text-label-md text-on-surface">
               {pick(lang, 'الهدف (رابط / مسار)', 'Target (URL / path)')}
             </label>
-            <input
-              id="bm-target"
-              type="text"
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-              placeholder={targetPlaceholder}
-              dir="ltr"
-              autoComplete="off"
-              spellCheck={false}
-              className="w-full rounded bg-surface border border-outline px-gutter-md py-gutter-xs font-mono text-mono-md text-on-surface placeholder:text-on-surface-variant focus:border-secondary focus:outline-none"
-            />
+            <div className="flex items-stretch gap-gutter-sm">
+              <input
+                id="bm-target"
+                type="text"
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+                placeholder={targetPlaceholder}
+                dir="ltr"
+                autoComplete="off"
+                spellCheck={false}
+                disabled={busy || picking}
+                className="flex-1 min-w-0 rounded bg-surface border border-outline px-gutter-md py-gutter-xs font-mono text-mono-md text-on-surface placeholder:text-on-surface-variant focus:border-secondary focus:outline-none disabled:opacity-60"
+              />
+              {kind === 'app' || kind === 'folder' ? (
+                <button
+                  type="button"
+                  onClick={() => void browseTarget()}
+                  disabled={busy || picking}
+                  title={
+                    kind === 'app'
+                      ? pick(lang, 'استعراض لاختيار تطبيق', 'Browse for an application')
+                      : pick(lang, 'استعراض لاختيار مجلد', 'Browse for a folder')
+                  }
+                  className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-surface-container-high border border-outline text-on-surface hover:border-secondary font-label text-label-md transition-colors duration-state-change shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <Icon
+                    name={picking ? 'hourglass_top' : kind === 'app' ? 'apps' : 'folder_open'}
+                    className="text-label-lg text-secondary"
+                  />
+                  <span>{pick(lang, 'استعراض', 'Browse')}</span>
+                </button>
+              ) : null}
+            </div>
           </div>
 
           <div className="flex flex-col gap-gutter-xs">

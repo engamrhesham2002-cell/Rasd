@@ -5,12 +5,16 @@
 mod helpers;
 mod primitives;
 
-use crate::cad::geometry::{aci_to_rgb, dominant_extents, Affine, Pt, Rgb};
-use crate::cad::model::{CadEntity, CadGeomData, CadLayer, CadSpace, GeomKind, LodItem, ViewportInfo, BBox4};
+use crate::cad::geometry::{aci_to_rgb, dominant_extents, merge_bbox, Affine, Pt, Rgb};
+use crate::cad::model::{
+    CadBlockDef, CadBlockInstance, CadEntity, CadGeomData, CadLayer, CadRasterImage, CadSpace,
+    GeomKind, LodItem, ViewportInfo, BBox4, NO_BLOCK_INST,
+};
 use crate::cad::CadError;
 use helpers::*;
 pub use helpers::MAX_ENTITIES;
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Debug, Clone)]
@@ -144,10 +148,6 @@ fn clip_segment_to_rect(a: Pt, b: Pt, rect: BBox4) -> Option<(Pt, Pt)> {
     Some(([a[0] + t0 * dx, a[1] + t0 * dy], [a[0] + t1 * dx, a[1] + t1 * dy]))
 }
 
-fn bbox_intersects(a: BBox4, b: BBox4) -> bool {
-    a[2] >= b[0] && a[0] <= b[2] && a[3] >= b[1] && a[1] <= b[3]
-}
-
 fn point_in_rect(p: Pt, r: BBox4) -> bool {
     p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3]
 }
@@ -172,6 +172,15 @@ pub(crate) struct Parser {
     unit_label: String,
     max_entities: usize,
     truncated: bool,
+    source_dir: Option<PathBuf>,
+    pub(crate) imagedefs: HashMap<String, String>,
+    pub(crate) decoded_image_cache: HashMap<String, Option<(Vec<u8>, u32, u32)>>,
+    pub(crate) images: Vec<CadRasterImage>,
+    pub(crate) block_defs: Vec<CadBlockDef>,
+    block_def_index: HashMap<String, u32>,
+    pub(crate) block_instances: Vec<CadBlockInstance>,
+    active_block_inst: u32,
+    capture_preview: Option<Vec<CadEntity>>,
 }
 
 pub(crate) fn norm_key(s: &str) -> String {
@@ -198,6 +207,15 @@ impl Parser {
             unit_label: String::new(),
             max_entities,
             truncated: false,
+            source_dir: None,
+            imagedefs: HashMap::new(),
+            decoded_image_cache: HashMap::new(),
+            images: Vec::new(),
+            block_defs: Vec::new(),
+            block_def_index: HashMap::new(),
+            block_instances: Vec::new(),
+            active_block_inst: NO_BLOCK_INST,
+            capture_preview: None,
         };
         p.ensure_layer("0");
         p.ensure_space_with_order("Model", false, 0);
@@ -257,6 +275,22 @@ impl Parser {
     }
 
     pub(crate) fn push_geom(&mut self, space: usize, layer: usize, color: Rgb, kind: GeomKind) {
+        if let Some(ref mut preview) = self.capture_preview {
+            if preview.len() < 128 {
+                let bbox = crate::cad::model::entity_bbox(&kind);
+                if bbox.iter().all(|v| v.is_finite()) {
+                    preview.push(CadEntity {
+                        space: 0,
+                        layer: layer as u32,
+                        color,
+                        kind,
+                        bbox,
+                        block_inst: NO_BLOCK_INST,
+                    });
+                }
+            }
+            return;
+        }
         if self.entities.len() >= self.max_entities {
             self.truncated = true;
             return;
@@ -271,6 +305,7 @@ impl Parser {
             color,
             kind,
             bbox,
+            block_inst: self.active_block_inst,
         });
         if let Some(sp) = self.spaces.get_mut(space) {
             sp.entity_count += 1;
@@ -279,6 +314,20 @@ impl Parser {
         if let Some(l) = self.layers.get_mut(layer) {
             l.entity_count += 1;
         }
+    }
+
+    pub(crate) fn push_image(&mut self, img: CadRasterImage) {
+        if self.capture_preview.is_some() {
+            return;
+        }
+        if let Some(sp) = self.spaces.get_mut(img.space as usize) {
+            sp.bboxes.push(img.bbox);
+        }
+        self.images.push(img);
+    }
+
+    pub(crate) fn source_dir(&self) -> Option<&Path> {
+        self.source_dir.as_deref()
     }
 
     fn space_for_raw(&mut self, raw: &RawEntity) -> usize {
@@ -443,6 +492,17 @@ impl Parser {
         self.ensure_space_with_order(&layout_name, true, tab_order);
     }
 
+    fn apply_imagedef_object(&mut self, pairs: &[(i32, String)]) {
+        let Some(handle) = get(pairs, 5).filter(|h| !h.trim().is_empty()) else {
+            return;
+        };
+        let Some(path) = get(pairs, 1).filter(|p| !p.trim().is_empty()) else {
+            return;
+        };
+        self.imagedefs
+            .insert(handle.trim().to_ascii_uppercase(), path.trim().to_string());
+    }
+
     fn parse_objects(&mut self, tokens: &[(i32, String)]) {
         let mut i = 0usize;
         while i < tokens.len() {
@@ -453,6 +513,14 @@ impl Parser {
                     j += 1;
                 }
                 self.apply_layout_object(&tokens[start..j]);
+                i = j;
+            } else if tokens[i].0 == 0 && tokens[i].1.eq_ignore_ascii_case("IMAGEDEF") {
+                let start = i + 1;
+                let mut j = start;
+                while j < tokens.len() && tokens[j].0 != 0 {
+                    j += 1;
+                }
+                self.apply_imagedef_object(&tokens[start..j]);
                 i = j;
             } else {
                 i += 1;
@@ -604,9 +672,34 @@ impl Parser {
                     i = j;
                     continue;
                 }
-                "INSERT" | "MINSERT" => self.process_insert(r, sp, ctx, xform, depth),
+                "INSERT" | "MINSERT" => {
+                    let has_attribs = get_i32_or(&r.pairs, 66, 0) != 0;
+                    if has_attribs {
+                        let mut j = i + 1;
+                        while j < raw.len() && raw[j].kind == "ATTRIB" {
+                            j += 1;
+                        }
+                        let attrib_ents = &raw[i + 1..j];
+                        if j < raw.len() && raw[j].kind == "SEQEND" {
+                            j += 1;
+                        }
+                        let inst_id =
+                            self.process_insert_with_attribs(r, attrib_ents, sp, ctx, xform, depth);
+                        let prev_active = self.active_block_inst;
+                        if let Some(id) = inst_id {
+                            self.active_block_inst = id;
+                        }
+                        for att in attrib_ents {
+                            self.process_primitive(att, sp, ctx, xform);
+                        }
+                        self.active_block_inst = prev_active;
+                        i = j;
+                        continue;
+                    }
+                    self.process_insert_with_attribs(r, &[], sp, ctx, xform, depth);
+                }
                 "DIMENSION" => self.process_dimension(r, sp, ctx, xform, depth),
-                "ACAD_TABLE" => self.process_insert(r, sp, ctx, xform, depth),
+                "ACAD_TABLE" => self.process_acad_table(r, sp, ctx, xform, depth),
                 "VIEWPORT" => {
                     if depth == 0 {
                         self.process_viewport(r, sp);
@@ -667,28 +760,66 @@ impl Parser {
         }
     }
 
-    fn process_insert(
+    fn ensure_block_def(&mut self, key: &str, display_name: &str, block: &Arc<BlockDef>) -> u32 {
+        if let Some(&idx) = self.block_def_index.get(key) {
+            return idx;
+        }
+        let idx = self.block_defs.len() as u32;
+        // Reserve slot first to prevent infinite recursion on nested blocks.
+        self.block_def_index.insert(key.to_string(), idx);
+        self.block_defs.push(CadBlockDef {
+            name: display_name.to_string(),
+            preview_prims: Vec::new(),
+            local_bbox: None,
+            entity_count: block.entities.len() as u32,
+        });
+        if self.capture_preview.is_none() {
+            let prev_active = self.active_block_inst;
+            self.active_block_inst = NO_BLOCK_INST;
+            self.capture_preview = Some(Vec::new());
+            let base_xform = Affine::translate(-block.base[0], -block.base[1]);
+            self.process_entities(&block.entities, 0, None, &base_xform, 1);
+            let prims = self.capture_preview.take().unwrap_or_default();
+            self.active_block_inst = prev_active;
+            let mut local_bbox: Option<BBox4> = None;
+            for pe in &prims {
+                local_bbox = Some(match local_bbox {
+                    Some(a) => merge_bbox(&a, &pe.bbox),
+                    None => pe.bbox,
+                });
+            }
+            if let Some(slot) = self.block_defs.get_mut(idx as usize) {
+                slot.preview_prims = prims;
+                slot.local_bbox = local_bbox;
+            }
+        }
+        idx
+    }
+
+    fn process_insert_with_attribs(
         &mut self,
         r: &RawEntity,
+        attrib_ents: &[RawEntity],
         space: usize,
         ctx: Option<InheritCtx>,
         xform: &Affine,
         depth: usize,
-    ) {
+    ) -> Option<u32> {
         if depth >= MAX_BLOCK_DEPTH {
-            return;
+            return None;
         }
-        let pairs = &r.pairs;
-        let Some(block_name) = get(pairs, 2).filter(|s| !s.trim().is_empty()) else {
-            return;
-        };
+        let end = r
+            .pairs
+            .iter()
+            .position(|(c, _)| *c == 101 || *c == 1001)
+            .unwrap_or(r.pairs.len());
+        let pairs = &r.pairs[..end];
+        let block_name = get(pairs, 2).filter(|s| !s.trim().is_empty())?;
         let key = norm_key(block_name);
         if key.starts_with("*paper_space") || key.starts_with("*model_space") {
-            return;
+            return None;
         }
-        let Some(block) = self.blocks.get(&key).cloned() else {
-            return;
-        };
+        let block = self.blocks.get(&key).cloned()?;
         // Reserve/grow layers first (borrow of self).
         let raw_layer = Self::raw_layer_name(r);
         let own_layer = self.ensure_layer(raw_layer);
@@ -722,17 +853,77 @@ impl Parser {
             layer: eff_layer,
             color: eff_color,
         };
+
+        let track_instance = depth == 0
+            && self.capture_preview.is_none()
+            && !key.starts_with("*d")
+            && !key.starts_with("*t");
+        let block_idx = if track_instance {
+            Some(self.ensure_block_def(&key, block_name.trim(), &block))
+        } else {
+            None
+        };
+        let attribs: Vec<(String, String)> = if track_instance && !attrib_ents.is_empty() {
+            attrib_ents
+                .iter()
+                .filter_map(|att| {
+                    let tag = get(&att.pairs, 2).unwrap_or("").trim().to_string();
+                    let val = clean_text_value(get(&att.pairs, 1).unwrap_or(""));
+                    if tag.is_empty() && val.is_empty() {
+                        None
+                    } else {
+                        Some((tag, val))
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let mut first_inst_id: Option<u32> = None;
         for col in 0..cols {
             for row in 0..rows {
                 if self.entities.len() >= self.max_entities {
                     self.truncated = true;
-                    return;
+                    return first_inst_id;
                 }
                 let grid = Affine::translate(col as f64 * col_sp, row as f64 * row_sp);
                 let local = local_base.compose(&grid);
                 let child_xform = xform.compose(&local);
-                self.block_instance_count = self.block_instance_count.saturating_add(1);
-                self.block_defs_used.insert(key.clone());
+                if self.capture_preview.is_none() {
+                    self.block_instance_count = self.block_instance_count.saturating_add(1);
+                    self.block_defs_used.insert(key.clone());
+                }
+
+                let prev_active = self.active_block_inst;
+                let ent_start = self.entities.len();
+                let cur_inst_id = if let Some(b_idx) = block_idx {
+                    let id = self.block_instances.len() as u32;
+                    let w_ins = child_xform.apply(block.base);
+                    self.block_instances.push(CadBlockInstance {
+                        id,
+                        block_idx: b_idx,
+                        space: space as u32,
+                        layer: eff_layer as u32,
+                        insert_pt: w_ins,
+                        bbox: [w_ins[0], w_ins[1], w_ins[0], w_ins[1]],
+                        scale: [sx, sy],
+                        rotation_deg: rot + xform.rotation_deg(),
+                        attribs: if col == 0 && row == 0 {
+                            attribs.clone()
+                        } else {
+                            Vec::new()
+                        },
+                    });
+                    self.active_block_inst = id;
+                    if first_inst_id.is_none() {
+                        first_inst_id = Some(id);
+                    }
+                    Some(id)
+                } else {
+                    None
+                };
+
                 self.process_entities(
                     &block.entities,
                     space,
@@ -740,7 +931,265 @@ impl Parser {
                     &child_xform,
                     depth + 1,
                 );
+                self.active_block_inst = prev_active;
+
+                if let Some(id) = cur_inst_id {
+                    let mut acc: Option<BBox4> = None;
+                    for e in &self.entities[ent_start..] {
+                        acc = Some(match acc {
+                            Some(a) => merge_bbox(&a, &e.bbox),
+                            None => e.bbox,
+                        });
+                    }
+                    if let Some(b) = acc {
+                        if let Some(inst) = self.block_instances.get_mut(id as usize) {
+                            inst.bbox = b;
+                        }
+                    }
+                }
             }
+        }
+        first_inst_id
+    }
+
+    /// Expands an `ACAD_TABLE` entity using ONLY the `AcDbBlockReference` subclass for
+    /// block name, insertion point, scale, and rotation (preventing `AcDbTable` group 41
+    /// cell-margin values from stretching the table horizontally!). Falls back to
+    /// synthesizing the table grid + cell text when no anonymous `*T...` block exists.
+    fn process_acad_table(
+        &mut self,
+        r: &RawEntity,
+        space: usize,
+        ctx: Option<InheritCtx>,
+        xform: &Affine,
+        depth: usize,
+    ) {
+        if depth >= MAX_BLOCK_DEPTH {
+            return;
+        }
+        let pairs = &r.pairs;
+        let end_all = pairs
+            .iter()
+            .position(|(c, _)| *c == 101 || *c == 1001)
+            .unwrap_or(pairs.len());
+        let trimmed = &pairs[..end_all];
+
+        let table_marker = trimmed
+            .iter()
+            .position(|(c, v)| *c == 100 && v.trim().eq_ignore_ascii_case("AcDbTable"));
+        let block_ref_pairs: &[(i32, String)] = if let Some(bref_start) = trimmed
+            .iter()
+            .position(|(c, v)| *c == 100 && v.trim().eq_ignore_ascii_case("AcDbBlockReference"))
+        {
+            let start = bref_start + 1;
+            let stop = trimmed[start..]
+                .iter()
+                .position(|(c, _)| *c == 100)
+                .map(|off| start + off)
+                .unwrap_or(trimmed.len());
+            &trimmed[start..stop]
+        } else {
+            &trimmed[..table_marker.unwrap_or(trimmed.len())]
+        };
+
+        let table_pairs: &[(i32, String)] = match table_marker {
+            Some(pos) => &trimmed[pos + 1..],
+            None => &[],
+        };
+        let table_hdr_end = table_pairs
+            .iter()
+            .position(|(c, _)| *c == 171)
+            .unwrap_or(table_pairs.len());
+        let table_hdr = &table_pairs[..table_hdr_end];
+
+        let raw_layer = Self::raw_layer_name(r);
+        let own_layer = self.ensure_layer(raw_layer);
+        let eff_layer = match ctx {
+            Some(c) if raw_layer.trim().eq_ignore_ascii_case("0") => c.layer,
+            _ => own_layer,
+        };
+        let eff_color = self.effective_color(trimmed, eff_layer, ctx);
+
+        let ins = [
+            get_f64_or(block_ref_pairs, 10, 0.0),
+            get_f64_or(block_ref_pairs, 20, 0.0),
+        ];
+        let sx = get_f64_or(block_ref_pairs, 41, 1.0);
+        let sy = get_f64_or(block_ref_pairs, 42, 1.0);
+        let rot = if let Some(r50) = get_f64(block_ref_pairs, 50) {
+            r50
+        } else if let (Some(dx), Some(dy)) = (get_f64(table_hdr, 11), get_f64(table_hdr, 21)) {
+            if dx.abs() + dy.abs() > 1e-12 {
+                dy.atan2(dx).to_degrees()
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+        let ocs = ocs_affine(get_extrusion(block_ref_pairs));
+        let base_xform = xform
+            .compose(&ocs)
+            .compose(&Affine::translate(ins[0], ins[1]))
+            .compose(&Affine::rotate_deg(rot))
+            .compose(&Affine::scale(sx, sy));
+
+        if let Some(block_name) = get(block_ref_pairs, 2).filter(|s| !s.trim().is_empty()) {
+            let key = norm_key(block_name);
+            if !key.starts_with("*paper_space") && !key.starts_with("*model_space") {
+                if let Some(block) = self.blocks.get(&key).cloned() {
+                    let child_xform =
+                        base_xform.compose(&Affine::translate(-block.base[0], -block.base[1]));
+                    self.block_instance_count = self.block_instance_count.saturating_add(1);
+                    self.block_defs_used.insert(key);
+                    self.process_entities(
+                        &block.entities,
+                        space,
+                        Some(InheritCtx {
+                            layer: eff_layer,
+                            color: eff_color,
+                        }),
+                        &child_xform,
+                        depth + 1,
+                    );
+                    return;
+                }
+            }
+        }
+
+        // Fallback: synthesize table grid + cell text directly from AcDbTable metadata.
+        let n_rows = get_i32_or(table_hdr, 91, 0).clamp(0, 512) as usize;
+        let n_cols = get_i32_or(table_hdr, 92, 0).clamp(0, 128) as usize;
+        if n_rows == 0 || n_cols == 0 {
+            return;
+        }
+        let mut row_heights: Vec<f64> = table_hdr
+            .iter()
+            .filter(|(c, _)| *c == 141)
+            .filter_map(|(_, v)| v.trim().parse::<f64>().ok().filter(|x| x.is_finite() && *x > 0.0))
+            .collect();
+        let mut col_widths: Vec<f64> = table_hdr
+            .iter()
+            .filter(|(c, _)| *c == 142)
+            .filter_map(|(_, v)| v.trim().parse::<f64>().ok().filter(|x| x.is_finite() && *x > 0.0))
+            .collect();
+        let def_rh = row_heights.first().copied().unwrap_or(10.0);
+        let def_cw = col_widths.first().copied().unwrap_or(30.0);
+        row_heights.resize(n_rows, def_rh);
+        col_widths.resize(n_cols, def_cw);
+
+        let total_w: f64 = col_widths.iter().sum();
+        let total_h: f64 = row_heights.iter().sum();
+        // Horizontal grid lines (table grows downward in -Y from insertion point).
+        let mut y_acc = 0.0;
+        for (r_idx, &rh) in row_heights.iter().enumerate() {
+            let a = base_xform.apply([0.0, -y_acc]);
+            let b = base_xform.apply([total_w, -y_acc]);
+            self.push_geom(
+                space,
+                eff_layer,
+                eff_color,
+                GeomKind::Polyline {
+                    pts: vec![a, b],
+                    closed: false,
+                    filled: false,
+                },
+            );
+            y_acc += rh;
+            if r_idx + 1 == n_rows {
+                let a = base_xform.apply([0.0, -y_acc]);
+                let b = base_xform.apply([total_w, -y_acc]);
+                self.push_geom(
+                    space,
+                    eff_layer,
+                    eff_color,
+                    GeomKind::Polyline {
+                        pts: vec![a, b],
+                        closed: false,
+                        filled: false,
+                    },
+                );
+            }
+        }
+        // Vertical grid lines.
+        let mut x_acc = 0.0;
+        for (c_idx, &cw) in col_widths.iter().enumerate() {
+            let a = base_xform.apply([x_acc, 0.0]);
+            let b = base_xform.apply([x_acc, -total_h]);
+            self.push_geom(
+                space,
+                eff_layer,
+                eff_color,
+                GeomKind::Polyline {
+                    pts: vec![a, b],
+                    closed: false,
+                    filled: false,
+                },
+            );
+            x_acc += cw;
+            if c_idx + 1 == n_cols {
+                let a = base_xform.apply([x_acc, 0.0]);
+                let b = base_xform.apply([x_acc, -total_h]);
+                self.push_geom(
+                    space,
+                    eff_layer,
+                    eff_color,
+                    GeomKind::Polyline {
+                        pts: vec![a, b],
+                        closed: false,
+                        filled: false,
+                    },
+                );
+            }
+        }
+        // Extract cell text records (each starts at group 171).
+        let default_th = get_f64_or(table_hdr, 140, def_rh * 0.35).abs().max(1e-4);
+        let mut cells: Vec<String> = Vec::new();
+        let mut idx = table_hdr_end;
+        while idx < table_pairs.len() {
+            if table_pairs[idx].0 == 171 {
+                idx += 1;
+                let mut raw_txt = String::new();
+                while idx < table_pairs.len() && table_pairs[idx].0 != 171 {
+                    let (code, val) = &table_pairs[idx];
+                    if matches!(*code, 1 | 3 | 302 | 303) {
+                        raw_txt.push_str(val);
+                    }
+                    idx += 1;
+                }
+                cells.push(clean_mtext(&raw_txt));
+            } else {
+                idx += 1;
+            }
+        }
+        let scale = base_xform.uniform_scale().max(1e-9);
+        let world_rot = base_xform.rotation_deg();
+        let mut ry = 0.0;
+        for (r_idx, &rh) in row_heights.iter().enumerate() {
+            let mut cx = 0.0;
+            for (c_idx, &cw) in col_widths.iter().enumerate() {
+                if let Some(txt) = cells.get(r_idx * n_cols + c_idx) {
+                    if !txt.is_empty() {
+                        let w = base_xform.apply([cx + cw * 0.5, -(ry + rh * 0.5)]);
+                        self.push_geom(
+                            space,
+                            eff_layer,
+                            eff_color,
+                            GeomKind::Text {
+                                x: w[0],
+                                y: w[1],
+                                height: default_th * scale,
+                                rotation_deg: world_rot,
+                                text: txt.clone(),
+                                h_align: 1,
+                                v_align: 2,
+                            },
+                        );
+                    }
+                }
+                cx += cw;
+            }
+            ry += rh;
         }
     }
 
@@ -755,7 +1204,12 @@ impl Parser {
         if depth >= MAX_BLOCK_DEPTH {
             return;
         }
-        let pairs = &r.pairs;
+        let end = r
+            .pairs
+            .iter()
+            .position(|(c, _)| *c == 101 || *c == 1001)
+            .unwrap_or(r.pairs.len());
+        let pairs = &r.pairs[..end];
         let raw_layer = Self::raw_layer_name(r);
         let own_layer = self.ensure_layer(raw_layer);
         let eff_layer = match ctx {
@@ -836,6 +1290,8 @@ impl Parser {
                         height: h * scale,
                         rotation_deg: rot + xform.rotation_deg(),
                         text,
+                        h_align: 1,
+                        v_align: 2,
                     },
                 );
             }
@@ -852,22 +1308,33 @@ impl Parser {
         if w <= 1e-9 || h <= 1e-9 {
             return;
         }
-        let vx = match (get_f64(pairs, 12), get_f64(pairs, 17)) {
-            (Some(a), Some(b)) => a + b,
-            (Some(a), None) => a,
-            (None, Some(b)) => b,
-            (None, None) => cx,
-        };
-        let vy = match (get_f64(pairs, 22), get_f64(pairs, 27)) {
-            (Some(a), Some(b)) => a + b,
-            (Some(a), None) => a,
-            (None, Some(b)) => b,
-            (None, None) => cy,
-        };
+        let target = [get_f64_or(pairs, 17, 0.0), get_f64_or(pairs, 27, 0.0)];
+        let view_center = [get_f64_or(pairs, 12, cx), get_f64_or(pairs, 22, cy)];
+        let twist_deg = get_f64_or(pairs, 51, 0.0);
         let vh = get_f64(pairs, 45).unwrap_or(h).abs();
         let mw = vh * (w / h);
+        let status = get_i32_or(pairs, 90, 0);
         let paper_bbox = [cx - w * 0.5, cy - h * 0.5, cx + w * 0.5, cy + h * 0.5];
-        let model_bbox = [vx - mw * 0.5, vy - vh * 0.5, vx + mw * 0.5, vy + vh * 0.5];
+
+        // Transform the 4 DCS corners into WCS via inverse twist + target for an exact query AABB.
+        let inv_rad = (-twist_deg).to_radians();
+        let (sin_t, cos_t) = inv_rad.sin_cos();
+        let dcs_corners = [
+            [view_center[0] - mw * 0.5, view_center[1] - vh * 0.5],
+            [view_center[0] + mw * 0.5, view_center[1] - vh * 0.5],
+            [view_center[0] + mw * 0.5, view_center[1] + vh * 0.5],
+            [view_center[0] - mw * 0.5, view_center[1] + vh * 0.5],
+        ];
+        let mut model_bbox = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for c in dcs_corners {
+            let wx = target[0] + c[0] * cos_t - c[1] * sin_t;
+            let wy = target[1] + c[0] * sin_t + c[1] * cos_t;
+            model_bbox[0] = model_bbox[0].min(wx);
+            model_bbox[1] = model_bbox[1].min(wy);
+            model_bbox[2] = model_bbox[2].max(wx);
+            model_bbox[3] = model_bbox[3].max(wy);
+        }
+
         let mut frozen: Vec<String> = Vec::new();
         for (code, val) in pairs {
             if *code == 331 {
@@ -884,13 +1351,27 @@ impl Parser {
         if !sp.paper {
             return;
         }
+        // Inactive layouts exported by AutoCAD frequently emit `69 = 0` for BOTH the paper-space
+        // sheet frame viewport AND the model viewports, so identify the sheet frame geometrically.
+        let is_paper_sheet = id == 1
+            || (sp.viewports.is_empty()
+                && (view_center[0] - cx).abs() < 1e-3
+                && (view_center[1] - cy).abs() < 1e-3
+                && (vh - h).abs() < 1e-3
+                && target[0].abs() < 1e-3
+                && target[1].abs() < 1e-3
+                && twist_deg.abs() < 1e-6);
         sp.viewports.push(ViewportInfo {
             id,
             layer: Self::raw_layer_name(r).to_string(),
             paper_bbox,
             model_bbox,
             frozen_layers: frozen,
-            status: get_i32_or(pairs, 90, 0),
+            status,
+            twist_deg,
+            target,
+            view_center,
+            is_paper_sheet,
         });
     }
 
@@ -935,13 +1416,10 @@ impl Parser {
     }
 
     /// Projects Model Space (`space == 0`) geometry into every active Paper Space
-    /// `VIEWPORT` (`id > 1`), respecting per-viewport frozen layers and clipping cleanly
-    /// to each viewport's `paper_bbox`.
+    /// `VIEWPORT`, respecting per-viewport frozen layers, view twist, and clipping
+    /// cleanly to each viewport's `paper_bbox`. Uses an R-tree for O(log N + K) queries.
     fn project_paper_space_viewports(&mut self) {
-        let model_count = self.entities.iter().filter(|e| e.space == 0).count();
-        if model_count == 0 {
-            return;
-        }
+        use crate::cad::model::EntityIndex;
         // Snapshot the list of (space_idx, ViewportInfo) so we can append projected entities cleanly.
         let mut jobs: Vec<(usize, ViewportInfo)> = Vec::new();
         for (sp_idx, sp) in self.spaces.iter().enumerate().skip(1) {
@@ -949,8 +1427,8 @@ impl Parser {
                 continue;
             }
             for vp in &sp.viewports {
-                // Viewport id == 1 is the paper-space sheet frame itself; never project Model into it.
-                if vp.id <= 1 {
+                // Skip the paper-space sheet frame itself and explicitly turned-off viewports (0x20000).
+                if vp.is_paper_sheet || (vp.status & 0x20000) != 0 {
                     continue;
                 }
                 let pw = vp.paper_bbox[2] - vp.paper_bbox[0];
@@ -966,7 +1444,29 @@ impl Parser {
             return;
         }
 
-        let original_len = self.entities.len();
+        // Build a single temporary R-tree over Model Space (`space == 0`) entities.
+        let model_entries: Vec<EntityIndex> = self
+            .entities
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.space == 0)
+            .map(|(i, e)| {
+                let b = e.bbox;
+                let diag = (b[2] - b[0]).hypot(b[3] - b[1]) as f32;
+                EntityIndex {
+                    id: i as u32,
+                    space: 0,
+                    layer: e.layer,
+                    diag: if diag.is_finite() { diag } else { 0.0 },
+                    bbox: b,
+                }
+            })
+            .collect();
+        if model_entries.is_empty() {
+            return;
+        }
+        let rtree = rstar::RTree::bulk_load(model_entries);
+
         let layer_names_lower: Vec<String> = self
             .layers
             .iter()
@@ -987,39 +1487,98 @@ impl Parser {
             let mb = vp.model_bbox;
             let pcx = (pb[0] + pb[2]) * 0.5;
             let pcy = (pb[1] + pb[3]) * 0.5;
-            let mcx = (mb[0] + mb[2]) * 0.5;
-            let mcy = (mb[1] + mb[3]) * 0.5;
-            let scale = ((pb[2] - pb[0]) / (mb[2] - mb[0]))
-                .min((pb[3] - pb[1]) / (mb[3] - mb[1]));
+            let vcx = vp.view_center[0];
+            let vcy = vp.view_center[1];
+            let tx = vp.target[0];
+            let ty = vp.target[1];
+            let twist_deg = vp.twist_deg;
+            let (sin_t, cos_t) = twist_deg.to_radians().sin_cos();
+
+            // Exact paper/model scale along the un-twisted DCS height/width.
+            let pw = pb[2] - pb[0];
+            let ph = pb[3] - pb[1];
+            // Recover view height from model_bbox when twist is zero; otherwise approximate safely.
+            let scale = if twist_deg.abs() < 1e-6 {
+                (pw / (mb[2] - mb[0])).min(ph / (mb[3] - mb[1]))
+            } else {
+                let c = cos_t.abs();
+                let s = sin_t.abs();
+                let denom = c * c - s * s;
+                let mbw = mb[2] - mb[0];
+                let mbh = mb[3] - mb[1];
+                let vh = if denom.abs() > 1e-3 {
+                    ((mbh * c - mbw * s) / denom).abs().max(1e-9)
+                } else {
+                    (mbh / (c + s * (pw / ph))).max(1e-9)
+                };
+                ph / vh
+            };
             if !scale.is_finite() || scale <= 0.0 {
                 continue;
             }
             let map_pt = |p: Pt| -> Pt {
-                [pcx + (p[0] - mcx) * scale, pcy + (p[1] - mcy) * scale]
+                let dx = p[0] - tx;
+                let dy = p[1] - ty;
+                let rx = dx * cos_t - dy * sin_t;
+                let ry = dx * sin_t + dy * cos_t;
+                [pcx + (rx - vcx) * scale, pcy + (ry - vcy) * scale]
             };
 
             let mut projected_for_vp: Vec<(usize, Rgb, GeomKind)> = Vec::new();
-            for e in self.entities.iter().take(original_len) {
-                if projected_for_vp.len() >= MAX_VIEWPORT_PROJ_ENTITIES {
-                    break;
-                }
-                if e.space != 0 || !bbox_intersects(e.bbox, mb) {
-                    continue;
-                }
-                let layer_idx = e.layer as usize;
-                if let Some(lname) = layer_names_lower.get(layer_idx) {
-                    if frozen_set.contains(lname) {
-                        continue;
+
+            // Emit viewport border rectangle on its own layer if visible and not Defpoints.
+            if !vp.layer.trim().eq_ignore_ascii_case("Defpoints") {
+                if let Some(&vp_layer_idx) = self.layer_index.get(&norm_key(&vp.layer)) {
+                    let vp_layer = &self.layers[vp_layer_idx];
+                    if vp_layer.visible {
+                        projected_for_vp.push((
+                            vp_layer_idx,
+                            vp_layer.color,
+                            GeomKind::Polyline {
+                                pts: vec![
+                                    [pb[0], pb[1]],
+                                    [pb[2], pb[1]],
+                                    [pb[2], pb[3]],
+                                    [pb[0], pb[3]],
+                                    [pb[0], pb[1]],
+                                ],
+                                closed: true,
+                                filled: false,
+                            },
+                        ));
                     }
                 }
+            }
+
+            let mb_aabb = rstar::AABB::from_corners([mb[0], mb[1]], [mb[2], mb[3]]);
+            let mut candidate_ids: Vec<(u32, f32)> = rtree
+                .locate_in_envelope_intersecting(&mb_aabb)
+                .filter(|item| {
+                    layer_names_lower
+                        .get(item.layer as usize)
+                        .is_none_or(|lname| !frozen_set.contains(lname))
+                })
+                .map(|item| (item.id, item.diag))
+                .collect();
+            if candidate_ids.len() > MAX_VIEWPORT_PROJ_ENTITIES {
+                candidate_ids.select_nth_unstable_by(MAX_VIEWPORT_PROJ_ENTITIES, |a, b| {
+                    b.1.total_cmp(&a.1)
+                });
+                candidate_ids.truncate(MAX_VIEWPORT_PROJ_ENTITIES);
+            }
+            candidate_ids.sort_unstable_by_key(|c| c.0);
+
+            for (eid, _diag) in candidate_ids {
+                let e = &self.entities[eid as usize];
+                let layer_idx = e.layer as usize;
                 let color = e.color;
                 match &e.kind {
                     GeomKind::Polyline { pts, closed, filled } => {
                         if pts.len() < 2 {
                             continue;
                         }
-                        // Fast path: if entire entity bbox is strictly inside model_bbox, map directly.
-                        let fully_inside = e.bbox[0] >= mb[0]
+                        let fully_inside = twist_deg.abs() < 1e-6
+                            && e.bbox[0] >= mb[0]
                             && e.bbox[2] <= mb[2]
                             && e.bbox[1] >= mb[1]
                             && e.bbox[3] <= mb[3];
@@ -1035,7 +1594,6 @@ impl Parser {
                                 },
                             ));
                         } else {
-                            // Clip each segment cleanly to paper_bbox.
                             let n = pts.len();
                             let seg_count = if *closed { n } else { n - 1 };
                             let mut chain: Vec<Pt> = Vec::new();
@@ -1123,8 +1681,8 @@ impl Parser {
                                     cx: c[0],
                                     cy: c[1],
                                     r: rp,
-                                    start_deg: *start_deg,
-                                    end_deg: *end_deg,
+                                    start_deg: (*start_deg + twist_deg).rem_euclid(360.0),
+                                    end_deg: (*end_deg + twist_deg).rem_euclid(360.0),
                                 },
                             ));
                         }
@@ -1145,6 +1703,8 @@ impl Parser {
                         height,
                         rotation_deg,
                         text,
+                        h_align,
+                        v_align,
                     } => {
                         let p = map_pt([*x, *y]);
                         if point_in_rect(p, pb) {
@@ -1155,8 +1715,10 @@ impl Parser {
                                     x: p[0],
                                     y: p[1],
                                     height: (*height * scale).max(1e-6),
-                                    rotation_deg: *rotation_deg,
+                                    rotation_deg: *rotation_deg + twist_deg,
                                     text: text.clone(),
+                                    h_align: *h_align,
+                                    v_align: *v_align,
                                 },
                             ));
                         }
@@ -1170,6 +1732,62 @@ impl Parser {
                     break;
                 }
                 self.push_geom(sp_idx, layer_idx, color, kind);
+            }
+
+            // Project Model Space raster images whose bbox intersects this viewport.
+            let mut proj_imgs: Vec<CadRasterImage> = Vec::new();
+            for img in &self.images {
+                if img.space != 0 {
+                    continue;
+                }
+                if layer_names_lower
+                    .get(img.layer as usize)
+                    .is_some_and(|lname| frozen_set.contains(lname))
+                {
+                    continue;
+                }
+                if img.bbox[2] < mb[0]
+                    || img.bbox[0] > mb[2]
+                    || img.bbox[3] < mb[1]
+                    || img.bbox[1] > mb[3]
+                {
+                    continue;
+                }
+                let p0 = map_pt(img.origin);
+                let pu = map_pt([img.origin[0] + img.u_vec[0], img.origin[1] + img.u_vec[1]]);
+                let pv = map_pt([img.origin[0] + img.v_vec[0], img.origin[1] + img.v_vec[1]]);
+                let puv = map_pt([
+                    img.origin[0] + img.u_vec[0] + img.v_vec[0],
+                    img.origin[1] + img.u_vec[1] + img.v_vec[1],
+                ]);
+                let bbox = [
+                    p0[0].min(pu[0]).min(pv[0]).min(puv[0]),
+                    p0[1].min(pu[1]).min(pv[1]).min(puv[1]),
+                    p0[0].max(pu[0]).max(pv[0]).max(puv[0]),
+                    p0[1].max(pu[1]).max(pv[1]).max(puv[1]),
+                ];
+                // Clip projected image to the viewport's paper rectangle.
+                let clip_pts = vec![
+                    [pb[0], pb[1]],
+                    [pb[2], pb[1]],
+                    [pb[2], pb[3]],
+                    [pb[0], pb[3]],
+                ];
+                proj_imgs.push(CadRasterImage {
+                    space: sp_idx as u32,
+                    layer: img.layer,
+                    origin: p0,
+                    u_vec: [pu[0] - p0[0], pu[1] - p0[1]],
+                    v_vec: [pv[0] - p0[0], pv[1] - p0[1]],
+                    clip_pts,
+                    png_bytes: img.png_bytes.clone(),
+                    pixel_width: img.pixel_width,
+                    pixel_height: img.pixel_height,
+                    bbox,
+                });
+            }
+            for pi in proj_imgs {
+                self.push_image(pi);
             }
         }
     }
@@ -1229,6 +1847,16 @@ impl Parser {
                     e.space = mapped as u32;
                 }
             }
+            for bi in &mut self.block_instances {
+                if let Some(&mapped) = remap.get(bi.space as usize) {
+                    bi.space = mapped as u32;
+                }
+            }
+            for img in &mut self.images {
+                if let Some(&mapped) = remap.get(img.space as usize) {
+                    img.space = mapped as u32;
+                }
+            }
             let mut old_spaces: Vec<Option<SpaceBuild>> =
                 self.spaces.drain(..).map(Some).collect();
             for old_idx in order {
@@ -1254,12 +1882,43 @@ impl Parser {
         let spaces: Vec<CadSpace> = self
             .spaces
             .into_iter()
-            .map(|s| CadSpace {
-                extents: dominant_extents(&s.bboxes),
-                name: s.name,
-                paper: s.paper,
-                viewports: s.viewports,
-                entity_count: s.entity_count,
+            .map(|s| {
+                // For Paper Space layouts, compute extents from the full union of the sheet's
+                // paper-space bounding boxes (including all viewports) so dense keyplan viewports
+                // never cause IQR outlier filtering to crop off the title block or main viewport.
+                let extents = if s.paper {
+                    let mut acc: Option<BBox4> = None;
+                    for vp in &s.viewports {
+                        if vp.is_paper_sheet {
+                            continue;
+                        }
+                        let pb = vp.paper_bbox;
+                        if pb.iter().all(|v| v.is_finite()) {
+                            acc = Some(match acc {
+                                Some(a) => [a[0].min(pb[0]), a[1].min(pb[1]), a[2].max(pb[2]), a[3].max(pb[3])],
+                                None => pb,
+                            });
+                        }
+                    }
+                    for b in &s.bboxes {
+                        if b.iter().all(|v| v.is_finite()) {
+                            acc = Some(match acc {
+                                Some(a) => [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])],
+                                None => *b,
+                            });
+                        }
+                    }
+                    acc.or_else(|| dominant_extents(&s.bboxes))
+                } else {
+                    dominant_extents(&s.bboxes)
+                };
+                CadSpace {
+                    extents,
+                    name: s.name,
+                    paper: s.paper,
+                    viewports: s.viewports,
+                    entity_count: s.entity_count,
+                }
             })
             .collect();
         let extents = spaces
@@ -1296,6 +1955,9 @@ impl Parser {
             lod_items,
             block_instance_count: self.block_instance_count,
             block_defs_used: self.block_defs_used.len() as u32,
+            block_defs: self.block_defs,
+            block_instances: self.block_instances,
+            images: self.images,
         }
     }
 }
@@ -1332,7 +1994,19 @@ pub fn parse_dxf_bytes(
     ext: &str,
     sha1: &str,
 ) -> Result<CadGeomData, CadError> {
-    parse_dxf_bytes_with_cap(bytes, name, ext, sha1, MAX_ENTITIES)
+    parse_dxf_bytes_with_source(bytes, name, ext, sha1, None)
+}
+
+/// Parses DXF bytes with an optional source directory used read-only to resolve
+/// relative external `IMAGE` / `IMAGEDEF` raster references.
+pub fn parse_dxf_bytes_with_source(
+    bytes: &[u8],
+    name: &str,
+    ext: &str,
+    sha1: &str,
+    source_dir: Option<&Path>,
+) -> Result<CadGeomData, CadError> {
+    parse_dxf_bytes_with_cap(bytes, name, ext, sha1, MAX_ENTITIES, source_dir)
 }
 
 fn parse_dxf_bytes_with_cap(
@@ -1341,6 +2015,7 @@ fn parse_dxf_bytes_with_cap(
     ext: &str,
     sha1: &str,
     max_entities: usize,
+    source_dir: Option<&Path>,
 ) -> Result<CadGeomData, CadError> {
     if bytes.is_empty() {
         return Err(CadError::InvalidInput("empty DXF input".into()));
@@ -1351,6 +2026,7 @@ fn parse_dxf_bytes_with_cap(
         return Err(CadError::InvalidInput("DXF contains no group codes".into()));
     }
     let mut parser = Parser::with_cap(max_entities);
+    parser.source_dir = source_dir.map(|p| p.to_path_buf());
 
     // Collect section ranges first (HEADER / TABLES / OBJECTS before blocks + entities).
     let mut header_range: Option<(usize, usize)> = None;
@@ -1929,7 +2605,7 @@ EOF
                 _ => None,
             })
             .collect();
-        assert!(texts.iter().any(|t| t == "Room 101"), "texts={texts:?}");
+        assert!(texts.iter().any(|t| t == "Room\n101"), "texts={texts:?}");
         let filled = g
             .entities
             .iter()
@@ -2081,7 +2757,7 @@ EOF
         s.push_str("0\nMINSERT\n8\n0\n2\nDOT\n10\n0\n20\n0\n70\n50\n71\n50\n44\n50\n45\n50\n");
         s.push_str("0\nENDSEC\n0\nEOF\n");
         let started = std::time::Instant::now();
-        let g = parse_dxf_bytes_with_cap(s.as_bytes(), "huge.dxf", "dxf", "sha-cap", 10_000)
+        let g = parse_dxf_bytes_with_cap(s.as_bytes(), "huge.dxf", "dxf", "sha-cap", 10_000, None)
             .unwrap();
         assert_eq!(g.entities.len(), 10_000);
         assert!(started.elapsed().as_secs() < 5);
@@ -2238,5 +2914,233 @@ EOF
             assert!((proj_road.bbox[2] - 220.0).abs() < 1e-6);
             assert!((proj_road.bbox[1] - 140.0).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn projects_inactive_layout_viewports_with_id_zero_and_twist() {
+        let mut s = String::new();
+        s.push_str("0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n");
+        s.push_str("0\nLAYER\n5\nL1\n2\nA-ROAD\n70\n0\n62\n3\n");
+        s.push_str("0\nENDTAB\n0\nTABLE\n2\nBLOCK_RECORD\n");
+        s.push_str("0\nBLOCK_RECORD\n5\nB0\n2\n*Model_Space\n340\nLO0\n");
+        s.push_str("0\nBLOCK_RECORD\n5\nBP0\n2\n*Paper_Space0\n340\nLP0\n");
+        s.push_str("0\nENDTAB\n0\nENDSEC\n");
+
+        // Inactive layout with BOTH sheet frame and model viewport carrying group 69 = 0!
+        s.push_str("0\nSECTION\n2\nBLOCKS\n");
+        s.push_str("0\nBLOCK\n2\n*Paper_Space0\n10\n0\n20\n0\n");
+        // Paper sheet frame viewport (69=0, view_center == paper_center, target == 0, vh == h)
+        s.push_str("0\nVIEWPORT\n8\n0\n69\n0\n10\n210\n20\n148.5\n40\n420\n41\n297\n12\n210\n22\n148.5\n17\n0\n27\n0\n45\n297\n51\n0\n90\n0\n");
+        // Active model viewport with 69=0 and twist=90 deg showing Model around (635000, 3438000)
+        s.push_str("0\nVIEWPORT\n8\n0\n69\n0\n10\n200\n20\n150\n40\n100\n41\n100\n12\n0\n22\n0\n17\n635000\n27\n3438000\n45\n100\n51\n90\n90\n0\n");
+        s.push_str("0\nENDBLK\n0\nENDSEC\n");
+
+        s.push_str("0\nSECTION\n2\nENTITIES\n");
+        s.push_str("0\nLINE\n8\nA-ROAD\n10\n634990\n20\n3438000\n11\n635010\n21\n3438000\n");
+        s.push_str("0\nENDSEC\n");
+
+        s.push_str("0\nSECTION\n2\nOBJECTS\n");
+        s.push_str("0\nLAYOUT\n5\nLO0\n100\nAcDbLayout\n1\nModel\n71\n0\n330\nB0\n");
+        s.push_str("0\nLAYOUT\n5\nLP0\n100\nAcDbLayout\n1\nLayout 02\n71\n1\n330\nBP0\n");
+        s.push_str("0\nENDSEC\n0\nEOF\n");
+
+        let g = parse_dxf_str(&s, "inactive_vp_zero.dxf", "dxf", "sha-vp0").unwrap();
+        let sp_idx = g.spaces.iter().position(|sp| sp.name == "Layout 02").unwrap();
+        let sp = &g.spaces[sp_idx];
+        assert!(sp.viewports[0].is_paper_sheet);
+        assert!(!sp.viewports[1].is_paper_sheet);
+        let road_layer_idx = g.layers.iter().position(|l| l.name == "A-ROAD").unwrap() as u32;
+        let proj = g
+            .entities
+            .iter()
+            .find(|e| e.space == sp_idx as u32 && e.layer == road_layer_idx)
+            .expect("69=0 viewport must project Model geometry into Layout 02");
+        // Under 90° twist, horizontal line (-10,0)->(+10,0) rotates to vertical (200,140)->(200,160).
+        match &proj.kind {
+            GeomKind::Polyline { pts, .. } => {
+                assert!((pts[0][0] - 200.0).abs() < 1e-6);
+                assert!((pts[0][1] - 140.0).abs() < 1e-6);
+                assert!((pts[1][0] - 200.0).abs() < 1e-6);
+                assert!((pts[1][1] - 160.0).abs() < 1e-6);
+            }
+            other => panic!("expected polyline, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn mtext_embedded_object_101_does_not_tilt_horizontal_text() {
+        // Real AutoCAD 2018+ MTEXT with `101 Embedded Object` that repeats `11/21`
+        // as the insertion point (953.95, 385.34) — must stay at 0° rotation, NOT atan2(385, 954) ≈ 22°!
+        let dxf = "\
+0\nSECTION\n2\nENTITIES\n\
+0\nMTEXT\n100\nAcDbEntity\n8\n0\n100\nAcDbMText\n\
+10\n953.954\n20\n385.341\n40\n5.5\n41\n101.9\n71\n1\n72\n5\n\
+1\n{\\fArial|b0|i0|c0|p34;Project Management Consultant:}\n73\n1\n\
+101\nEmbedded Object\n70\n1\n10\n1.0\n20\n0.0\n11\n953.954\n21\n385.341\n40\n101.9\n71\n2\n\
+0\nENDSEC\n0\nEOF\n";
+        let g = parse_dxf_str(dxf, "mtext_101.dxf", "dxf", "sha-m101").unwrap();
+        assert_eq!(g.entities.len(), 1);
+        match &g.entities[0].kind {
+            GeomKind::Text {
+                x,
+                y,
+                height,
+                rotation_deg,
+                text,
+                h_align,
+                v_align,
+            } => {
+                assert_eq!(text, "Project Management Consultant:");
+                assert!((*x - 953.954).abs() < 1e-6);
+                assert!((*y - 385.341).abs() < 1e-6);
+                assert!((*height - 5.5).abs() < 1e-6);
+                assert!(rotation_deg.abs() < 1e-6, "expected 0 deg, got {rotation_deg}");
+                assert_eq!(*h_align, 0, "attachment 1 = Top-Left => h_align=0");
+                assert_eq!(*v_align, 3, "attachment 1 = Top-Left => v_align=3");
+            }
+            other => panic!("expected Text, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn attrib_uses_group_72_and_74_alignment_and_center_point() {
+        let dxf = "\
+0\nSECTION\n2\nENTITIES\n\
+0\nATTRIB\n8\nL-IRR-VALVE\n10\n100.0\n20\n200.0\n40\n1.0\n1\n1.5\"\n\
+50\n330.0\n51\n330.0\n72\n1\n11\n102.0\n21\n199.5\n2\nVALVESIZE\n70\n0\n74\n2\n\
+0\nENDSEC\n0\nEOF\n";
+        let g = parse_dxf_str(dxf, "attrib_align.dxf", "dxf", "sha-att").unwrap();
+        assert_eq!(g.entities.len(), 1);
+        match &g.entities[0].kind {
+            GeomKind::Text {
+                x,
+                y,
+                rotation_deg,
+                text,
+                h_align,
+                v_align,
+                ..
+            } => {
+                assert_eq!(text, "1.5\"");
+                assert!((*x - 102.0).abs() < 1e-6);
+                assert!((*y - 199.5).abs() < 1e-6);
+                assert!((rotation_deg.rem_euclid(360.0) - 330.0).abs() < 1e-6);
+                assert_eq!(*h_align, 1, "72=1 => Center");
+                assert_eq!(*v_align, 2, "74=2 => Middle");
+            }
+            other => panic!("expected Text, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn acad_table_ignores_acdbtable_group_41_margin_as_scale() {
+        // Real AutoCAD ACAD_TABLE has `100 AcDbBlockReference` (without 41/42) followed by
+        // `100 AcDbTable` with `41 = 11.81` (vertical cell margin!). That 11.81 must NOT
+        // stretch the *T1 block 11.81x horizontally!
+        let dxf = "\
+0\nSECTION\n2\nBLOCKS\n\
+0\nBLOCK\n2\n*T1\n10\n0.0\n20\n0.0\n\
+0\nMTEXT\n8\nIRR-Legend\n10\n60.0\n20\n-200.0\n40\n35.0\n71\n5\n1\nNo\n\
+0\nMTEXT\n8\nIRR-Legend\n10\n1190.0\n20\n-200.0\n40\n35.0\n71\n5\n1\nDescription\n\
+0\nENDBLK\n0\nENDSEC\n\
+0\nSECTION\n2\nENTITIES\n\
+0\nACAD_TABLE\n100\nAcDbEntity\n8\nIRR-Legend\n\
+100\nAcDbBlockReference\n2\n*T1\n10\n1000.0\n20\n2000.0\n\
+100\nAcDbTable\n11\n1.0\n21\n0.0\n91\n2\n92\n2\n40\n11.81\n41\n11.81\n\
+0\nENDSEC\n0\nEOF\n";
+        let g = parse_dxf_str(dxf, "table_scale.dxf", "dxf", "sha-tbl").unwrap();
+        assert_eq!(g.entities.len(), 2);
+        let desc = g
+            .entities
+            .iter()
+            .find_map(|e| match &e.kind {
+                GeomKind::Text {
+                    x,
+                    y,
+                    text,
+                    h_align,
+                    v_align,
+                    ..
+                } if text == "Description" => Some((*x, *y, *h_align, *v_align)),
+                _ => None,
+            })
+            .expect("Description cell must exist");
+        // Unstretched: 1000 + 1190 = 2190 (NOT 1000 + 1190 * 11.81 = 15053.9!).
+        assert!((desc.0 - 2190.0).abs() < 1e-6, "table was stretched: x={}", desc.0);
+        assert!((desc.1 - 1800.0).abs() < 1e-6, "y={}", desc.1);
+        assert_eq!(desc.2, 1, "MTEXT 71=5 => Center");
+        assert_eq!(desc.3, 2, "MTEXT 71=5 => Middle");
+    }
+
+    #[test]
+    fn mirrored_block_keeps_text_readable_and_flips_alignment() {
+        let dxf = "\
+0\nSECTION\n2\nBLOCKS\n\
+0\nBLOCK\n2\nTAG\n10\n0\n20\n0\n\
+0\nTEXT\n8\n0\n10\n5\n20\n0\n40\n2.0\n1\nLABEL\n\
+0\nENDBLK\n0\nENDSEC\n\
+0\nSECTION\n2\nENTITIES\n\
+0\nINSERT\n8\n0\n2\nTAG\n10\n0\n20\n0\n41\n-1.0\n42\n1.0\n\
+0\nENDSEC\n0\nEOF\n";
+        let g = parse_dxf_str(dxf, "mirrored_text.dxf", "dxf", "sha-mir").unwrap();
+        assert_eq!(g.entities.len(), 1);
+        match &g.entities[0].kind {
+            GeomKind::Text {
+                x,
+                rotation_deg,
+                h_align,
+                ..
+            } => {
+                assert!((*x - (-5.0)).abs() < 1e-6);
+                assert!(rotation_deg.abs() < 1e-6, "mirrored text should stay upright, got {rotation_deg}");
+                assert_eq!(*h_align, 2, "Left-aligned text mirrored in X becomes Right-aligned");
+            }
+            other => panic!("expected Text, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_imagedef_image_and_ole2frame_embedded_png() {
+        // Generate a tiny valid 8x8 RGBA PNG in memory.
+        let mut pix = tiny_skia::Pixmap::new(8, 8).unwrap();
+        pix.fill(tiny_skia::Color::from_rgba8(16, 185, 129, 255));
+        let png = pix.encode_png().unwrap();
+        let hex_png: String = png.iter().map(|b| format!("{b:02X}")).collect();
+
+        // Write PNG to a temp dir to test read-only relative IMAGEDEF resolution.
+        let tmp = tempfile::tempdir().unwrap();
+        let img_dir = tmp.path().join("Images");
+        std::fs::create_dir_all(&img_dir).unwrap();
+        std::fs::write(img_dir.join("company_logo.png"), &png).unwrap();
+
+        let dxf = format!(
+            "\
+0\nSECTION\n2\nOBJECTS\n\
+0\nIMAGEDEF\n5\nIMG1\n1\ncompany_logo.png\n\
+0\nENDSEC\n\
+0\nSECTION\n2\nENTITIES\n\
+0\nIMAGE\n8\n0\n340\nIMG1\n10\n10.0\n20\n20.0\n11\n2.0\n21\n0.0\n12\n0.0\n22\n2.0\n13\n8.0\n23\n8.0\n\
+0\nOLE2FRAME\n8\n0\n10\n100.0\n20\n200.0\n11\n140.0\n21\n180.0\n310\n0000DEADBEEF{hex_png}0000\n\
+0\nENDSEC\n0\nEOF\n"
+        );
+        let g = parse_dxf_bytes_with_source(
+            dxf.as_bytes(),
+            "logos.dxf",
+            "dxf",
+            "sha-logos",
+            Some(tmp.path()),
+        )
+        .unwrap();
+        assert_eq!(g.images.len(), 2, "expected both IMAGE and OLE2FRAME extracted");
+        // IMAGE: origin (10,20), u_vec (16,0), v_vec (0,16)
+        assert!((g.images[0].origin[0] - 10.0).abs() < 1e-6);
+        assert!((g.images[0].u_vec[0] - 16.0).abs() < 1e-6);
+        assert!((g.images[0].v_vec[1] - 16.0).abs() < 1e-6);
+        assert_eq!((g.images[0].pixel_width, g.images[0].pixel_height), (8, 8));
+        // OLE2FRAME: min (100,180) to max (140,200) -> origin (100,180), u=(40,0), v=(0,20)
+        assert!((g.images[1].origin[0] - 100.0).abs() < 1e-6);
+        assert!((g.images[1].origin[1] - 180.0).abs() < 1e-6);
+        assert!((g.images[1].u_vec[0] - 40.0).abs() < 1e-6);
+        assert!((g.images[1].v_vec[1] - 20.0).abs() < 1e-6);
     }
 }

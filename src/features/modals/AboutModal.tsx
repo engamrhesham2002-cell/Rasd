@@ -131,7 +131,7 @@ export function AboutModal() {
       footer={
         <>
           <span className="me-auto font-mono text-mono-sm text-on-surface-variant" dir="ltr">
-            {appInfo ? `${appInfo.name} ${appInfo.version}` : 'RASD v1.0.0'}
+            {appInfo ? `${appInfo.name} ${appInfo.version}` : 'RASD v1.1.0'}
           </span>
           <button
             type="button"
@@ -154,7 +154,7 @@ export function AboutModal() {
               {pick(lang, 'منظومة راصد الهندسية', 'RASD Engineering System')}
             </h3>
             <span className="px-gutter-sm py-0.5 rounded-sm bg-primary-container text-on-primary-container border border-primary font-mono text-mono-sm" dir="ltr">
-              {appInfo?.version || 'v1.0.0'}
+              {appInfo?.version || 'v1.1.0'}
             </span>
           </div>
           <p className="font-label text-label-md text-on-surface-variant">

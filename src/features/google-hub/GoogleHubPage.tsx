@@ -17,7 +17,7 @@ import { useUpdaterStore } from '../../stores/updaterStore';
 import { Icon } from '../../components/Icon';
 
 const HUB_URLS: Record<GoogleHubKind, string> = {
-  calendar: 'https://calendar.google.com/calendar/u/0/r',
+  calendar: 'https://calendar.google.com/calendar/',
   keep: 'https://keep.google.com/',
 };
 
@@ -367,7 +367,7 @@ export function GoogleHubPage({ tab }: { tab: TabItem }) {
             })}
           </div>
 
-          <span className="font-mono text-mono-sm text-secondary truncate max-w-[220px]" dir="ltr">
+          <span className="font-mono text-mono-sm text-secondary truncate max-w-[220px]" dir="auto">
             {title}
           </span>
         </div>

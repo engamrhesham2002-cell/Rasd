@@ -3,6 +3,17 @@
 // Outside Tauri (plain browser preview) the bridge degrades honestly instead of crashing.
 
 import type {
+  CadBlockScheduleRequest,
+  CadBlockScheduleResult,
+  CadLegendMatchResult,
+  CadPickBlockRequest,
+  CadPickedBlockDto,
+  CadQsExportRequest,
+  CadSelectSimilarRequest,
+  CadSelectSimilarResult,
+  CadSpaceImageDto,
+} from '../features/cad/cadQsTypes';
+import type {
   AppInfo,
   ArchiveExtractResult,
   ArchiveListing,
@@ -236,7 +247,7 @@ function newPreviewId(prefix: string): string {
 
 const BROWSER_PROFILE_KEY = 'rasd_browser_profile';
 const BROWSER_QUESTS_KEY = 'rasd_browser_daily_quests';
-const BROWSER_PREVIEW_VERSION = 'v1.0.0';
+const BROWSER_PREVIEW_VERSION = 'v1.1.0';
 const GENERAL_PROJECT = 'عام';
 
 interface BrowserProfile {
@@ -722,6 +733,7 @@ function browserFallback<T>(cmd: string, args?: Record<string, unknown>): Promis
     case 'cad_set_resource_mode':
     // Phase 6 — desktop-only engines (spatial map, relations graph, print, sync)
     case 'pick_file':
+    case 'pick_folder':
     case 'log_map_layout':
     case 'log_map_cached':
     case 'log_map_watch':
@@ -935,6 +947,8 @@ export const bridge = {
       invoke<void>('open_printer_properties', { printer }),
     pickFile: (title: string, filterName: string, filterExt: string) =>
       invoke<string | null>('pick_file', { title, filterName, filterExt }),
+    pickFolder: (title: string, initialDir?: string | null) =>
+      invoke<string | null>('pick_folder', { title, initialDir: initialDir ?? null }),
     setThemeAppIcon: (themeKey: string, c1: string, c2: string, bg: string) =>
       invoke<string>('set_theme_app_icon', { themeKey, c1, c2, bg }),
   },
@@ -1231,6 +1245,25 @@ export const bridge = {
       invoke<CadViewportBytes>('cad_viewport_buffer', { sha1, req }),
     osnap: (sha1: string, req: CadSnapRequest) =>
       invoke<CadSnapResult | null>('cad_osnap', { sha1, req }),
+    pickBlock: (sha1: string, req: CadPickBlockRequest) =>
+      invoke<CadPickedBlockDto | null>('cad_pick_block', { sha1, req }),
+    selectSimilar: (sha1: string, req: CadSelectSimilarRequest) =>
+      invoke<CadSelectSimilarResult>('cad_select_similar', { sha1, req }),
+    blockSchedule: (sha1: string, req: CadBlockScheduleRequest) =>
+      invoke<CadBlockScheduleResult>('cad_block_schedule', { sha1, req }),
+    matchLegend: (sha1: string, visibleLayers?: string[] | null) =>
+      invoke<CadLegendMatchResult>('cad_match_legend', {
+        sha1,
+        visibleLayers: visibleLayers ?? null,
+      }),
+    exportQsSchedule: (sha1: string, req: CadQsExportRequest) =>
+      invoke<CadExportResult>('cad_export_qs_schedule', { sha1, req }),
+    spaceImages: (sha1: string, space?: string | null, visibleLayers?: string[] | null) =>
+      invoke<CadSpaceImageDto[]>('cad_space_images', {
+        sha1,
+        space: space ?? null,
+        visibleLayers: visibleLayers ?? null,
+      }),
     loadMarkups: (sha1: string) => invoke<CadMarkup[]>('cad_load_markups', { sha1 }),
     saveMarkups: (sha1: string, defaultSpace: string, markups: CadMarkup[]) =>
       invoke<CadMarkup[]>('cad_save_markups', { sha1, defaultSpace, markups }),

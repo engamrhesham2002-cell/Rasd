@@ -8,7 +8,8 @@ use crate::file_ops::{
     resolve_existing_in_project, resolve_rel_dir_in_project, ProjectScope, ProjectViewState,
 };
 use crate::tags::{
-    collect_project_folders_fast, folder_specialties_matrix, project_tag_stats, FolderEntry, TagStat,
+    collect_project_folders_fast, folder_specialties_matrix, project_specialty_stats,
+    project_tag_stats, FolderEntry, TagStat,
 };
 use crate::{CoreError, CoreResult};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -249,6 +250,10 @@ fn root_like_prefix(scope_root: &Path) -> String {
     format!("{trimmed}{sep}")
 }
 
+fn prefix_upper_bound(prefix: &str) -> String {
+    format!("{prefix}\u{10FFFF}")
+}
+
 fn push_unique(list: &mut Vec<String>, value: String) {
     if !list.contains(&value) {
         list.push(value);
@@ -272,13 +277,14 @@ fn load_context(conn: &Connection, project: &str, log_root: &Path) -> CoreResult
             push_unique(tags.entry(row.0).or_default(), row.1);
         }
     }
-    // Folder tags stored in `tags` under the project root.
+    // Folder tags stored in `tags` under the project root (indexed range scan).
     {
-        let pattern = format!("{}%", root_like_prefix(&scope.root));
+        let prefix = root_like_prefix(&scope.root);
+        let prefix_hi = prefix_upper_bound(&prefix);
         let mut stmt = conn.prepare(
-            "SELECT lower(path), tag FROM tags WHERE lower(path) LIKE ?1 ORDER BY tag",
+            "SELECT lower(path), tag FROM tags WHERE lower(path) >= ?1 AND lower(path) < ?2 ORDER BY tag",
         )?;
-        let rows = stmt.query_map(params![pattern], |r| {
+        let rows = stmt.query_map(params![prefix, prefix_hi], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?;
         for row in rows.flatten() {
@@ -313,26 +319,23 @@ fn load_context(conn: &Connection, project: &str, log_root: &Path) -> CoreResult
         }
     }
 
-    // Linked file paths from every relation tree of the project.
+    // Linked file paths from every relation tree of the project (SQL-filtered, zero disk I/O).
     let mut linked: HashSet<String> = HashSet::new();
     let project_key = scope.project.to_lowercase();
     {
         let mut stmt = conn.prepare(
-            "SELECT t.project, n.file_path, n.rel_path FROM relation_nodes n \
-             JOIN relation_trees t ON t.tree_id = n.tree_id",
+            "SELECT n.file_path, n.rel_path FROM relation_nodes n \
+             JOIN relation_trees t ON t.tree_id = n.tree_id \
+             WHERE lower(t.project) = ?1",
         )?;
-        let rows = stmt.query_map([], |r| {
+        let rows = stmt.query_map(params![project_key], |r| {
             Ok((
                 r.get::<_, Option<String>>(0)?.unwrap_or_default(),
                 r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                r.get::<_, Option<String>>(2)?.unwrap_or_default(),
             ))
         })?;
         for row in rows.flatten() {
-            if row.0.to_lowercase() != project_key {
-                continue;
-            }
-            let resolved = resolve_node_path(&scope.root, &row.1, &row.2);
+            let resolved = resolve_node_path_fast(&scope.root, &row.0, &row.1);
             if !resolved.as_os_str().is_empty() {
                 linked.insert(path_cmp_key(&resolved.to_string_lossy()));
             }
@@ -346,6 +349,25 @@ fn load_context(conn: &Connection, project: &str, log_root: &Path) -> CoreResult
         favorites,
         linked,
     })
+}
+
+/// Pure in-memory node path resolver (zero disk stats) used by `load_context`.
+fn resolve_node_path_fast(root: &Path, file_path: &str, rel_path: &str) -> PathBuf {
+    let rel = rel_path.trim().replace('\\', "/");
+    if !rel.is_empty() {
+        return clean_abs_lossy(&root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR)));
+    }
+    let raw = file_path.trim();
+    if raw.is_empty() {
+        return PathBuf::new();
+    }
+    let p = Path::new(raw);
+    let cand = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        root.join(raw.replace('/', std::path::MAIN_SEPARATOR_STR))
+    };
+    clean_abs_lossy(&cand)
 }
 
 fn resolve_node_path(root: &Path, file_path: &str, rel_path: &str) -> PathBuf {
@@ -489,7 +511,69 @@ pub fn list_directory(
     sort_desc: bool,
 ) -> CoreResult<Vec<ExplorerItem>> {
     let ctx = load_context(conn, project, log_root)?;
-    let (dir, _) = resolve_rel_dir_in_project(&ctx.scope, current_rel, true)?;
+    let (dir, norm_rel) = resolve_rel_dir_in_project(&ctx.scope, current_rel, true)?;
+    // Batch-load indexed file rows for this single directory AND immediate subfolder
+    // child counts in 1 indexed SQLite range query (zero per-subfolder `read_dir`).
+    let mut indexed_by_path: HashMap<String, (String, i64, f64, Option<String>)> = HashMap::new();
+    let mut subfolder_children: HashMap<String, HashSet<String>> = HashMap::new();
+    {
+        let rel_prefix = if norm_rel.is_empty() {
+            String::new()
+        } else {
+            format!("{norm_rel}/")
+        };
+        let rel_prefix_hi = prefix_upper_bound(&rel_prefix);
+        let sql = if norm_rel.is_empty() {
+            "SELECT path, rel, coalesce(ext,''), size, mtime, last_open FROM files \
+             WHERE project=?1"
+        } else {
+            "SELECT path, rel, coalesce(ext,''), size, mtime, last_open FROM files \
+             WHERE project=?1 AND rel >= ?2 AND rel < ?3"
+        };
+        if let Ok(mut stmt) = conn.prepare(sql) {
+            type DirFileRow = (String, String, String, i64, f64, Option<String>);
+            let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<DirFileRow> {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    r.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                    r.get::<_, Option<f64>>(4)?.unwrap_or(0.0),
+                    r.get::<_, Option<String>>(5)?,
+                ))
+            };
+            let rows_res = if norm_rel.is_empty() {
+                stmt.query_map(params![ctx.scope.project], map_row)
+            } else {
+                stmt.query_map(params![ctx.scope.project, rel_prefix, rel_prefix_hi], map_row)
+            };
+            if let Ok(rows) = rows_res {
+                for (p, rel, ext, size, mtime, last_open) in rows.flatten() {
+                    let rest = if rel_prefix.is_empty() {
+                        rel.as_str()
+                    } else {
+                        match rel.strip_prefix(&rel_prefix) {
+                            Some(r) => r,
+                            None => continue,
+                        }
+                    };
+                    if let Some((sub_dir, after_sub)) = rest.split_once('/') {
+                        if !sub_dir.starts_with('.') {
+                            let direct_child = after_sub.split('/').next().unwrap_or("");
+                            if !direct_child.is_empty() && !direct_child.starts_with('.') {
+                                subfolder_children
+                                    .entry(sub_dir.to_lowercase())
+                                    .or_default()
+                                    .insert(direct_child.to_lowercase());
+                            }
+                        }
+                    } else {
+                        indexed_by_path.insert(path_cmp_key(&p), (ext, size, mtime, last_open));
+                    }
+                }
+            }
+        }
+    }
     let mut items: Vec<ExplorerItem> = Vec::new();
     let rd = std::fs::read_dir(&dir)?;
     for entry in rd.flatten() {
@@ -501,10 +585,14 @@ pub fn list_directory(
             Ok(ft) => ft,
             Err(_) => continue,
         };
-        let entry_path = entry.path();
-        let abs = clean_abs(&entry_path);
+        // `dir` is already canonical from `resolve_rel_dir_in_project`; avoid per-entry `canonicalize`.
+        let abs = dir.join(entry.file_name());
         let abs_str = abs.to_string_lossy().to_string();
-        let rel = crate::file_ops::rel_posix(&ctx.scope.root, &abs);
+        let rel = if norm_rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{norm_rel}/{name}")
+        };
         let meta = entry.metadata().ok();
         let is_dir = ft.is_dir();
         let mut item = ExplorerItem::blank(
@@ -514,25 +602,26 @@ pub fn list_directory(
             if is_dir { "folder" } else { "file" },
             is_dir,
         );
-        item.folder_path = parent_rel(&rel);
+        item.folder_path = norm_rel.clone();
         if is_dir {
-            item.children_count = dir_children_count(&abs);
-        } else {
-            if let Some((_db_rel, _db_name, db_ext, _e4, size, mtime, last_open)) =
-                lookup_file_row(conn, &abs_str)?
-            {
-                item.indexed = true;
-                item.ext = if db_ext.is_empty() {
-                    ext_with_dot(&abs)
-                } else {
-                    full_ext(&db_ext)
-                };
-                item.size = size.max(0) as u64;
-                item.mtime = Some(mtime);
-                item.last_open = last_open;
+            item.children_count = subfolder_children
+                .get(&name.to_lowercase())
+                .map(|s| s.len() as u32)
+                .unwrap_or(0);
+        } else if let Some((db_ext, size, mtime, last_open)) =
+            indexed_by_path.get(&path_cmp_key(&abs_str))
+        {
+            item.indexed = true;
+            item.ext = if db_ext.is_empty() {
+                ext_with_dot(&abs)
             } else {
-                item.ext = ext_with_dot(&abs);
-            }
+                full_ext(db_ext)
+            };
+            item.size = (*size).max(0) as u64;
+            item.mtime = Some(*mtime);
+            item.last_open = last_open.clone();
+        } else {
+            item.ext = ext_with_dot(&abs);
         }
         enrich_item(&ctx, &mut item, is_dir, meta.as_ref());
         items.push(item);
@@ -620,10 +709,7 @@ fn list_project_files(
         item.mtime = Some(mtime);
         item.last_open = last_open;
         item.indexed = true;
-        let meta = std::fs::metadata(&path).ok();
-        enrich_item(ctx, &mut item, false, meta.as_ref());
-        item.size = size.max(0) as u64;
-        item.mtime = Some(mtime);
+        enrich_item(ctx, &mut item, false, None);
         items.push(item);
     }
     Ok(items)
@@ -743,10 +829,7 @@ fn list_opened(
         item.mtime = Some(mtime);
         item.last_open = last_op.or(last_open);
         item.indexed = true;
-        let meta = std::fs::metadata(&path).ok();
-        enrich_item(ctx, &mut item, false, meta.as_ref());
-        item.size = size.max(0) as u64;
-        item.mtime = Some(mtime);
+        enrich_item(ctx, &mut item, false, None);
         items.push(item);
     }
     Ok(items)
@@ -795,10 +878,7 @@ fn list_added(
         item.mtime = Some(mtime);
         item.indexed = true;
         item.added_at = added_at;
-        let meta = std::fs::metadata(&path).ok();
-        enrich_item(ctx, &mut item, false, meta.as_ref());
-        item.size = size.max(0) as u64;
-        item.mtime = Some(mtime);
+        enrich_item(ctx, &mut item, false, None);
         items.push(item);
     }
     Ok(items)
@@ -1062,17 +1142,14 @@ fn compute_linked(
 ) -> CoreResult<LinkedComputation> {
     let project_key = project.to_lowercase();
     let tree_rows: Vec<(String, String)> = conn
-        .prepare("SELECT tree_id, project, name FROM relation_trees ORDER BY updated_at DESC, created_at DESC")?
-        .query_map([], |r| {
+        .prepare("SELECT tree_id, name FROM relation_trees WHERE lower(project)=?1 ORDER BY updated_at DESC, created_at DESC")?
+        .query_map(params![project_key], |r| {
             Ok((
                 r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(2)?.unwrap_or_default(),
                 r.get::<_, Option<String>>(1)?.unwrap_or_default(),
             ))
         })?
         .flatten()
-        .filter(|(_, _name, proj)| proj.to_lowercase() == project_key)
-        .map(|(id, name, _)| (id, name))
         .collect();
     if tree_rows.is_empty() {
         return Ok(LinkedComputation {
@@ -1678,18 +1755,16 @@ pub fn get_explorer_overview(
         .flatten()
         .map(|v| v != 0)
         .unwrap_or(false);
-    let relation_tree_count: i64 = {
-        let project_key = scope.project.to_lowercase();
-        conn.prepare("SELECT project FROM relation_trees")?
-            .query_map([], |r| r.get::<_, Option<String>>(0))?
-            .flatten()
-            .flatten()
-            .filter(|p| p.to_lowercase() == project_key)
-            .count() as i64
-    };
+    let relation_tree_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM relation_trees WHERE lower(project)=?1",
+            params![scope.project.to_lowercase()],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
     let folders = collect_project_folders_fast(conn, &scope.project, log_root)?;
     let tags = project_tag_stats(conn, &scope.project, log_root)?;
-    let specialties = folder_specialties_matrix(conn, &scope.project, log_root)?.specialties;
+    let specialties = project_specialty_stats(conn, &scope.project)?;
     let view_state = load_view_state(conn, &scope.project)?;
 
     Ok(ExplorerOverview {

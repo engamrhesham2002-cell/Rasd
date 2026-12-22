@@ -25,6 +25,7 @@ import type {
   ExplorerOverview,
   PreviewDetails,
   RelatedFile,
+  ScanReport,
 } from '../../lib/types';
 import { useAppStore } from '../../stores/app';
 import { usePhase6Store } from '../../stores/phase6Store';
@@ -120,6 +121,119 @@ const BTN_ICON =
 const BTN_BULK =
   'inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-surface-container border border-outline text-on-surface hover:bg-surface-container-high font-label text-label-sm transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed';
 
+interface ExplorerMemoryCacheEntry {
+  overview: ExplorerOverview;
+  chain: string[];
+  colItems: Record<string, ExplorerItem[]>;
+}
+
+const explorerMemoryCache = new Map<string, ExplorerMemoryCacheEntry>();
+const EXPLORER_CACHE_PREFIX = 'rasd:explorer-cache:v2:';
+const EXPLORER_CACHE_INDEX_KEY = 'rasd:explorer-cache:v2:__lru__';
+const EXPLORER_CACHE_MAX_PROJECTS = 8;
+const EXPLORER_CACHE_MAX_ITEMS_PER_COL = 400;
+const EXPLORER_CACHE_MAX_FOLDERS = 500;
+
+// Module-level deduplication for concurrent `scan_project_files` calls across tabs/remounts.
+const inFlightProjectScans = new Map<string, Promise<ScanReport>>();
+const lastProjectScanAt = new Map<string, number>();
+const SCAN_COOLDOWN_MS = 5000;
+
+function runDeduplicatedScan(project: string): Promise<ScanReport> | null {
+  const key = project.toLowerCase();
+  const existing = inFlightProjectScans.get(key);
+  if (existing) return existing;
+  const last = lastProjectScanAt.get(key) ?? 0;
+  if (Date.now() - last < SCAN_COOLDOWN_MS) return null;
+  const promise = bridge.explorer
+    .scan(project)
+    .then((report) => {
+      lastProjectScanAt.set(key, Date.now());
+      return report;
+    })
+    .finally(() => {
+      if (inFlightProjectScans.get(key) === promise) {
+        inFlightProjectScans.delete(key);
+      }
+    });
+  inFlightProjectScans.set(key, promise);
+  return promise;
+}
+
+function compactCacheEntry(entry: ExplorerMemoryCacheEntry): ExplorerMemoryCacheEntry {
+  const activeChain = entry.chain.length > 0 ? entry.chain.slice(0, 8) : [''];
+  const keepCols = new Set<string>(['', ...activeChain]);
+  const colItems: Record<string, ExplorerItem[]> = {};
+  for (const rel of keepCols) {
+    const rows = entry.colItems[rel];
+    if (Array.isArray(rows)) {
+      colItems[rel] = rows.slice(0, EXPLORER_CACHE_MAX_ITEMS_PER_COL);
+    }
+  }
+  const overview: ExplorerOverview = {
+    ...entry.overview,
+    folders: entry.overview.folders.slice(0, EXPLORER_CACHE_MAX_FOLDERS),
+  };
+  return { overview, chain: activeChain, colItems };
+}
+
+function touchCacheLru(project: string): void {
+  try {
+    const raw = window.localStorage.getItem(EXPLORER_CACHE_INDEX_KEY);
+    const list: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+    const next = [project, ...list.filter((p) => p !== project)];
+    while (next.length > EXPLORER_CACHE_MAX_PROJECTS) {
+      const evicted = next.pop();
+      if (evicted) window.localStorage.removeItem(EXPLORER_CACHE_PREFIX + evicted);
+    }
+    window.localStorage.setItem(EXPLORER_CACHE_INDEX_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function readExplorerCache(project: string): ExplorerMemoryCacheEntry | null {
+  const mem = explorerMemoryCache.get(project);
+  if (mem) return mem;
+  try {
+    const raw = window.localStorage.getItem(EXPLORER_CACHE_PREFIX + project);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ExplorerMemoryCacheEntry;
+    if (parsed && parsed.overview && Array.isArray(parsed.chain) && parsed.colItems) {
+      explorerMemoryCache.set(project, parsed);
+      return parsed;
+    }
+  } catch {
+    // ignore storage failures
+  }
+  return null;
+}
+
+function writeExplorerCache(project: string, entry: ExplorerMemoryCacheEntry): void {
+  explorerMemoryCache.set(project, entry);
+  try {
+    const compact = compactCacheEntry(entry);
+    window.localStorage.setItem(EXPLORER_CACHE_PREFIX + project, JSON.stringify(compact));
+    touchCacheLru(project);
+  } catch {
+    // quota full — evict oldest cached project and retry once
+    try {
+      const raw = window.localStorage.getItem(EXPLORER_CACHE_INDEX_KEY);
+      const list: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+      const oldest = list.pop();
+      if (oldest && oldest !== project) {
+        window.localStorage.removeItem(EXPLORER_CACHE_PREFIX + oldest);
+        window.localStorage.setItem(EXPLORER_CACHE_INDEX_KEY, JSON.stringify(list));
+        const compact = compactCacheEntry(entry);
+        window.localStorage.setItem(EXPLORER_CACHE_PREFIX + project, JSON.stringify(compact));
+        touchCacheLru(project);
+      }
+    } catch {
+      // in-memory cache still works
+    }
+  }
+}
+
 function isFolderItem(item: ExplorerItem): boolean {
   return item.isDir || item.kind === 'folder';
 }
@@ -140,7 +254,8 @@ function defaultSortFor(collection: string): { col: string; desc: boolean } {
   return { col: 'name', desc: false };
 }
 
-export function StrataExplorer({ project }: { project: string }) {
+export function StrataExplorer({ project, initialRel }: { project: string; initialRel?: string }) {
+  const normalizedInitialRel = useMemo(() => normalizeRel(initialRel ?? ''), [initialRel]);
   const lang = useAppStore((s) => s.lang);
   const pushToast = useAppStore((s) => s.pushToast);
   const setModal = useAppStore((s) => s.setModal);
@@ -447,25 +562,41 @@ export function StrataExplorer({ project }: { project: string }) {
     aliveRef.current = true;
     let disposed = false;
     let timer: number | undefined;
+    let scanTimer: number | undefined;
     let unsubFiles: (() => void) | null = null;
     let unsubProgress: (() => void) | null = null;
 
-    readyRef.current = false;
-    loadedColsRef.current = new Set();
-    setLoading(true);
+    const cached = readExplorerCache(project);
+    const preferredChain = normalizedInitialRel
+      ? relToChain(normalizedInitialRel)
+      : cached?.chain?.length
+        ? cached.chain
+        : [''];
+    const cacheHasPreferred =
+      Boolean(cached) && preferredChain.every((rel) => Boolean(cached?.colItems[rel]));
+    readyRef.current = Boolean(cached);
+    loadedColsRef.current = new Set(cached ? Object.keys(cached.colItems) : []);
+    setLoading(!cacheHasPreferred);
     setFatalError(null);
-    setOverview(null);
-    setColItems({});
+    setOverview(cached?.overview ?? null);
+    setColItems(cached?.colItems ?? {});
     setColLoading({});
     setCollectionItems([]);
     setProjectItems([]);
     setCollection('files');
     setScope('folder');
-    setChain(['']);
+    setChain(preferredChain);
+    if (cached?.overview?.viewState) {
+      const cvs = cached.overview.viewState;
+      if (cvs.mode === 'columns' || cvs.mode === 'icons' || cvs.mode === 'list') setViewMode(cvs.mode);
+      if (cvs.sortCol) setSortCol(cvs.sortCol);
+      setSortDesc(Boolean(cvs.sortDesc));
+    }
     setNavHistory([]);
     setSelected(null);
     setChecked({});
     setPreviewOpen(false);
+    setPreviewWindowState('normal');
     setPreviewItem(null);
     setPreviewDetails(null);
     setPreviewError(null);
@@ -488,38 +619,46 @@ export function StrataExplorer({ project }: { project: string }) {
 
     const init = async () => {
       try {
-        unsubFiles = await bridge.onFilesChanged((payload) => {
-          if (disposed || payload.project !== project) return;
-          if (payload.kind === 'scan') {
-            setScanning(false);
-          }
-          if (payload.error) {
-            const l = useAppStore.getState().lang;
-            pushToast('warning', `${pick(l, 'تغيّر مجلد المشروع', 'Project folder changed')}: ${payload.error}`);
-          }
-          scheduleRefresh();
-        });
-        unsubProgress = await bridge.onScanProgress((payload) => {
-          if (disposed || payload.project !== project) return;
-          setScanning(true);
-          setScanProgress(payload.scanned);
-        });
+        // Subscribe to events AND fetch overview + root column in parallel for sub-second cold start.
+        const rootPreload = !cached ? loadColumn('') : null;
+        if (rootPreload) loadedColsRef.current.add('');
+
+        const [unsubF, unsubP, ov] = await Promise.all([
+          bridge.onFilesChanged((payload) => {
+            if (disposed || payload.project !== project) return;
+            if (payload.kind === 'scan') {
+              setScanning(false);
+            }
+            if (payload.error) {
+              const l = useAppStore.getState().lang;
+              pushToast('warning', `${pick(l, 'تغيّر مجلد المشروع', 'Project folder changed')}: ${payload.error}`);
+            }
+            scheduleRefresh();
+          }),
+          bridge.onScanProgress((payload) => {
+            if (disposed || payload.project !== project) return;
+            setScanning(true);
+            setScanProgress(payload.scanned);
+          }),
+          bridge.explorer.overview(project),
+        ]);
+        unsubFiles = unsubF;
+        unsubProgress = unsubP;
         if (disposed) {
           unsubFiles?.();
           unsubProgress?.();
           return;
         }
-
-        const ov = await bridge.explorer.overview(project);
-        if (disposed) return;
         setOverview(ov);
 
         const vs = ov.viewState;
-        let initialChain: string[] = [''];
+        let initialChain: string[] = normalizedInitialRel ? relToChain(normalizedInitialRel) : [''];
         if (vs) {
           if (vs.mode === 'columns' || vs.mode === 'icons' || vs.mode === 'list') setViewMode(vs.mode);
-          const rel = normalizeRel(vs.currentRel);
-          initialChain = rel ? relToChain(rel) : [''];
+          if (!normalizedInitialRel) {
+            const rel = normalizeRel(vs.currentRel);
+            initialChain = rel ? relToChain(rel) : [''];
+          }
           setChain(initialChain);
           if (vs.sortCol) setSortCol(vs.sortCol);
           setSortDesc(Boolean(vs.sortDesc));
@@ -529,10 +668,14 @@ export function StrataExplorer({ project }: { project: string }) {
             .filter((t) => t && t !== 'الكل' && t.toLowerCase() !== 'all');
           if (tags.length > 0) setActiveTags(tags);
           if (isTypeFilterValue(vs.folderFilter)) setTypeFilter(vs.folderFilter);
+        } else if (normalizedInitialRel) {
+          setChain(initialChain);
         }
 
         const jobs: Array<Promise<unknown>> = [];
+        if (rootPreload) jobs.push(rootPreload);
         for (const rel of initialChain) {
+          if (rel === '' && rootPreload) continue;
           loadedColsRef.current.add(rel);
           jobs.push(loadColumn(rel));
         }
@@ -541,39 +684,53 @@ export function StrataExplorer({ project }: { project: string }) {
 
         readyRef.current = true;
         setLoading(false);
+        setColItems((latest) => {
+          writeExplorerCache(project, {
+            overview: ov,
+            chain: initialChain,
+            colItems: latest,
+          });
+          return latest;
+        });
 
-        // Start the watcher + parallel differential scan (emits progress + changed events).
+        // Start the watcher + deferred, deduplicated background differential scan
+        // so initial paint and user interaction stay 100% unblocked.
         void bridge.explorer.startWatch(project).catch(() => undefined);
-        void (async () => {
+        scanTimer = window.setTimeout(() => {
+          scanTimer = undefined;
+          if (disposed) return;
+          const scanPromise = runDeduplicatedScan(project);
+          if (!scanPromise) return;
           setScanning(true);
           setScanProgress(0);
-          try {
-            const report = await bridge.explorer.scan(project);
-            if (disposed) return;
-            setScanning(false);
-            setScanProgress(report.scanned);
-            if (!report.firstScan && report.added + report.modified + report.removed > 0) {
-              const l = useAppStore.getState().lang;
-              useAppStore.getState().pushToast(
-                'info',
-                pick(
-                  l,
-                  `اكتملت الفهرسة: ${report.added} جديد، ${report.modified} معدّل، ${report.removed} محذوف`,
-                  `Index updated: ${report.added} new, ${report.modified} modified, ${report.removed} removed`,
-                ),
-              );
-            }
-            if (!disposed) void refreshRef.current();
-          } catch (e) {
-            if (disposed) return;
-            setScanning(false);
-            const msg = errorText(e);
-            if (!isDesktopOnlyError(msg)) {
-              const l = useAppStore.getState().lang;
-              useAppStore.getState().pushToast('error', `${pick(l, 'تعذّرت فهرسة المشروع', 'Project scan failed')}: ${msg}`);
-            }
-          }
-        })();
+          void scanPromise
+            .then((report) => {
+              if (disposed) return;
+              setScanning(false);
+              setScanProgress(report.scanned);
+              if (!report.firstScan && report.added + report.modified + report.removed > 0) {
+                const l = useAppStore.getState().lang;
+                useAppStore.getState().pushToast(
+                  'info',
+                  pick(
+                    l,
+                    `اكتملت الفهرسة: ${report.added} جديد، ${report.modified} معدّل، ${report.removed} محذوف`,
+                    `Index updated: ${report.added} new, ${report.modified} modified, ${report.removed} removed`,
+                  ),
+                );
+              }
+              if (!disposed) void refreshRef.current();
+            })
+            .catch((e) => {
+              if (disposed) return;
+              setScanning(false);
+              const msg = errorText(e);
+              if (!isDesktopOnlyError(msg)) {
+                const l = useAppStore.getState().lang;
+                useAppStore.getState().pushToast('error', `${pick(l, 'تعذّرت فهرسة المشروع', 'Project scan failed')}: ${msg}`);
+              }
+            });
+        }, 150);
       } catch (e) {
         if (disposed) return;
         setFatalError(errorText(e));
@@ -588,11 +745,29 @@ export function StrataExplorer({ project }: { project: string }) {
       aliveRef.current = false;
       readyRef.current = false;
       if (timer !== undefined) window.clearTimeout(timer);
+      if (scanTimer !== undefined) window.clearTimeout(scanTimer);
       unsubFiles?.();
       unsubProgress?.();
       void bridge.explorer.stopWatch(project).catch(() => undefined);
     };
-  }, [project, reloadKey, loadColumn, pushToast]);
+  }, [project, normalizedInitialRel, reloadKey, loadColumn, pushToast]);
+
+  // Keep the persistent localStorage cache fresh as the user navigates or refreshes.
+  useEffect(() => {
+    if (!readyRef.current || !overview || loading || fatalError) return;
+    const t = window.setTimeout(() => {
+      writeExplorerCache(project, { overview, chain, colItems });
+    }, 800);
+    return () => window.clearTimeout(t);
+  }, [project, overview, chain, colItems, loading, fatalError]);
+
+  // Safety guard: never allow previewWindowState to stay stuck after floating preview closes.
+  useEffect(() => {
+    if (!previewOpen) {
+      if (previewWindowState !== 'normal') setPreviewWindowState('normal');
+      if (previewItem !== null) setPreviewItem(null);
+    }
+  }, [previewOpen, previewWindowState, previewItem]);
 
   // Load newly navigated Miller columns as the chain grows.
   useEffect(() => {
@@ -1759,6 +1934,15 @@ export function StrataExplorer({ project }: { project: string }) {
         icon: folder ? 'folder_open' : 'open_in_new',
         onClick: () => activateItem(item),
       },
+      ...(folder
+        ? [
+            {
+              label: pick(lang, 'فتح في تاب جديدة', 'Open in new tab'),
+              icon: 'open_in_new',
+              onClick: () => useTabsStore.getState().openProjectFolderTab(project, item.rel, item.name),
+            },
+          ]
+        : []),
       { label: pick(lang, 'معاينة', 'Preview'), icon: 'visibility', onClick: preview },
     ];
     if (!folder) {
@@ -2265,17 +2449,23 @@ export function StrataExplorer({ project }: { project: string }) {
     return () => window.removeEventListener('keydown', listener, true);
   }, []);
 
-  // Keep the keyboard-selected row visible across virtualized views.
+  // Keep the keyboard-selected row visible across non-Miller virtualized views.
+  // In Miller Columns, each column handles vertical scrollToIndex independently
+  // so horizontal scroll never jumps back to an ancestor folder.
   useEffect(() => {
-    if (!selectedKey) return;
+    if (!selectedKey || isMiller) return;
     const t = window.setTimeout(() => {
       const root = mainAreaRef.current;
       if (!root) return;
-      const el = root.querySelector<HTMLElement>('[data-explorer-row][data-selected="true"]');
-      el?.scrollIntoView({ block: 'nearest' });
+      const escaped =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(selectedKey)
+          : selectedKey.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      const el = root.querySelector<HTMLElement>(`[data-explorer-row="${escaped}"]`);
+      el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }, 30);
     return () => window.clearTimeout(t);
-  }, [selectedKey]);
+  }, [selectedKey, isMiller]);
 
   // -------------------------------------------------------------------------
   // Render helpers
@@ -2762,7 +2952,33 @@ export function StrataExplorer({ project }: { project: string }) {
 
         {/* Content: active view + docked preview */}
         <div className="flex-1 min-h-0 min-w-0 flex bg-surface">
-          <div ref={mainAreaRef} className="flex-1 min-h-0 min-w-0 flex flex-col">
+          <div
+            ref={mainAreaRef}
+            className="flex-1 min-h-0 min-w-0 flex flex-col"
+            onMouseDown={(e) => {
+              if (e.button === 1 && (e.target as HTMLElement | null)?.closest('[data-explorer-row]')) {
+                e.preventDefault();
+              }
+            }}
+            onAuxClick={(e) => {
+              if (e.button !== 1) return;
+              const rowEl = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-explorer-row]');
+              const rowKey = rowEl?.dataset.explorerRow;
+              if (!rowKey) return;
+              const pool: ExplorerItem[] = [
+                ...activeItems,
+                ...Object.values(colItems).flat(),
+                ...collectionItems,
+                ...projectItems,
+              ];
+              const found = pool.find((it) => itemKey(it) === rowKey);
+              if (found && isFolderItem(found)) {
+                e.preventDefault();
+                e.stopPropagation();
+                useTabsStore.getState().openProjectFolderTab(project, found.rel, found.name);
+              }
+            }}
+          >
             {isMiller ? (
               <MillerColumns
                 lang={lang}

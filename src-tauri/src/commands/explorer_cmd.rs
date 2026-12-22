@@ -16,9 +16,57 @@ use rasd_core::resource_policy::compute_resource_policy;
 use rasd_core::tags::{self, FolderSpecialtiesMatrix, TagStat};
 use rusqlite::Connection;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::MutexGuard;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use tauri::{AppHandle, Emitter, Manager, State};
+
+struct InFlightScan {
+    result: Mutex<Option<Result<ScanReport, String>>>,
+    cvar: Condvar,
+}
+
+static IN_FLIGHT_SCANS: OnceLock<Mutex<HashMap<String, Arc<InFlightScan>>>> = OnceLock::new();
+
+fn in_flight_scans() -> &'static Mutex<HashMap<String, Arc<InFlightScan>>> {
+    IN_FLIGHT_SCANS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct InFlightScanGuard {
+    key: String,
+    slot: Arc<InFlightScan>,
+    completed: bool,
+}
+
+impl InFlightScanGuard {
+    fn finish(mut self, res: Result<ScanReport, String>) -> Result<ScanReport, String> {
+        if let Ok(mut map) = in_flight_scans().lock() {
+            map.remove(&self.key);
+        }
+        if let Ok(mut guard) = self.slot.result.lock() {
+            *guard = Some(res.clone());
+        }
+        self.slot.cvar.notify_all();
+        self.completed = true;
+        res
+    }
+}
+
+impl Drop for InFlightScanGuard {
+    fn drop(&mut self) {
+        if !self.completed {
+            if let Ok(mut map) = in_flight_scans().lock() {
+                map.remove(&self.key);
+            }
+            if let Ok(mut guard) = self.slot.result.lock() {
+                if guard.is_none() {
+                    *guard = Some(Err("scan cancelled".to_string()));
+                }
+            }
+            self.slot.cvar.notify_all();
+        }
+    }
+}
 
 fn lock_db<'a>(state: &'a State<'_, AppState>) -> Result<MutexGuard<'a, Connection>, String> {
     state.db.lock().map_err(|_| "database lock poisoned".to_string())
@@ -57,9 +105,50 @@ struct ScanProgressPayload {
 pub async fn scan_project_files(app: AppHandle, project: String) -> Result<ScanReport, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let _scan_busy = crate::state::BusyGuard::enter(&state.active_scans);
         let log_root = state.log_root();
         let scope = file_ops::project_scope(&project, &log_root).map_err(err_str)?;
+        let scan_key = scope.project.to_lowercase();
+
+        // Deduplicate concurrent scans for the same project (e.g. multiple tabs at startup).
+        let (existing_waiter, own_slot) = {
+            let mut map = in_flight_scans()
+                .lock()
+                .map_err(|_| "scan registry poisoned".to_string())?;
+            if let Some(slot) = map.get(&scan_key) {
+                (Some(Arc::clone(slot)), None)
+            } else {
+                let slot = Arc::new(InFlightScan {
+                    result: Mutex::new(None),
+                    cvar: Condvar::new(),
+                });
+                map.insert(scan_key.clone(), Arc::clone(&slot));
+                (None, Some(slot))
+            }
+        };
+
+        if let Some(waiter) = existing_waiter {
+            let mut guard = waiter
+                .result
+                .lock()
+                .map_err(|_| "scan waiter poisoned".to_string())?;
+            while guard.is_none() {
+                guard = waiter
+                    .cvar
+                    .wait(guard)
+                    .map_err(|_| "scan waiter poisoned".to_string())?;
+            }
+            return guard
+                .clone()
+                .unwrap_or_else(|| Err("scan result missing".to_string()));
+        }
+
+        let guard = InFlightScanGuard {
+            key: scan_key,
+            slot: own_slot.expect("own_slot present when no existing waiter"),
+            completed: false,
+        };
+
+        let _scan_busy = crate::state::BusyGuard::enter(&state.active_scans);
         let policy = compute_resource_policy();
         let progress_handle = app.clone();
         let progress_project = scope.project.clone();
@@ -74,25 +163,31 @@ pub async fn scan_project_files(app: AppHandle, project: String) -> Result<ScanR
                 },
             );
         };
-        let conn = state
-            .db
-            .lock()
-            .map_err(|_| "database lock poisoned".to_string())?;
-        let report = indexer::scan_project(&conn, &scope.project, &scope.root, &policy, Some(&on_progress))
-            .map_err(err_str)?;
-        drop(conn);
-        let _ = app.emit(
-            "rasd://project-files-changed",
-            FilesChangedPayload {
-                project: scope.project.clone(),
-                kind: "scan",
-                report: Some(report.clone()),
-                paths: Vec::new(),
-                at: file_ops::now_secs_stamp(),
-                error: None,
-            },
-        );
-        Ok(report)
+        let outcome: Result<ScanReport, String> = (|| {
+            let walked =
+                indexer::walk_project_files(&scope.project, &scope.root, &policy, Some(&on_progress))
+                    .map_err(err_str)?;
+            let report = {
+                let conn = state
+                    .db
+                    .lock()
+                    .map_err(|_| "database lock poisoned".to_string())?;
+                indexer::apply_walked_project(&conn, walked).map_err(err_str)?
+            };
+            let _ = app.emit(
+                "rasd://project-files-changed",
+                FilesChangedPayload {
+                    project: scope.project.clone(),
+                    kind: "scan",
+                    report: Some(report.clone()),
+                    paths: Vec::new(),
+                    at: file_ops::now_secs_stamp(),
+                    error: None,
+                },
+            );
+            Ok(report)
+        })();
+        guard.finish(outcome)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -133,26 +228,14 @@ pub async fn start_project_watch(app: AppHandle, project: String) -> Result<(), 
                 return;
             }
         };
-        let scan_result = {
-            let conn = match state.db.lock() {
-                Ok(c) => c,
-                Err(_) => {
-                    let _ = callback_app.emit(
-                        "rasd://project-files-changed",
-                        FilesChangedPayload {
-                            project: callback_project.clone(),
-                            kind: "watch",
-                            report: None,
-                            paths: batch.paths,
-                            at: batch.at,
-                            error: Some("database lock poisoned".into()),
-                        },
-                    );
-                    return;
-                }
-            };
-            indexer::scan_project(&conn, &callback_project, &root_now, &callback_policy, None)
-        };
+        let scan_result = indexer::walk_project_files(&callback_project, &root_now, &callback_policy, None)
+            .and_then(|walked| {
+                let conn = state
+                    .db
+                    .lock()
+                    .map_err(|_| rasd_core::CoreError::Other("database lock poisoned".into()))?;
+                indexer::apply_walked_project(&conn, walked)
+            });
         match scan_result {
             Ok(report) => {
                 let _ = callback_app.emit(

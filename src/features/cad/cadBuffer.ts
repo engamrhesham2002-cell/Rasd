@@ -2,20 +2,21 @@
 // `rasd-core::cad::viewport_buffer` and returned from `cad_viewport_buffer`.
 //
 // Layout:
-//   "RASD" | u32 version=1 | f64 origin_x | f64 origin_y
+//   "RASD" | u32 version=2 | f64 origin_x | f64 origin_y
 //   | u32 polyline_count | u32 shape_count | u32 point_count | u32 text_count
 //   polylines: [u32 flags (bit0 closed, bit1 filled) | u32 0x00RRGGBB | u32 npts
 //               | npts * (f32 x, f32 y)]
 //   shapes:    [u32 color | f32 cx | f32 cy | f32 r | f32 start_rad | f32 sweep_rad]
 //   points:    [u32 color | f32 x | f32 y]
 //   texts:     [u32 color | f32 x | f32 y | f32 height | f32 rotation_rad
+//               | u32 align (bits 0..8 hAlign, bits 8..16 vAlign)
 //               | u32 byte_len | UTF-8 bytes]
 //
 // Coordinates are relative to the viewport center (`origin_x`, `origin_y`) and
 // are shifted back to world coordinates while decoding.
 
 export const CAD_FRAME_MAGIC = 'RASD';
-export const CAD_FRAME_VERSION = 1;
+export const CAD_FRAME_VERSION = 2;
 export const CAD_FRAME_HEADER_BYTES = 40;
 
 export type CadBufferInput = ArrayBuffer | Uint8Array | number[];
@@ -56,6 +57,10 @@ export interface CadTextPrim {
   height: number;
   /** radians, counter-clockwise in world coordinates */
   rotation: number;
+  /** 0 = Left, 1 = Center, 2 = Right */
+  hAlign: number;
+  /** 0 = Baseline, 1 = Bottom, 2 = Middle, 3 = Top */
+  vAlign: number;
   text: string;
 }
 
@@ -202,12 +207,12 @@ export function decodeCadFrame(input: CadBufferInput): CadFrame {
   }
 
   const texts: CadTextPrim[] = [];
-  if (textCount > Math.floor((bytes.byteLength - offset) / 24)) {
+  if (textCount > Math.floor((bytes.byteLength - offset) / 28)) {
     throw new Error('CAD viewport frame has an invalid text count.');
   }
   const decoder = new TextDecoder('utf-8', { fatal: false });
   for (let i = 0; i < textCount; i += 1) {
-    ensure(24, 'text header');
+    ensure(28, 'text header');
     const color = view.getUint32(offset, true);
     offset += 4;
     const x = view.getFloat32(offset, true) + originX;
@@ -218,6 +223,10 @@ export function decodeCadFrame(input: CadBufferInput): CadFrame {
     offset += 4;
     const rotation = view.getFloat32(offset, true);
     offset += 4;
+    const align = view.getUint32(offset, true);
+    offset += 4;
+    const hAlign = align & 0xff;
+    const vAlign = (align >> 8) & 0xff;
     const byteLen = view.getUint32(offset, true);
     offset += 4;
     if (byteLen > bytes.byteLength - offset) {
@@ -225,7 +234,7 @@ export function decodeCadFrame(input: CadBufferInput): CadFrame {
     }
     const text = decoder.decode(bytes.subarray(offset, offset + byteLen));
     offset += byteLen;
-    texts.push({ color, x, y, height, rotation, text });
+    texts.push({ color, x, y, height, rotation, hAlign, vAlign, text });
   }
 
   return { originX, originY, polylines, shapes, points, texts };

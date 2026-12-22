@@ -33,6 +33,7 @@ rstar = { workspace = true }
 tiny-skia = { workspace = true }
 fontdue = { workspace = true }
 sha1 = { workspace = true }
+rust_xlsxwriter = { workspace = true }
 base64 = { workspace = true }
 image = { workspace = true }
 ureq = { workspace = true }

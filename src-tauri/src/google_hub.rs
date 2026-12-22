@@ -6,13 +6,54 @@ use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 #[cfg(desktop)]
-use tauri::{webview::PageLoadEvent, LogicalPosition, LogicalSize, WebviewBuilder, WebviewUrl};
+use tauri::{
+    webview::{NewWindowResponse, PageLoadEvent},
+    LogicalPosition, LogicalSize, WebviewBuilder, WebviewUrl,
+};
 
-pub const HUB_CALENDAR_URL: &str = "https://calendar.google.com/calendar/u/0/r";
+pub const HUB_CALENDAR_URL: &str = "https://calendar.google.com/calendar/";
 pub const HUB_KEEP_URL: &str = "https://keep.google.com/";
 pub const HUB_CALENDAR_LABEL: &str = "hub-calendar";
 pub const HUB_KEEP_LABEL: &str = "hub-keep";
 pub const HUB_PROFILE_DIRNAME: &str = "google_web_profile";
+/// Modern desktop Chrome User-Agent so Google OAuth (`accounts.google.com`) never
+/// blocks sign-in as an embedded WebView.
+pub const HUB_USER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+
+/// Allows only `https://` and `about:blank` top-level navigations inside the
+/// privileged Google Hub webview (blocks plaintext `http://`, `file://`, `javascript:`, `data:`).
+pub(crate) fn is_allowed_hub_navigation(url: &tauri::Url) -> bool {
+    match url.scheme() {
+        "https" => true,
+        "about" => url.as_str().eq_ignore_ascii_case("about:blank"),
+        _ => false,
+    }
+}
+
+/// Returns true when a popup / `target="_blank"` URL belongs to Google Auth or
+/// Google Workspace and should open in-place inside the same hub webview
+/// (so clicking "Sign in" on `workspace.google.com` or OAuth prompts works seamlessly).
+pub(crate) fn is_google_hub_in_place_url(url: &tauri::Url) -> bool {
+    if url.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let h = host.to_ascii_lowercase();
+    matches!(
+        h.as_str(),
+        "google.com"
+            | "accounts.youtube.com"
+            | "googleapis.com"
+            | "gstatic.com"
+            | "googleusercontent.com"
+    ) || h.ends_with(".google.com")
+        || h.ends_with(".googleapis.com")
+        || h.ends_with(".gstatic.com")
+        || h.ends_with(".googleusercontent.com")
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -159,13 +200,38 @@ fn open_blocking(app: &AppHandle, kind: &str, bounds: HubBounds) -> Result<Googl
         .map_err(|e| format!("تعذر تجهيز مجلد ملف تعريف Google: {e}"))?;
     let url = tauri::Url::parse(hub_url(kind))
         .map_err(|e| format!("رابط Google غير صالح: {e}"))?;
+    let app_for_new_win = app.clone();
+    let app_for_load = app.clone();
     let builder = WebviewBuilder::new(label, WebviewUrl::External(url))
         .data_directory(profile_dir)
-        .on_navigation(|u| matches!(u.scheme(), "https" | "http"))
-        .on_page_load(|webview, payload| {
+        .user_agent(HUB_USER_AGENT)
+        .on_navigation(is_allowed_hub_navigation)
+        .on_new_window(move |target_url, _features| {
+            if is_google_hub_in_place_url(&target_url) {
+                // Keep Google sign-in & Workspace links inside the active hub webview
+                // (e.g. "Sign in" on workspace.google.com uses target="_blank").
+                if let Some(wv) = app_for_new_win.get_webview(label) {
+                    let _ = wv.navigate(target_url);
+                }
+            } else if matches!(target_url.scheme(), "https" | "http") {
+                // Open external third-party links (Zoom, Meet, docs, etc.) in the OS browser.
+                if let Some(st) = app_for_new_win.try_state::<AppState>() {
+                    let _ = st.platform.open_external(target_url.as_str());
+                }
+            }
+            NewWindowResponse::Deny
+        })
+        .on_page_load(move |webview, payload| {
             if payload.event() == PageLoadEvent::Finished {
-                // Ensure keyboard input (Arabic/English) reaches the child webview once loaded.
-                let _ = webview.set_focus();
+                // Only focus when this hub tab is actually visible so background reloads
+                // never steal keyboard focus from the main Rasd UI or open modals.
+                let is_active = app_for_load
+                    .try_state::<AppState>()
+                    .and_then(|s| s.hub_visible_kind.lock().ok().map(|g| g.as_deref() == Some(kind)))
+                    .unwrap_or(false);
+                if is_active {
+                    let _ = webview.set_focus();
+                }
             }
         });
     // Tauri docs: on Windows `add_child` must not run on the main thread.
@@ -420,5 +486,32 @@ mod tests {
         assert_eq!(b.y, 0.0);
         assert_eq!(b.width, 1.0);
         assert_eq!(b.height, 700.0);
+    }
+
+    #[test]
+    fn hub_navigation_and_new_window_security_rules() {
+        let u = |s: &str| tauri::Url::parse(s).unwrap();
+        // Allowed navigations
+        assert!(is_allowed_hub_navigation(&u("https://accounts.google.com/v3/signin")));
+        assert!(is_allowed_hub_navigation(&u("https://calendar.google.com/calendar/")));
+        assert!(is_allowed_hub_navigation(&u("https://keep.google.com/")));
+        assert!(is_allowed_hub_navigation(&u("about:blank")));
+        // Blocked navigations
+        assert!(!is_allowed_hub_navigation(&u("http://calendar.google.com/")));
+        assert!(!is_allowed_hub_navigation(&u("file:///C:/Windows/win.ini")));
+        assert!(!is_allowed_hub_navigation(&u("javascript:alert(1)")));
+        assert!(!is_allowed_hub_navigation(&u("data:text/html,<script>alert(1)</script>")));
+
+        // In-place Google sign-in / Workspace links
+        assert!(is_google_hub_in_place_url(&u("https://accounts.google.com/ServiceLogin")));
+        assert!(is_google_hub_in_place_url(&u("https://calendar.google.com/calendar/u/0/r")));
+        assert!(is_google_hub_in_place_url(&u("https://keep.google.com/")));
+        assert!(is_google_hub_in_place_url(&u("https://workspace.google.com/products/calendar/")));
+        assert!(is_google_hub_in_place_url(&u("https://accounts.youtube.com/accounts/SetSID")));
+        // Spoofed or third-party hosts must NOT open in-place
+        assert!(!is_google_hub_in_place_url(&u("https://evilgoogle.com/")));
+        assert!(!is_google_hub_in_place_url(&u("https://google.com.evil.example/")));
+        assert!(!is_google_hub_in_place_url(&u("http://accounts.google.com/")));
+        assert!(!is_google_hub_in_place_url(&u("https://zoom.us/j/123456")));
     }
 }

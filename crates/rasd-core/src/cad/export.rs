@@ -279,6 +279,8 @@ fn draw_text_png(
     y: f64,
     height_world: f64,
     rotation_deg: f64,
+    h_align: u8,
+    v_align: u8,
     rgb: Rgb,
     text: &str,
     font: &fontdue::Font,
@@ -288,7 +290,6 @@ fn draw_text_png(
         return;
     }
     let (x0, y0) = map.to_px([x, y]);
-    let visual = text_shape::shape_arabic_visual(text);
     let w = pixmap.width() as i32;
     let h = pixmap.height() as i32;
     let data = pixmap.data_mut();
@@ -297,44 +298,81 @@ fn draw_text_png(
         && (360.0 - rotation_deg.rem_euclid(360.0)).abs() > 0.25;
     // Screen Y points down while CAD world Y points up, so CCW CAD rotation is -rad in screen space.
     let (cos_a, sin_a) = (rad.cos(), -rad.sin());
-    let mut pen_x = 0.0f32;
-    for ch in visual {
-        if ch == ' ' {
-            pen_x += px * 0.32;
+    let lines: Vec<&str> = text.split('\n').collect();
+    let n_lines = lines.len().max(1);
+    let cap_h = px * 0.72;
+    let line_h = px * 1.25;
+
+    for (line_idx, line) in lines.iter().enumerate() {
+        let visual = text_shape::shape_arabic_visual(line);
+        if visual.is_empty() {
             continue;
         }
-        let (metrics, bitmap) = font.rasterize(ch, px);
-        let lx0 = pen_x + metrics.xmin as f32;
-        let ly0 = -(metrics.ymin + metrics.height as i32) as f32;
-        for row in 0..metrics.height {
-            for col in 0..metrics.width {
-                let cov = bitmap[row * metrics.width + col];
-                if cov == 0 {
-                    continue;
-                }
-                let lx = lx0 + col as f32;
-                let ly = ly0 + row as f32;
-                let (px_i, py) = if rotated {
-                    (
-                        (x0 + lx * cos_a - ly * sin_a).round() as i32,
-                        (y0 + lx * sin_a + ly * cos_a).round() as i32,
-                    )
-                } else {
-                    ((x0 + lx).round() as i32, (y0 + ly).round() as i32)
-                };
-                if px_i < 0 || px_i >= w || py < 0 || py >= h {
-                    continue;
-                }
-                let a = cov as f32 / 255.0;
-                let idx = (py as usize * w as usize + px_i as usize) * 4;
-                for c in 0..3 {
-                    data[idx + c] =
-                        (rgb[c] as f32 * a + data[idx + c] as f32 * (1.0 - a)).round() as u8;
-                }
-                data[idx + 3] = 255;
+        let line_w: f32 = if h_align == 0 {
+            0.0
+        } else {
+            visual
+                .iter()
+                .map(|&ch| {
+                    if ch == ' ' {
+                        px * 0.32
+                    } else {
+                        font.metrics(ch, px).advance_width
+                    }
+                })
+                .sum()
+        };
+        let x_off = match h_align {
+            1 => -line_w * 0.5,
+            2 => -line_w,
+            _ => 0.0,
+        };
+        let y_off = match v_align {
+            0 => (line_idx as f32 - (n_lines - 1) as f32) * line_h,
+            1 => -px * 0.20 + (line_idx as f32 - (n_lines - 1) as f32) * line_h,
+            2 => cap_h * 0.5 + (line_idx as f32 - (n_lines - 1) as f32 * 0.5) * line_h,
+            3 => cap_h + (line_idx as f32) * line_h,
+            _ => (line_idx as f32 - (n_lines - 1) as f32) * line_h,
+        };
+        let mut pen_x = x_off;
+        for ch in visual {
+            if ch == ' ' {
+                pen_x += px * 0.32;
+                continue;
             }
+            let (metrics, bitmap) = font.rasterize(ch, px);
+            let lx0 = pen_x + metrics.xmin as f32;
+            let ly0 = y_off - (metrics.ymin + metrics.height as i32) as f32;
+            for row in 0..metrics.height {
+                for col in 0..metrics.width {
+                    let cov = bitmap[row * metrics.width + col];
+                    if cov == 0 {
+                        continue;
+                    }
+                    let lx = lx0 + col as f32;
+                    let ly = ly0 + row as f32;
+                    let (px_i, py) = if rotated {
+                        (
+                            (x0 + lx * cos_a - ly * sin_a).round() as i32,
+                            (y0 + lx * sin_a + ly * cos_a).round() as i32,
+                        )
+                    } else {
+                        ((x0 + lx).round() as i32, (y0 + ly).round() as i32)
+                    };
+                    if px_i < 0 || px_i >= w || py < 0 || py >= h {
+                        continue;
+                    }
+                    let a = cov as f32 / 255.0;
+                    let idx = (py as usize * w as usize + px_i as usize) * 4;
+                    for c in 0..3 {
+                        data[idx + c] =
+                            (rgb[c] as f32 * a + data[idx + c] as f32 * (1.0 - a)).round() as u8;
+                    }
+                    data[idx + 3] = 255;
+                }
+            }
+            pen_x += metrics.advance_width;
         }
-        pen_x += metrics.advance_width;
     }
 }
 
@@ -363,6 +401,64 @@ pub fn render_png_bytes(
     let stroke_w = ((w.max(h) as f32) / 1800.0).clamp(1.0, 3.2);
     let mono = opts.monochrome;
     let font = if opts.show_text { load_render_font() } else { None };
+
+    // Draw visible raster images (company logos, stamps, aerials) beneath vector linework.
+    let space_idx = opts
+        .space
+        .as_deref()
+        .and_then(|s| doc.space_index(s))
+        .unwrap_or(0) as u32;
+    let mask = resolve_layer_mask(doc, opts.visible_layers.as_ref());
+    for img in &doc.geom.images {
+        if img.space != space_idx || !mask.get(img.layer as usize).copied().unwrap_or(false) {
+            continue;
+        }
+        if img.bbox[2] < b[0] || img.bbox[0] > b[2] || img.bbox[3] < b[1] || img.bbox[1] > b[3] {
+            continue;
+        }
+        let Ok(src) = Pixmap::decode_png(&img.png_bytes) else {
+            continue;
+        };
+        let sw = src.width().max(1) as f32;
+        let sh = src.height().max(1) as f32;
+        // Image pixel (0,0) = top-left = origin + v_vec; (sw,0) = origin + u_vec + v_vec; (0,sh) = origin.
+        let tl = map.to_px([img.origin[0] + img.v_vec[0], img.origin[1] + img.v_vec[1]]);
+        let tr = map.to_px([
+            img.origin[0] + img.u_vec[0] + img.v_vec[0],
+            img.origin[1] + img.u_vec[1] + img.v_vec[1],
+        ]);
+        let bl = map.to_px(img.origin);
+        let xform = Transform::from_row(
+            (tr.0 - tl.0) / sw,
+            (tr.1 - tl.1) / sw,
+            (bl.0 - tl.0) / sh,
+            (bl.1 - tl.1) / sh,
+            tl.0,
+            tl.1,
+        );
+        let mut clip_mask = None;
+        if img.clip_pts.len() >= 3 {
+            let mut pb = PathBuilder::new();
+            let p0 = map.to_px(img.clip_pts[0]);
+            pb.move_to(p0.0, p0.1);
+            for &cp in img.clip_pts.iter().skip(1) {
+                let pp = map.to_px(cp);
+                pb.line_to(pp.0, pp.1);
+            }
+            pb.close();
+            if let Some(path) = pb.finish() {
+                if let Some(mut cm) = tiny_skia::Mask::new(w, h) {
+                    cm.fill_path(&path, FillRule::Winding, true, Transform::identity());
+                    clip_mask = Some(cm);
+                }
+            }
+        }
+        let paint = tiny_skia::PixmapPaint {
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..Default::default()
+        };
+        pixmap.draw_pixmap(0, 0, src.as_ref(), &paint, xform, clip_mask.as_ref());
+    }
 
     for e in &scene.entities {
         let rgb = adapt_color(e.color, bg, mono);
@@ -420,9 +516,23 @@ pub fn render_png_bytes(
                 height,
                 rotation_deg,
                 text,
+                h_align,
+                v_align,
             } => {
                 if let Some(f) = font {
-                    draw_text_png(&mut pixmap, &map, *x, *y, *height, *rotation_deg, rgb, text, f);
+                    draw_text_png(
+                        &mut pixmap,
+                        &map,
+                        *x,
+                        *y,
+                        *height,
+                        *rotation_deg,
+                        *h_align,
+                        *v_align,
+                        rgb,
+                        text,
+                        f,
+                    );
                 }
             }
         }
@@ -521,6 +631,7 @@ pub(crate) mod test_support {
                     filled: false,
                 },
                 bbox: [0.0, 0.0, 100.0, 60.0],
+                block_inst: crate::cad::model::NO_BLOCK_INST,
             },
             CadEntity {
                 space: 0,
@@ -532,6 +643,7 @@ pub(crate) mod test_support {
                     r: 15.0,
                 },
                 bbox: [35.0, 15.0, 65.0, 45.0],
+                block_inst: crate::cad::model::NO_BLOCK_INST,
             },
             CadEntity {
                 space: 0,
@@ -543,8 +655,11 @@ pub(crate) mod test_support {
                     height: 6.0,
                     rotation_deg: 0.0,
                     text: "غرفة 101".into(),
+                    h_align: 0,
+                    v_align: 0,
                 },
                 bbox: [10.0, 40.0, 50.0, 46.0],
+                block_inst: crate::cad::model::NO_BLOCK_INST,
             },
         ];
         let geom = CadGeomData {
@@ -585,6 +700,9 @@ pub(crate) mod test_support {
             lod_items: vec![],
             block_instance_count: 0,
             block_defs_used: 0,
+            block_defs: vec![],
+            block_instances: vec![],
+            images: vec![],
         };
         let _ = std::any::type_name::<_CadEntity>();
         CadDocument::new(PathBuf::from("C:/tmp/plan.dxf"), geom, None, None, false)
@@ -715,5 +833,67 @@ mod tests {
 
         // Near-black color adapts to white on dark background.
         assert_eq!(adapt_color([0, 0, 0], ExportBg::Dark, false), [238, 241, 248]);
+    }
+
+    #[test]
+    #[ignore]
+    fn render_verify_dxf_crops() {
+        let dxf_path = std::env::var("RASD_VERIFY_DXF").expect("RASD_VERIFY_DXF");
+        let out_dir = PathBuf::from(std::env::var("RASD_VERIFY_OUT").expect("RASD_VERIFY_OUT"));
+        std::fs::create_dir_all(&out_dir).unwrap();
+        let bytes = std::fs::read(&dxf_path).unwrap();
+        let geom = crate::cad::parser::parse_dxf_bytes(&bytes, "verify.dxf", "dxf", "verify-sha").unwrap();
+        let doc = CadDocument::new(PathBuf::from(&dxf_path), geom, None, None, false);
+        eprintln!("Spaces ({}): {:?}", doc.geom.spaces.len(), doc.geom.spaces.iter().map(|s| &s.name).collect::<Vec<_>>());
+
+        // 1. Model overview
+        let (png1, _, _) = render_png_bytes(&doc, &ExportOptions {
+            space: Some("Model".into()),
+            background: "dark".into(),
+            show_text: true,
+            ..ExportOptions::default()
+        }, 1600).unwrap();
+        std::fs::write(out_dir.join("verify_model_overview.png"), png1).unwrap();
+
+        // 2. Model valve callout crop around first "10.6" text
+        if let Some((vx, vy)) = doc.geom.entities.iter().find_map(|e| {
+            if e.space != 0 { return None; }
+            match &e.kind {
+                GeomKind::Text { x, y, text, .. } if text == "10.6" => Some((*x, *y)),
+                _ => None,
+            }
+        }) {
+            let (png2, _, _) = render_png_bytes(&doc, &ExportOptions {
+                space: Some("Model".into()),
+                background: "dark".into(),
+                show_text: true,
+                extents: Some(crate::cad::model::WorldBounds {
+                    min_x: vx - 12.0,
+                    min_y: vy - 9.0,
+                    max_x: vx + 8.0,
+                    max_y: vy + 11.0,
+                }),
+                ..ExportOptions::default()
+            }, 900).unwrap();
+            std::fs::write(out_dir.join("verify_model_valve.png"), png2).unwrap();
+        }
+
+        // 3. First Paper Space layout title block + Legend table crop
+        if let Some(ps) = doc.geom.spaces.iter().find(|s| s.paper && s.entity_count > 10) {
+            eprintln!("Rendering paper space: {} (entities={})", ps.name, ps.entity_count);
+            let (png3, _, _) = render_png_bytes(&doc, &ExportOptions {
+                space: Some(ps.name.clone()),
+                background: "dark".into(),
+                show_text: true,
+                extents: Some(crate::cad::model::WorldBounds {
+                    min_x: 935.0,
+                    min_y: 245.0,
+                    max_x: 1165.0,
+                    max_y: 625.0,
+                }),
+                ..ExportOptions::default()
+            }, 1400).unwrap();
+            std::fs::write(out_dir.join("verify_layout_legend_title.png"), png3).unwrap();
+        }
     }
 }

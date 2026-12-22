@@ -243,7 +243,7 @@ export function CadLayoutsSwitcher({
         <div
           role="listbox"
           aria-label={pick(lang, 'قائمة المساحات والليأوتس', 'Spaces and layouts list')}
-          className="absolute top-full mt-1.5 end-0 z-50 w-[340px] max-w-[calc(100vw-2rem)] rounded-md bg-surface-container border border-secondary/60 shadow-2xl overflow-hidden flex flex-col animate-surface-enter"
+          className="absolute top-full mt-1.5 start-0 z-50 w-[340px] max-w-[calc(100vw-2rem)] rounded-md bg-surface-container border border-secondary/60 shadow-2xl overflow-hidden flex flex-col animate-surface-enter"
         >
           {/* Search / filter bar */}
           <div className="p-2 bg-surface-container-low border-b border-outline shrink-0">

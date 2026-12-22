@@ -25,10 +25,11 @@ export function TabBar() {
   const closedCount = useTabsStore((s) => s.closed.length);
   const activateTab = useTabsStore((s) => s.activateTab);
   const closeTab = useTabsStore((s) => s.closeTab);
+  const closeOtherTabs = useTabsStore((s) => s.closeOtherTabs);
   const openNewTab = useTabsStore((s) => s.openNewTab);
   const reopenClosed = useTabsStore((s) => s.reopenClosed);
   const reorderTabs = useTabsStore((s) => s.reorderTabs);
-  const togglePin = useTabsStore((s) => s.togglePin);
+  const togglePinTab = useTabsStore((s) => s.togglePinTab);
 
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
@@ -45,15 +46,17 @@ export function TabBar() {
     const tab = tabs.find((t) => t.id === tabId);
     if (!tab) return [];
     const isHome = tab.kind === 'home';
+    const isPinned = Boolean(tab.pinned);
+    const hasOtherCloseable = tabs.some((t) => t.id !== tab.id && !t.pinned && t.kind !== 'home');
     const items: ContextMenuItem[] = [];
     if (!isHome) {
       items.push({
-        label: tab.pinned ? pick(lang, 'إلغاء التثبيت', 'Unpin tab') : pick(lang, 'تثبيت التبويب', 'Pin tab'),
-        icon: tab.pinned ? 'keep_off' : 'keep',
-        onClick: () => togglePin(tab.id),
+        label: isPinned ? pick(lang, 'إلغاء التثبيت', 'Unpin tab') : pick(lang, 'تثبيت التابة', 'Pin tab'),
+        icon: 'push_pin',
+        onClick: () => togglePinTab(activeWs, tab.id),
       });
       items.push({
-        label: pick(lang, 'تكرار التبويب', 'Duplicate tab'),
+        label: pick(lang, 'تكرار', 'Duplicate'),
         icon: 'content_copy',
         onClick: () => {
           activateTab(tab.id);
@@ -63,13 +66,21 @@ export function TabBar() {
       });
     }
     items.push({
-      label: pick(lang, 'إغلاق التبويب', 'Close tab'),
+      label: pick(lang, 'إغلاق', 'Close'),
       icon: 'close',
       danger: true,
-      disabled: isHome,
+      disabled: isHome || isPinned,
       dividerBefore: items.length > 0,
       onClick: () => closeTab(tab.id),
     });
+    if (!isHome) {
+      items.push({
+        label: pick(lang, 'إغلاق الباقي', 'Close others'),
+        icon: 'tab_close',
+        disabled: !hasOtherCloseable,
+        onClick: () => closeOtherTabs(tab.id),
+      });
+    }
     return items;
   };
 
@@ -90,6 +101,7 @@ export function TabBar() {
   const renderPinned = (tab: TabItem) => {
     const active = tab.id === activeTabId;
     const label = tabDisplayTitle(tab, lang);
+    const isHome = tab.kind === 'home';
     return (
       <div
         key={tab.id}
@@ -97,7 +109,7 @@ export function TabBar() {
         aria-selected={active}
         title={label}
         aria-label={label}
-        draggable={tab.kind !== 'home'}
+        draggable={!isHome}
         onDragStart={(e) => handleDragStart(e, tab)}
         onDragOver={(e) => {
           e.preventDefault();
@@ -106,23 +118,25 @@ export function TabBar() {
         onDragLeave={() => setDragOverId((cur) => (cur === tab.id ? null : cur))}
         onDrop={(e) => handleDrop(e, tab)}
         onClick={() => activateTab(tab.id)}
-        onAuxClick={(e) => {
-          if (e.button === 1 && tab.kind !== 'home') {
-            e.preventDefault();
-            closeTab(tab.id);
-          }
-        }}
         onContextMenu={(e) => {
           e.preventDefault();
-          setMenu({ x: e.clientX, y: e.clientY, tabId: tab.id });
+          if (!isHome) setMenu({ x: e.clientX, y: e.clientY, tabId: tab.id });
         }}
-        className={`no-drag inline-flex items-center justify-center w-8 h-7 rounded-sm border shrink-0 cursor-pointer transition-colors duration-state-change ${
+        className={`no-drag inline-flex items-center justify-center gap-1 h-7 rounded-sm border shrink-0 cursor-pointer transition-colors duration-state-change select-none ${
+          isHome ? 'w-8' : 'px-gutter-sm max-w-[150px]'
+        } ${
           active
             ? 'bg-surface-container-high border-outline-variant text-primary'
             : 'bg-surface-container-low border-outline text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
         } ${dragOverId === tab.id ? 'ring-1 ring-secondary' : ''} ${dragId === tab.id ? 'opacity-50' : ''}`}
       >
-        <Icon name={tab.icon || (tab.kind === 'home' ? 'terminal' : 'tab')} className="text-title-md" />
+        <Icon name={tab.icon || (isHome ? 'terminal' : 'tab')} className="text-label-lg shrink-0" />
+        {!isHome ? (
+          <>
+            <span className="font-label text-label-sm whitespace-nowrap truncate">{label}</span>
+            <Icon name="push_pin" className="text-[12px] text-primary shrink-0" />
+          </>
+        ) : null}
       </div>
     );
   };
@@ -130,7 +144,7 @@ export function TabBar() {
   const renderTab = (tab: TabItem) => {
     const active = tab.id === activeTabId;
     const label = tabDisplayTitle(tab, lang);
-    const closeable = !(tab.kind === 'home' && tab.pinned);
+    const closeable = !tab.pinned && tab.kind !== 'home';
     return (
       <div
         key={tab.id}

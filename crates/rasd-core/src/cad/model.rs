@@ -8,6 +8,13 @@ use std::path::PathBuf;
 
 pub type BBox4 = [f64; 4];
 
+/// Sentinel `CadEntity.block_inst` value for entities not belonging to a tracked block instance.
+pub const NO_BLOCK_INST: u32 = u32::MAX;
+
+fn default_no_block_inst() -> u32 {
+    NO_BLOCK_INST
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CadLayer {
     pub name: String,
@@ -50,6 +57,12 @@ pub enum GeomKind {
         height: f64,
         rotation_deg: f64,
         text: String,
+        /// Horizontal alignment: 0 = Left, 1 = Center, 2 = Right.
+        #[serde(default)]
+        h_align: u8,
+        /// Vertical alignment: 0 = Baseline, 1 = Bottom, 2 = Middle, 3 = Top.
+        #[serde(default)]
+        v_align: u8,
     },
 }
 
@@ -59,6 +72,54 @@ pub struct CadEntity {
     pub layer: u32,
     pub color: Rgb,
     pub kind: GeomKind,
+    pub bbox: BBox4,
+    /// Parent top-level `CadBlockInstance` index, or `NO_BLOCK_INST` (`u32::MAX`) for standalone entities.
+    #[serde(default = "default_no_block_inst")]
+    pub block_inst: u32,
+}
+
+/// Reusable AutoCAD block definition captured for QS thumbnails & catalog lookups.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CadBlockDef {
+    pub name: String,
+    /// Normalized block-local geometry (capped for fast thumbnail rendering).
+    pub preview_prims: Vec<CadEntity>,
+    pub local_bbox: Option<BBox4>,
+    pub entity_count: u32,
+}
+
+/// Top-level `INSERT` instance tracked for `Select Similar`, Block QS, and Auto-Legend matching.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CadBlockInstance {
+    pub id: u32,
+    pub block_idx: u32,
+    pub space: u32,
+    pub layer: u32,
+    pub insert_pt: [f64; 2],
+    pub bbox: BBox4,
+    pub scale: [f64; 2],
+    pub rotation_deg: f64,
+    pub attribs: Vec<(String, String)>,
+}
+
+/// Embedded (`OLE2FRAME`) or externally referenced (`IMAGE`/`IMAGEDEF`) raster image.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CadRasterImage {
+    pub space: u32,
+    pub layer: u32,
+    /// Bottom-left corner of the image in world coordinates.
+    pub origin: [f64; 2],
+    /// Full image width vector in world coordinates (bottom-left -> bottom-right).
+    pub u_vec: [f64; 2],
+    /// Full image height vector in world coordinates (bottom-left -> top-left).
+    pub v_vec: [f64; 2],
+    /// Optional clip polygon in world coordinates (empty = unclipped rectangle).
+    #[serde(default)]
+    pub clip_pts: Vec<[f64; 2]>,
+    /// Compact PNG bytes (downscaled to <=1024px longest side).
+    pub png_bytes: Vec<u8>,
+    pub pixel_width: u32,
+    pub pixel_height: u32,
     pub bbox: BBox4,
 }
 
@@ -70,6 +131,14 @@ pub struct ViewportInfo {
     pub model_bbox: BBox4,
     pub frozen_layers: Vec<String>,
     pub status: i32,
+    #[serde(default)]
+    pub twist_deg: f64,
+    #[serde(default)]
+    pub target: [f64; 2],
+    #[serde(default)]
+    pub view_center: [f64; 2],
+    #[serde(default)]
+    pub is_paper_sheet: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -106,6 +175,12 @@ pub struct CadGeomData {
     pub lod_items: Vec<LodItem>,
     pub block_instance_count: u32,
     pub block_defs_used: u32,
+    #[serde(default)]
+    pub block_defs: Vec<CadBlockDef>,
+    #[serde(default)]
+    pub block_instances: Vec<CadBlockInstance>,
+    #[serde(default)]
+    pub images: Vec<CadRasterImage>,
 }
 
 #[derive(Clone, Debug)]
@@ -528,9 +603,59 @@ pub fn entity_bbox(kind: &GeomKind) -> BBox4 {
             bbox_from_points(&pts).unwrap_or([cx - r, cy - r, cx + r, cy + r])
         }
         GeomKind::Point { x, y } => [*x, *y, *x, *y],
-        GeomKind::Text { x, y, height, text, .. } => {
-            let w = (text.chars().count() as f64 * height * 0.62).max(height * 0.5);
-            [*x, *y, *x + w, *y + height.max(1e-6)]
+        GeomKind::Text {
+            x,
+            y,
+            height,
+            rotation_deg,
+            text,
+            h_align,
+            v_align,
+        } => {
+            let h = height.abs().max(1e-6);
+            let mut line_count = 0usize;
+            let mut max_chars = 0usize;
+            for line in text.split('\n') {
+                line_count += 1;
+                max_chars = max_chars.max(line.chars().count());
+            }
+            let line_count = line_count.max(1);
+            let w = (max_chars.max(1) as f64 * h * 0.65).max(h * 0.5);
+            let line_step = h * 1.35;
+            let total_h = h + (line_count - 1) as f64 * line_step;
+            let (lx0, lx1) = match h_align {
+                1 => (-w * 0.5, w * 0.5),
+                2 => (-w, 0.0),
+                _ => (0.0, w),
+            };
+            let (ly0, ly1) = match v_align {
+                0 => (-h * 0.25, total_h),
+                1 => (0.0, total_h),
+                2 => (-total_h * 0.5, total_h * 0.5),
+                3 => (-total_h, 0.0),
+                _ => (0.0, total_h),
+            };
+            let rad = rotation_deg.to_radians();
+            let (sin_r, cos_r) = rad.sin_cos();
+            let corners = [
+                [lx0, ly0],
+                [lx1, ly0],
+                [lx1, ly1],
+                [lx0, ly1],
+            ];
+            let mut min_x = f64::INFINITY;
+            let mut min_y = f64::INFINITY;
+            let mut max_x = f64::NEG_INFINITY;
+            let mut max_y = f64::NEG_INFINITY;
+            for [lx, ly] in corners {
+                let wx = *x + lx * cos_r - ly * sin_r;
+                let wy = *y + lx * sin_r + ly * cos_r;
+                min_x = min_x.min(wx);
+                min_y = min_y.min(wy);
+                max_x = max_x.max(wx);
+                max_y = max_y.max(wy);
+            }
+            [min_x, min_y, max_x, max_y]
         }
     };
     b

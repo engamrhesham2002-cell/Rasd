@@ -5,14 +5,19 @@ use crate::{
     HotkeyHandle, PlatformError, PlatformResult, PlatformServices, PrintOptions, PrinterInfo,
     ShortcutCallback, ShortcutSpec, SystemSnapshot,
 };
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock};
 
-use windows::core::{w, HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, SIZE, WPARAM};
+use windows::core::{w, HRESULT, HSTRING, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{
+    ERROR_CANCELLED, HANDLE, HWND, LPARAM, LRESULT, RPC_E_CHANGED_MODE, SIZE, WPARAM,
+};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, CreateDCW, DeleteDC, DeleteObject, GetDC, GetDeviceCaps,
     GetDIBits, GetObjectW, IntersectClipRect, ReleaseDC, RestoreDC, SaveDC, SelectObject,
@@ -35,7 +40,10 @@ use windows::Win32::Networking::WinHttp::{
 };
 use windows::Win32::Storage::FileSystem::{GetShortPathNameW, FILE_FLAGS_AND_ATTRIBUTES};
 use windows::Win32::Storage::Xps::{EndDoc, EndPage, StartDocW, StartPage, DOCINFOW};
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::SystemInformation::{
@@ -47,17 +55,22 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     LASTINPUTINFO, VK_CAPITAL, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::Shell::{
+    FileOpenDialog, IFileOpenDialog, ILCreateFromPathW, ILFree, IShellItem,
     IShellItemImageFactory, SHChangeNotify, SHCreateItemFromParsingName, SHFileOperationW,
-    SHGetFileInfoW, SHFILEINFOW, SHFILEOPSTRUCTW, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
-    FOF_NOERRORUI, FOF_SILENT, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHGFI_ICON, SHGFI_LARGEICON,
-    SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY, ShellExecuteW,
+    SHGetFileInfoW, SHOpenFolderAndSelectItems, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR,
+    FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
+    FOF_NOERRORUI, FOF_SILENT, SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_FLUSH, SHCNF_IDLIST,
+    SHCNF_PATHW, SHFILEINFOW, SHFILEOPSTRUCTW,
+    SHGFI_ICON, SHGFI_LARGEICON, SIGDN_FILESYSPATH, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY,
+    ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DestroyIcon, DispatchMessageW, DrawIconEx, GetAncestor, GetForegroundWindow,
-    GetIconInfo, GetMessageW, GetWindowThreadProcessId, PostThreadMessageW, SetWindowsHookExW,
-    TranslateMessage, UnhookWindowsHookEx, DI_NORMAL, GA_ROOT, HHOOK, HICON, ICONINFO,
-    KBDLLHOOKSTRUCT, MSG, SW_HIDE, SW_SHOWNORMAL, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT,
-    WM_SYSKEYDOWN, WM_SYSKEYUP,
+    GetIconInfo, GetMessageW, GetSystemMetrics, GetWindowThreadProcessId, LoadImageW,
+    PostThreadMessageW, SendMessageW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
+    DI_NORMAL, GA_ROOT, HHOOK, HICON, ICONINFO, ICON_BIG, ICON_SMALL, IMAGE_ICON, KBDLLHOOKSTRUCT,
+    LR_LOADFROMFILE, MSG, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_HIDE, SW_SHOWNORMAL,
+    WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 pub struct WindowsPlatform {
@@ -518,7 +531,7 @@ fn favicon_ext(bytes: &[u8]) -> Option<&'static str> {
 /// Downloads `<scheme>://<host>/favicon.ico` using WinHTTP. Returns `None` on any failure.
 fn fetch_favicon_winhttp(host: &str, https: bool) -> Option<Vec<u8>> {
     unsafe {
-        let agent = HSTRING::from("RASD/1.0.0 (Windows)");
+        let agent = HSTRING::from("RASD/1.1.0 (Windows)");
         let session = WinHttpOpen(
             PCWSTR(agent.as_ptr()),
             WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
@@ -786,16 +799,42 @@ impl PlatformServices for WindowsPlatform {
     }
 
     fn reveal_in_file_manager(&self, path: &Path) -> PlatformResult<()> {
-        let arg = if path.is_dir() {
-            path.to_path_buf()
-        } else {
-            // `explorer /select,"<path>"` selects the file inside its parent folder.
-            let mut cmd = Command::new("explorer");
-            cmd.arg(format!("/select,{}", path.display()));
-            cmd.spawn()?;
+        let normalized = normalize_win_explorer_path(path);
+        if normalized.is_empty() {
+            return Err(PlatformError::Other("path must not be empty".into()));
+        }
+        // Drive roots (e.g. `F:\`) have no parent folder to select inside; open them directly.
+        if is_drive_root(&normalized) {
+            let wide = HSTRING::from(&normalized);
+            let res = unsafe {
+                ShellExecuteW(
+                    None,
+                    w!("explore"),
+                    PCWSTR(wide.as_ptr()),
+                    None,
+                    None,
+                    SW_SHOWNORMAL,
+                )
+            };
+            if res.0 as isize > 32 {
+                return Ok(());
+            }
+            Command::new("explorer.exe")
+                .raw_arg(format!("\"{}\"", normalized.replace('"', "")))
+                .spawn()?;
             return Ok(());
-        };
-        Command::new("explorer").arg(arg).spawn()?;
+        }
+
+        // Primary: Win32 `SHOpenFolderAndSelectItems` — immune to spaces, commas, Arabic/Unicode,
+        // `™`, and `explorer.exe` command-line quoting quirks (which fall back to Documents).
+        if reveal_via_shell_select(&normalized).is_ok() {
+            return Ok(());
+        }
+
+        // Fallback: `explorer.exe /select,"<normalized>"` using `raw_arg` so quotes sit AFTER
+        // `/select,` (standard `.arg("/select,...")` wraps the whole token in quotes and fails).
+        let raw = build_explorer_select_raw_arg(&normalized);
+        Command::new("explorer.exe").raw_arg(raw).spawn()?;
         Ok(())
     }
 
@@ -1058,21 +1097,29 @@ impl PlatformServices for WindowsPlatform {
             GetOpenFileNameW, OPENFILENAMEW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY,
             OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST,
         };
-        let ext = filter_ext.trim().trim_start_matches('.');
+        let (pattern, def_ext) = build_win32_file_filter_pattern(filter_ext);
         let title_w = HSTRING::from(title);
         let filter_name_w = HSTRING::from(if filter_name.trim().is_empty() {
             "Files"
         } else {
             filter_name
         });
-        let pattern_w = HSTRING::from(format!("*.{}", if ext.is_empty() { "*" } else { ext }));
+        let pattern_w = HSTRING::from(&pattern);
+        let all_files_label = HSTRING::from("All Files (*.*)");
+        let all_files_pattern = HSTRING::from("*.*");
         let mut filter: Vec<u16> = Vec::new();
         filter.extend_from_slice(filter_name_w.as_wide());
         filter.push(0);
         filter.extend_from_slice(pattern_w.as_wide());
         filter.push(0);
+        if pattern != "*.*" {
+            filter.extend_from_slice(all_files_label.as_wide());
+            filter.push(0);
+            filter.extend_from_slice(all_files_pattern.as_wide());
+            filter.push(0);
+        }
         filter.push(0);
-        let ext_w = HSTRING::from(ext);
+        let ext_w = def_ext.as_deref().map(HSTRING::from);
         let mut buf = vec![0u16; 4096];
         let mut ofn = OPENFILENAMEW {
             lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
@@ -1080,10 +1127,9 @@ impl PlatformServices for WindowsPlatform {
             lpstrFile: PWSTR(buf.as_mut_ptr()),
             nMaxFile: buf.len() as u32,
             lpstrTitle: PCWSTR(title_w.as_ptr()),
-            lpstrDefExt: if ext.is_empty() {
-                PCWSTR::null()
-            } else {
-                PCWSTR(ext_w.as_ptr())
+            lpstrDefExt: match ext_w.as_ref() {
+                Some(w) => PCWSTR(w.as_ptr()),
+                None => PCWSTR::null(),
             },
             Flags: OFN_EXPLORER
                 | OFN_FILEMUSTEXIST
@@ -1883,6 +1929,10 @@ if (-not (Test-Path -LiteralPath $dst)) { throw "Export did not produce output: 
     }
 }
 
+fn file_is_writable(path: &Path) -> bool {
+    std::fs::OpenOptions::new().write(true).open(path).is_ok()
+}
+
 fn dir_is_writable(dir: &Path) -> bool {
     let probe = dir.join(format!(".rasd_icon_probe_{}.tmp", std::process::id()));
     match std::fs::OpenOptions::new()
@@ -1914,15 +1964,27 @@ fn win_apply_app_icon_shortcuts(ico_path: &Path) -> PlatformResult<()> {
         .unwrap_or_default();
     let is_rasd_exe = exe_name == "rasd.exe";
 
-    // Collect existing Rasd shortcuts on Desktop / Start Menu, plus writable exe_dir shortcut.
+    // Collect existing Rasd shortcuts on Desktop / OneDrive Desktop / Public Desktop /
+    // Start Menu (strictly when writable so we never trigger UAC prompts), plus writable exe_dir shortcut.
     let mut targets: Vec<(PathBuf, bool)> = Vec::new();
     if let Some(profile) = std::env::var_os("USERPROFILE") {
         let p = PathBuf::from(profile);
         targets.push((p.join("Desktop").join("Rasd.lnk"), false));
         targets.push((p.join("Desktop").join("RASD.lnk"), false));
+        targets.push((p.join("OneDrive").join("Desktop").join("Rasd.lnk"), false));
+        targets.push((p.join("OneDrive").join("Desktop").join("RASD.lnk"), false));
+    }
+    if let Some(public_dir) = std::env::var_os("PUBLIC") {
+        let pub_desk = PathBuf::from(public_dir).join("Desktop");
+        for cand in [pub_desk.join("Rasd.lnk"), pub_desk.join("RASD.lnk")] {
+            if cand.is_file() && file_is_writable(&cand) {
+                targets.push((cand, false));
+            }
+        }
     }
     if let Some(appdata) = std::env::var_os("APPDATA") {
-        let programs = PathBuf::from(appdata)
+        let appdata_path = PathBuf::from(appdata);
+        let programs = appdata_path
             .join("Microsoft")
             .join("Windows")
             .join("Start Menu")
@@ -1931,6 +1993,31 @@ fn win_apply_app_icon_shortcuts(ico_path: &Path) -> PlatformResult<()> {
         targets.push((programs.join("RASD").join("RASD.lnk"), false));
         targets.push((programs.join("Rasd.lnk"), false));
         targets.push((programs.join("RASD.lnk"), false));
+        let pinned_taskbar = appdata_path
+            .join("Microsoft")
+            .join("Internet Explorer")
+            .join("Quick Launch")
+            .join("User Pinned")
+            .join("TaskBar");
+        targets.push((pinned_taskbar.join("Rasd.lnk"), false));
+        targets.push((pinned_taskbar.join("RASD.lnk"), false));
+    }
+    if let Some(progdata) = std::env::var_os("ProgramData") {
+        let programs = PathBuf::from(progdata)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs");
+        for cand in [
+            programs.join("Rasd").join("Rasd.lnk"),
+            programs.join("RASD").join("RASD.lnk"),
+            programs.join("Rasd.lnk"),
+            programs.join("RASD.lnk"),
+        ] {
+            if cand.is_file() && file_is_writable(&cand) {
+                targets.push((cand, false));
+            }
+        }
     }
     if is_rasd_exe {
         if let Some(exe_dir) = exe_path.parent() {
@@ -1950,14 +2037,26 @@ fn win_apply_app_icon_shortcuts(ico_path: &Path) -> PlatformResult<()> {
         }
     }
 
-    if !active_targets.is_empty() {
-        let script = r#"$ErrorActionPreference = 'SilentlyContinue'
+    let script = r#"$ErrorActionPreference = 'SilentlyContinue'
 $wsh = New-Object -ComObject WScript.Shell
 $ico = "$env:RASD_ICON_ICO,0"
 $exe = $env:RASD_ICON_EXE
 $exeDir = if ($exe) { Split-Path -Parent $exe } else { '' }
-$items = ($env:RASD_ICON_TARGETS -split "`n") | Where-Object { $_.Trim().Length -gt 0 }
-foreach ($lnkPath in $items) {
+$list = New-Object System.Collections.Generic.List[string]
+foreach ($item in (($env:RASD_ICON_TARGETS -split "`n") | Where-Object { $_.Trim().Length -gt 0 })) {
+    $list.Add($item.Trim())
+}
+# Catch redirected Desktop folders (e.g. OneDrive Known Folder Move).
+$shellDesk = [Environment]::GetFolderPath('Desktop')
+if ($shellDesk) {
+    foreach ($n in @('Rasd.lnk', 'RASD.lnk')) {
+        $cand = Join-Path $shellDesk $n
+        if ((Test-Path -LiteralPath $cand) -and -not ($list | Where-Object { $_ -ieq $cand })) {
+            $list.Add($cand)
+        }
+    }
+}
+foreach ($lnkPath in $list) {
     $sc = $wsh.CreateShortcut($lnkPath)
     if (-not $sc.TargetPath -and $exe) {
         $sc.TargetPath = $exe
@@ -1967,29 +2066,40 @@ foreach ($lnkPath in $items) {
     $sc.Save()
 }
 "#;
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                script,
-            ])
-            .env("RASD_ICON_ICO", &ico_clean)
-            .env("RASD_ICON_EXE", if is_rasd_exe { &exe_clean } else { "" })
-            .env("RASD_ICON_TARGETS", active_targets.join("\n"))
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let _ = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
+        .env("RASD_ICON_ICO", &ico_clean)
+        .env("RASD_ICON_EXE", if is_rasd_exe { &exe_clean } else { "" })
+        .env("RASD_ICON_TARGETS", active_targets.join("\n"))
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 
     unsafe {
-        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+        for lnk in &active_targets {
+            let wide: Vec<u16> = std::ffi::OsStr::new(lnk)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            SHChangeNotify(
+                SHCNE_UPDATEITEM,
+                SHCNF_PATHW | SHCNF_FLUSH,
+                Some(wide.as_ptr() as *const c_void),
+                None,
+            );
+        }
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, None, None);
     }
     Ok(())
 }
@@ -2141,6 +2251,261 @@ fn export_office_via_libreoffice(input: &Path, output: &Path) -> PlatformResult<
     };
     let _ = std::fs::remove_dir_all(&tmp_dir);
     res
+}
+
+// ---------------------------------------------------------------------------
+// Reveal in Explorer, Taskbar Icon (WM_SETICON), and Native Folder Picker
+// ---------------------------------------------------------------------------
+
+/// Builds a valid Win32 `OPENFILENAMEW` semicolon-delimited wildcard filter
+/// (e.g. `"exe;lnk;bat"` -> `("*.exe;*.lnk;*.bat", None)`) and optional default extension.
+pub fn build_win32_file_filter_pattern(filter_ext: &str) -> (String, Option<String>) {
+    let mut parts: Vec<String> = Vec::new();
+    for raw in filter_ext.split([';', ',']) {
+        let cleaned = raw
+            .trim()
+            .trim_start_matches('*')
+            .trim_start_matches('.')
+            .trim();
+        if cleaned.is_empty() {
+            continue;
+        }
+        if cleaned == "*" {
+            return ("*.*".to_string(), None);
+        }
+        if !parts.iter().any(|p| p.eq_ignore_ascii_case(cleaned)) {
+            parts.push(cleaned.to_string());
+        }
+    }
+    if parts.is_empty() {
+        return ("*.*".to_string(), None);
+    }
+    let pattern = parts
+        .iter()
+        .map(|ext| format!("*.{ext}"))
+        .collect::<Vec<_>>()
+        .join(";");
+    let def_ext = if parts.len() == 1 {
+        Some(parts[0].clone())
+    } else {
+        None
+    };
+    (pattern, def_ext)
+}
+
+/// Normalizes any Windows path (including `\\?\`, `\\?\UNC\`, forward slashes,
+/// Arabic/Unicode, spaces, `™`, and trailing separators) into a clean Win32 path
+/// that `SHOpenFolderAndSelectItems` and `explorer.exe` accept reliably.
+pub fn normalize_win_explorer_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let stripped = if let Some(rest) = trimmed
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| trimmed.strip_prefix(r"\\?\unc\"))
+    {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        trimmed.to_string()
+    };
+    let mut normalized = stripped.replace('/', r"\");
+    // Bare drive letter like `F:` -> `F:\`
+    let bytes = normalized.as_bytes();
+    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        normalized.push('\\');
+        return normalized;
+    }
+    // Trim trailing backslashes except for drive roots like `F:\`
+    while normalized.len() > 3 && normalized.ends_with('\\') {
+        normalized.pop();
+    }
+    normalized
+}
+
+fn is_drive_root(normalized: &str) -> bool {
+    let b = normalized.as_bytes();
+    b.len() == 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\'
+}
+
+/// Builds the exact raw argument string for `explorer.exe /select,"<path>"`
+/// where quotes sit AFTER `/select,` so `explorer.exe` never falls back to Documents.
+pub fn build_explorer_select_raw_arg(normalized: &str) -> String {
+    format!("/select,\"{}\"", normalized.replace('"', ""))
+}
+
+fn reveal_via_shell_select(normalized: &str) -> PlatformResult<()> {
+    let wide = HSTRING::from(normalized);
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let should_uninit = hr.is_ok();
+        if !should_uninit && hr != RPC_E_CHANGED_MODE {
+            return Err(PlatformError::Other(format!("CoInitializeEx failed: {hr:?}")));
+        }
+        let pidl = ILCreateFromPathW(PCWSTR(wide.as_ptr()));
+        let res = if pidl.is_null() {
+            Err(PlatformError::Other(format!(
+                "ILCreateFromPathW returned null for '{normalized}'"
+            )))
+        } else {
+            let r = SHOpenFolderAndSelectItems(pidl, None, 0)
+                .map_err(|e| win_err("SHOpenFolderAndSelectItems", e));
+            ILFree(Some(pidl));
+            r
+        };
+        if should_uninit {
+            CoUninitialize();
+        }
+        res
+    }
+}
+
+static WINDOW_ICON_HANDLES: OnceLock<Mutex<HashMap<isize, (isize, isize)>>> = OnceLock::new();
+
+unsafe fn load_ico_pair(ico_path: &Path) -> PlatformResult<(HICON, HICON)> {
+    let clean = normalize_win_explorer_path(ico_path);
+    if clean.is_empty() || !Path::new(&clean).is_file() {
+        return Err(PlatformError::Other(format!(
+            "icon file not found: {}",
+            ico_path.display()
+        )));
+    }
+    let wide = HSTRING::from(&clean);
+    let big_w = GetSystemMetrics(SM_CXICON).max(32);
+    let big_h = GetSystemMetrics(SM_CYICON).max(32);
+    let small_w = GetSystemMetrics(SM_CXSMICON).max(16);
+    let small_h = GetSystemMetrics(SM_CYSMICON).max(16);
+
+    let big_handle = LoadImageW(
+        None,
+        PCWSTR(wide.as_ptr()),
+        IMAGE_ICON,
+        big_w,
+        big_h,
+        LR_LOADFROMFILE,
+    )
+    .map_err(|e| win_err("LoadImageW(ICON_BIG)", e))?;
+    let small_handle = LoadImageW(
+        None,
+        PCWSTR(wide.as_ptr()),
+        IMAGE_ICON,
+        small_w,
+        small_h,
+        LR_LOADFROMFILE,
+    )
+    .map_err(|e| {
+        let _ = DestroyIcon(HICON(big_handle.0));
+        win_err("LoadImageW(ICON_SMALL)", e)
+    })?;
+
+    Ok((HICON(big_handle.0), HICON(small_handle.0)))
+}
+
+/// Applies BOTH `WM_SETICON(ICON_BIG)` (Windows Taskbar / Alt+Tab) and
+/// `WM_SETICON(ICON_SMALL)` (window caption / small taskbar) from a multi-res `.ico`
+/// and keeps the `HICON` handles alive until replaced.
+pub fn apply_window_taskbar_icon(hwnd_raw: isize, ico_path: &Path) -> PlatformResult<()> {
+    if hwnd_raw == 0 {
+        return Err(PlatformError::Other("null HWND".into()));
+    }
+    unsafe {
+        let (big, small) = load_ico_pair(ico_path)?;
+        let hwnd = HWND(hwnd_raw as *mut c_void);
+        SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_BIG as usize), LPARAM(big.0 as isize));
+        SendMessageW(
+            hwnd,
+            WM_SETICON,
+            WPARAM(ICON_SMALL as usize),
+            LPARAM(small.0 as isize),
+        );
+
+        let map = WINDOW_ICON_HANDLES.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(mut guard) = map.lock() {
+            if let Some((old_big, old_small)) =
+                guard.insert(hwnd_raw, (big.0 as isize, small.0 as isize))
+            {
+                if old_big != 0 && old_big != big.0 as isize {
+                    let _ = DestroyIcon(HICON(old_big as *mut c_void));
+                }
+                if old_small != 0 && old_small != small.0 as isize {
+                    let _ = DestroyIcon(HICON(old_small as *mut c_void));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Opens the modern Windows Explorer folder picker (`IFileOpenDialog` with `FOS_PICKFOLDERS`).
+/// Returns `Ok(None)` when the user cancels.
+pub fn pick_folder(title: &str, initial_dir: Option<&str>) -> PlatformResult<Option<String>> {
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let should_uninit = hr.is_ok();
+        if !should_uninit && hr != RPC_E_CHANGED_MODE {
+            return Err(PlatformError::Other(format!("CoInitializeEx failed: {hr:?}")));
+        }
+
+        let res = (|| -> PlatformResult<Option<String>> {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+                    .map_err(|e| win_err("CoCreateInstance(FileOpenDialog)", e))?;
+            let opts = dialog
+                .GetOptions()
+                .map_err(|e| win_err("IFileOpenDialog::GetOptions", e))?;
+            dialog
+                .SetOptions(
+                    opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR,
+                )
+                .map_err(|e| win_err("IFileOpenDialog::SetOptions", e))?;
+
+            if !title.trim().is_empty() {
+                let title_w = HSTRING::from(title.trim());
+                let _ = dialog.SetTitle(PCWSTR(title_w.as_ptr()));
+            }
+
+            if let Some(dir) = initial_dir {
+                let clean = normalize_win_explorer_path(Path::new(dir));
+                if !clean.is_empty() && Path::new(&clean).is_dir() {
+                    let dir_w = HSTRING::from(&clean);
+                    if let Ok(item) =
+                        SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(dir_w.as_ptr()), None)
+                    {
+                        let _ = dialog.SetFolder(&item);
+                    }
+                }
+            }
+
+            match dialog.Show(None) {
+                Ok(()) => {
+                    let item = dialog
+                        .GetResult()
+                        .map_err(|e| win_err("IFileOpenDialog::GetResult", e))?;
+                    let pwstr = item
+                        .GetDisplayName(SIGDN_FILESYSPATH)
+                        .map_err(|e| win_err("IShellItem::GetDisplayName", e))?;
+                    let picked = pwstr.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(pwstr.0 as *const c_void));
+                    let trimmed = picked.trim().to_string();
+                    if trimmed.is_empty() {
+                        Ok(None)
+                    } else {
+                        Ok(Some(trimmed))
+                    }
+                }
+                Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => Ok(None),
+                Err(e) => Err(win_err("IFileOpenDialog::Show", e)),
+            }
+        })();
+
+        if should_uninit {
+            CoUninitialize();
+        }
+        res
+    }
 }
 
 #[cfg(test)]
@@ -2629,5 +2994,81 @@ Write-Output ([System.IO.Path]::GetExtension($src).ToLowerInvariant())
         let z_buf = rasd_core::cad::viewport_buffer(&doc, &zoom_req);
         let z_ms = t_z.elapsed().as_millis();
         println!("Zoomed-in viewport_buffer: {} ms, {} bytes", z_ms, z_buf.len());
+    }
+
+    #[test]
+    fn explorer_path_normalization_handles_arabic_spaces_trademark_and_verbatim() {
+        assert_eq!(
+            normalize_win_explorer_path(Path::new(
+                r"\\?\F:\my log\لى لى لاندسكيب\مشروع (1).pdf"
+            )),
+            r"F:\my log\لى لى لاندسكيب\مشروع (1).pdf"
+        );
+        assert_eq!(
+            normalize_win_explorer_path(Path::new(
+                r"C:/Users/Acer_3aLmy™/Desktop/مشروع سوت ميد/"
+            )),
+            r"C:\Users\Acer_3aLmy™\Desktop\مشروع سوت ميد"
+        );
+        assert_eq!(
+            normalize_win_explorer_path(Path::new(r"\\?\UNC\server\share\folder\a.dwg")),
+            r"\\server\share\folder\a.dwg"
+        );
+        assert_eq!(normalize_win_explorer_path(Path::new("F:")), r"F:\");
+        assert_eq!(normalize_win_explorer_path(Path::new("F:/")), r"F:\");
+        assert!(is_drive_root(r"F:\"));
+        assert!(!is_drive_root(r"F:\my log"));
+        assert_eq!(
+            build_explorer_select_raw_arg(r"F:\my log\لى لى لاندسكيب\file.pdf"),
+            r#"/select,"F:\my log\لى لى لاندسكيب\file.pdf""#
+        );
+    }
+
+    #[test]
+    fn load_ico_pair_loads_generated_7_layer_theme_ico_for_taskbar() {
+        let dir = tempfile::tempdir().unwrap();
+        let ico_path = rasd_core::brand_icon::write_theme_icon_cache(
+            dir.path(),
+            "rasd_cyber_dark",
+            "#06B6D4",
+            "#10B981",
+            "#0B0F14",
+        )
+        .unwrap();
+        unsafe {
+            let (big, small) = load_ico_pair(&ico_path)
+                .expect("LoadImageW must load both ICON_BIG and ICON_SMALL from 7-layer .ico");
+            assert!(!big.0.is_null(), "ICON_BIG handle must not be null");
+            assert!(!small.0.is_null(), "ICON_SMALL handle must not be null");
+            let _ = DestroyIcon(big);
+            let _ = DestroyIcon(small);
+        }
+    }
+
+    #[test]
+    fn pick_file_filter_pattern_supports_single_multi_and_wildcard() {
+        assert_eq!(
+            build_win32_file_filter_pattern("exe;lnk;bat;cmd;msi"),
+            ("*.exe;*.lnk;*.bat;*.cmd;*.msi".to_string(), None)
+        );
+        assert_eq!(
+            build_win32_file_filter_pattern(".json"),
+            ("*.json".to_string(), Some("json".to_string()))
+        );
+        assert_eq!(
+            build_win32_file_filter_pattern("*.png, .jpg ; WEBP"),
+            ("*.png;*.jpg;*.WEBP".to_string(), None)
+        );
+        assert_eq!(build_win32_file_filter_pattern(""), ("*.*".to_string(), None));
+        assert_eq!(build_win32_file_filter_pattern("*"), ("*.*".to_string(), None));
+    }
+
+    #[test]
+    fn file_is_writable_checks_existing_and_missing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Rasd.lnk");
+        assert!(!file_is_writable(&file), "missing file must not report writable");
+        std::fs::write(&file, b"lnk").unwrap();
+        assert!(file_is_writable(&file), "normal temp file must report writable");
     }
 }

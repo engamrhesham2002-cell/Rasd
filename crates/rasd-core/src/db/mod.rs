@@ -116,10 +116,20 @@ CREATE TABLE IF NOT EXISTS relation_edges(
     FOREIGN KEY(tree_id) REFERENCES relation_trees(tree_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_relation_trees_project ON relation_trees(project, updated_at);
+CREATE INDEX IF NOT EXISTS idx_relation_trees_lower_project ON relation_trees(lower(project));
 CREATE INDEX IF NOT EXISTS idx_relation_nodes_tree ON relation_nodes(tree_id);
 CREATE INDEX IF NOT EXISTS idx_relation_edges_tree ON relation_edges(tree_id);
 CREATE INDEX IF NOT EXISTS idx_files_project_rel ON files(project, rel);
+CREATE INDEX IF NOT EXISTS idx_files_lower_path ON files(lower(path));
+CREATE INDEX IF NOT EXISTS idx_files_project_lower_path ON files(project, lower(path));
+CREATE INDEX IF NOT EXISTS idx_tags_lower_path ON tags(lower(path));
+CREATE INDEX IF NOT EXISTS idx_folder_tags_project_tag ON folder_tags(project, tag);
+CREATE INDEX IF NOT EXISTS idx_favorites_project_kind ON favorites(project, kind);
 CREATE INDEX IF NOT EXISTS idx_activity_project_time ON activity_log(project, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_activity_project_lower_path ON activity_log(project, lower(path));
+CREATE INDEX IF NOT EXISTS idx_activity_project_action_time ON activity_log(project, action, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_open_history_project_lower_path ON file_open_history(project, lower(path));
+CREATE INDEX IF NOT EXISTS idx_recycle_bin_project_deleted ON recycle_bin(project, deleted_at);
 "#;
 
 const DOT_TASKS_TRIGGERS_SQL: &str = r#"

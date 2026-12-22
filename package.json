@@ -1,7 +1,7 @@
 {
   "name": "rasd",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "RASD (راصد) — Technical Office & Engineering Project Command Center",
   "scripts": {

@@ -185,6 +185,9 @@ pub fn clean_text_value(raw: &str) -> String {
         out = out.replace("%%d", "°").replace("%%D", "°");
         out = out.replace("%%c", "Ø").replace("%%C", "Ø");
         out = out.replace("%%p", "±").replace("%%P", "±");
+        out = out.replace("%%u", "").replace("%%U", "");
+        out = out.replace("%%o", "").replace("%%O", "");
+        out = out.replace("%%k", "").replace("%%K", "");
         out = out.replace("%%%", "%");
     }
     out.trim().to_string()
@@ -207,7 +210,7 @@ pub fn clean_mtext(raw: &str) -> String {
                 let cmd = chars[i];
                 match cmd {
                     'P' | 'X' => {
-                        out.push(' ');
+                        out.push('\n');
                         i += 1;
                     }
                     '~' => {
@@ -273,11 +276,14 @@ pub fn clean_mtext(raw: &str) -> String {
     }
     let cleaned = out
         .lines()
-        .map(|l| l.trim())
+        .map(|l| {
+            l.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .filter(|l| !l.is_empty())
-        .flat_map(|l| l.split_whitespace())
         .collect::<Vec<_>>()
-        .join(" ");
+        .join("\n");
     clean_text_value(&cleaned)
 }
 
@@ -416,10 +422,17 @@ pub fn hatch_loops(pairs: &[(i32, String)]) -> Vec<HatchLoop> {
         if i >= pairs.len() {
             break;
         }
+        let path_flags = pairs[i].1.trim().parse::<i32>().unwrap_or(0);
         i += 1; // flags
-        if i < pairs.len() && pairs[i].0 == 72 {
-            // Polyline boundary path
-            i += 1;
+        let is_polyline = (path_flags & 2) != 0
+            || (i < pairs.len()
+                && pairs[i].0 == 72
+                && pairs.get(i + 1).is_some_and(|p| p.0 == 73));
+        if is_polyline {
+            // Polyline boundary path: optional 72 (has bulge) + optional 73 (is closed) + 93 (count).
+            if i < pairs.len() && pairs[i].0 == 72 {
+                i += 1;
+            }
             let mut closed = true;
             if i < pairs.len() && pairs[i].0 == 73 {
                 closed = pairs[i].1.trim() != "0";
@@ -511,15 +524,23 @@ pub fn hatch_loops(pairs: &[(i32, String)]) -> Vec<HatchLoop> {
                         let a1 = get_f64_or(slice, 51, 360.0).to_radians();
                         let ccw = get_i32_or(slice, 73, 1) != 0;
                         let tau = std::f64::consts::TAU;
-                        let mut sweep = if ccw {
-                            (a1 - a0).rem_euclid(tau)
+                        let (start_angle, sweep) = if ccw {
+                            let mut s = (a1 - a0).rem_euclid(tau);
+                            if s < 1e-9 {
+                                s = tau;
+                            }
+                            (a0, s)
                         } else {
-                            -(a0 - a1).rem_euclid(tau)
+                            // AutoCAD DXF stores CW hatch arc angles complemented (360° - angle).
+                            let s0 = (tau - a0).rem_euclid(tau);
+                            let s1 = (tau - a1).rem_euclid(tau);
+                            let mut sw = -((s0 - s1).rem_euclid(tau));
+                            if sw.abs() < 1e-9 {
+                                sw = -tau;
+                            }
+                            (s0, sw)
                         };
-                        if sweep.abs() < 1e-9 {
-                            sweep = if ccw { tau } else { -tau };
-                        }
-                        for p in crate::cad::geometry::arc_points(c, r, a0, sweep, 64) {
+                        for p in crate::cad::geometry::arc_points(c, r, start_angle, sweep, 64) {
                             push_distinct(p, &mut pts);
                         }
                     }
@@ -529,7 +550,19 @@ pub fn hatch_loops(pairs: &[(i32, String)]) -> Vec<HatchLoop> {
                         let ratio = get_f64_or(slice, 40, 1.0);
                         let a0 = get_f64_or(slice, 50, 0.0).to_radians();
                         let a1 = get_f64_or(slice, 51, 360.0).to_radians();
-                        let (ep, _) = ellipse_points(c[0], c[1], maj[0], maj[1], ratio, a0, a1);
+                        let ccw = get_i32_or(slice, 73, 1) != 0;
+                        let tau = std::f64::consts::TAU;
+                        let (ep, _) = if ccw {
+                            ellipse_points(c[0], c[1], maj[0], maj[1], ratio, a0, a1)
+                        } else {
+                            let s0 = (tau - a0).rem_euclid(tau);
+                            let s1 = (tau - a1).rem_euclid(tau);
+                            let mut sw = -((s0 - s1).rem_euclid(tau));
+                            if sw.abs() < 1e-9 {
+                                sw = -tau;
+                            }
+                            ellipse_points(c[0], c[1], maj[0], maj[1], ratio, s0, s0 + sw)
+                        };
                         for p in ep {
                             push_distinct(p, &mut pts);
                         }
@@ -627,9 +660,9 @@ mod tests {
     fn mtext_formatting_codes_are_cleaned() {
         let raw = r"{\fArial|b1|i0;Hello \H2.5x;\PWorld} %%d \S1^2; \U+00B0";
         let cleaned = clean_mtext(raw);
-        assert_eq!(cleaned, "Hello World ° 1/2 °");
+        assert_eq!(cleaned, "Hello\nWorld ° 1/2 °");
         assert_eq!(clean_mtext(r"{\C1;Red} \~ text"), "Red text");
-        assert_eq!(clean_text_value("%%c100 %%p5"), "Ø100 ±5");
+        assert_eq!(clean_text_value("%%c100 %%p5 %%ULEGEND:"), "Ø100 ±5 LEGEND:");
     }
 
     #[test]
@@ -688,5 +721,36 @@ mod tests {
         let mirror = Affine { a: -1.0, b: 0.0, c: 0.0, d: 0.0, e: 1.0, f: 0.0 };
         let (_, _, s2, e2) = transform_arc([2.0, 3.0], 5.0, 0.0, 90.0, &mirror);
         assert!((s2 - 90.0).abs() < 1e-9 && (e2 - 180.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn hatch_cw_circular_arc_uses_complemented_angles() {
+        let pairs: Vec<(i32, String)> = vec![
+            (91, "1".into()),
+            (92, "1".into()),
+            (93, "1".into()),
+            (72, "2".into()),
+            (10, "0.0".into()),
+            (20, "0.0".into()),
+            (40, "10.0".into()),
+            (50, "314.74".into()),
+            (51, "315.80".into()),
+            (73, "0".into()),
+        ];
+        let loops = hatch_loops(&pairs);
+        assert_eq!(loops.len(), 1);
+        let pts = &loops[0].pts;
+        // Start angle is 360 - 314.74 = 45.26 deg; end angle is 360 - 315.80 = 44.20 deg.
+        // Sweep is -1.06 deg (short chord ~0.185), NOT -358.94 deg wrapping around the entire circle!
+        let a_start = pts[0][1].atan2(pts[0][0]).to_degrees();
+        let a_end = pts.last().unwrap()[1].atan2(pts.last().unwrap()[0]).to_degrees();
+        assert!((a_start - 45.26).abs() < 0.05, "start={a_start}");
+        assert!((a_end - 44.20).abs() < 0.05, "end={a_end}");
+        let chord = (pts.last().unwrap()[0] - pts[0][0]).hypot(pts.last().unwrap()[1] - pts[0][1]);
+        assert!(chord < 0.5, "expected tiny CW arc chord, got {chord}");
+        // All points stay in the first quadrant near 44..46 deg.
+        for p in pts {
+            assert!(p[0] > 0.0 && p[1] > 0.0, "unexpected stray point: {p:?}");
+        }
     }
 }

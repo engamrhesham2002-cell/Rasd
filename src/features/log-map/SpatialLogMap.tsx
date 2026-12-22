@@ -112,14 +112,14 @@ export function SpatialLogMap() {
     // Only react to a newly issued request object.
   }, [request]);
 
-  // Engine lifecycle.
+  // Engine lifecycle. Only `canvasRef` is mounted immediately; `miniRef` mounts
+  // once `layout` arrives and is attached dynamically via `setMiniCanvas`.
   useEffect(() => {
     const canvas = canvasRef.current;
-    const mini = miniRef.current;
-    if (!canvas || !mini || desktopOnly) return;
+    if (!canvas || desktopOnly) return;
     let engine: LogMapEngine | null = null;
     try {
-      engine = new LogMapEngine(canvas, mini, {
+      engine = new LogMapEngine(canvas, miniRef.current, {
         onHud: (next) => setHud(next),
         onSelect: (id) => setSelectedId(id),
       });
@@ -157,6 +157,7 @@ export function SpatialLogMap() {
     setQuery('');
     setMatches(null);
     setSelectedId(null);
+    setLayout(null);
     setLoading(true);
     eng.setQuery('');
     eng.setLayout(null, scope);
@@ -429,6 +430,11 @@ export function SpatialLogMap() {
 
   const totalFiles = layout?.counts.files ?? 0;
   const showHud = !desktopOnly && Boolean(layout);
+
+  // Attach/detach the mini-map canvas whenever the HUD mounts or unmounts.
+  useEffect(() => {
+    engineRef.current?.setMiniCanvas(showHud ? miniRef.current : null);
+  }, [showHud]);
 
   return (
     <div

@@ -178,7 +178,8 @@ function MillerColumn({
                     <button
                       type="button"
                       data-explorer-row={key}
-                      data-selected={isSelected || isActiveFolder ? 'true' : 'false'}
+                      data-selected={isSelected ? 'true' : 'false'}
+                      data-active-folder={isActiveFolder ? 'true' : 'false'}
                       aria-selected={isSelected || isActiveFolder}
                       title={item.rel || item.name}
                       className={`w-full h-full flex items-center justify-between gap-gutter-xs px-gutter-sm rounded-sm text-start transition-colors duration-state-change focus:outline-none focus-visible:ring-1 focus-visible:ring-secondary ${stateClass} ${
@@ -264,17 +265,33 @@ export function MillerColumns({
   onColumnContextMenu,
   onColumnEmptyClick,
 }: MillerColumnsProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const lastColRef = useRef<HTMLDivElement | null>(null);
+  const prevColsRef = useRef<{ len: number; lastKey: string }>({ len: 0, lastKey: '' });
   const lastKey = columns[columns.length - 1]?.key ?? '';
 
   useEffect(() => {
-    if (!lastColRef.current) return;
-    lastColRef.current.scrollIntoView({ behavior: 'smooth', inline: 'end', block: 'nearest' });
+    const el = containerRef.current;
+    if (!el) return;
+    const prev = prevColsRef.current;
+    if (columns.length === prev.len && lastKey === prev.lastKey) {
+      return;
+    }
+    const isInitial = prev.len === 0;
+    prevColsRef.current = { len: columns.length, lastKey };
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    if (maxScroll <= 0) return;
+    const isRtl = typeof window !== 'undefined' && window.getComputedStyle(el).direction === 'rtl';
+    el.scrollTo({
+      left: isRtl ? -maxScroll : maxScroll,
+      behavior: isInitial ? 'auto' : 'smooth',
+    });
   }, [columns.length, lastKey]);
 
   return (
     <div
-      className="flex-1 min-h-0 min-w-0 flex items-stretch overflow-x-auto overflow-y-hidden bg-surface scroll-smooth"
+      ref={containerRef}
+      className="flex-1 min-h-0 min-w-0 flex items-stretch overflow-x-auto overflow-y-hidden bg-surface"
       data-miller-columns
     >
       {columns.map((spec, idx) => (

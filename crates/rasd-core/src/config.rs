@@ -44,9 +44,9 @@ pub fn configure_hidden_command(cmd: &mut std::process::Command) {
     }
 }
 
-/// Application release version string (shown in the titlebar as `RASD_v1.0.0`).
+/// Application release version string (shown in the titlebar as `RASD_v1.1.0`).
 /// Data format remains 100% backwards-compatible with Python Rasd v0.46.5.
-pub const APP_VERSION: &str = "v1.0.0";
+pub const APP_VERSION: &str = "v1.1.0";
 
 pub const APP_DATA_DIRNAME: &str = ".rasd_data";
 pub const CONFIG_FILENAME: &str = "config.json";

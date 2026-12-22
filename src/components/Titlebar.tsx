@@ -22,13 +22,13 @@ export function Titlebar() {
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
 
   const shortcutLabel = shortcut?.shortcut || 'Win+Space';
-  const appVersion = appInfo?.version || 'v1.0.0';
+  const appVersion = appInfo?.version || 'v1.1.0';
 
   return (
     <div
       className="drag-region flex items-center justify-between gap-gutter-md px-gutter-lg py-gutter-sm border-b border-outline"
       onDoubleClick={(e) => {
-        if ((e.target as HTMLElement).closest('button')) return;
+        if ((e.target as HTMLElement).closest('button, .no-drag')) return;
         void bridge.window.toggleMaximize().catch(() => undefined);
       }}
     >
@@ -82,7 +82,10 @@ export function Titlebar() {
       </div>
 
       {/* Global controls + window controls */}
-      <div className="no-drag flex items-center gap-gutter-sm shrink-0">
+      <div
+        className="no-drag relative z-10 pointer-events-auto flex items-center gap-gutter-sm shrink-0"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
         <button
           type="button"
           aria-label={t(lang, 'toggleLanguage')}

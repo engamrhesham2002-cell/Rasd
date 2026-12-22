@@ -1,7 +1,8 @@
 //! Atomic binary geometry cache (`.rcad`) and cache pruning for the CAD engine.
 
 use crate::cad::model::{
-    CadEntity, CadGeomData, CadLayer, CadSpace, GeomKind, LodItem, ViewportInfo, BBox4,
+    CadBlockDef, CadBlockInstance, CadEntity, CadGeomData, CadLayer, CadRasterImage, CadSpace,
+    GeomKind, LodItem, ViewportInfo, BBox4,
 };
 use crate::config::AppPaths;
 use std::io;
@@ -9,8 +10,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAGIC: &[u8; 4] = b"RCAD";
-/// Cache format version (v3 adds full multi-layout Paper Space + VIEWPORT projection).
-const VERSION: u32 = 3;
+/// Cache format version (v6 adds block catalog/instances for QS + Select Similar,
+/// entity `block_inst` linkage, and embedded/referenced raster images).
+const VERSION: u32 = 6;
 
 pub fn dxf_cache_dir(paths: &AppPaths) -> PathBuf {
     paths.preview_cache_dir.join("cad_dxf")
@@ -141,6 +143,127 @@ impl<'a> R<'a> {
     }
 }
 
+fn encode_entity(w: &mut W, e: &CadEntity) {
+    w.u32(e.space);
+    w.u32(e.layer);
+    w.rgb(e.color);
+    w.u32(e.block_inst);
+    match &e.kind {
+        GeomKind::Polyline { pts, closed, filled } => {
+            w.u8(0);
+            w.u8(*closed as u8);
+            w.u8(*filled as u8);
+            w.u32(pts.len() as u32);
+            for p in pts {
+                w.f64(p[0]);
+                w.f64(p[1]);
+            }
+        }
+        GeomKind::Circle { cx, cy, r } => {
+            w.u8(1);
+            w.f64(*cx);
+            w.f64(*cy);
+            w.f64(*r);
+        }
+        GeomKind::Arc {
+            cx,
+            cy,
+            r,
+            start_deg,
+            end_deg,
+        } => {
+            w.u8(2);
+            w.f64(*cx);
+            w.f64(*cy);
+            w.f64(*r);
+            w.f64(*start_deg);
+            w.f64(*end_deg);
+        }
+        GeomKind::Point { x, y } => {
+            w.u8(3);
+            w.f64(*x);
+            w.f64(*y);
+        }
+        GeomKind::Text {
+            x,
+            y,
+            height,
+            rotation_deg,
+            text,
+            h_align,
+            v_align,
+        } => {
+            w.u8(4);
+            w.f64(*x);
+            w.f64(*y);
+            w.f64(*height);
+            w.f64(*rotation_deg);
+            w.str(text);
+            w.u8(*h_align);
+            w.u8(*v_align);
+        }
+    }
+    w.bbox(&e.bbox);
+}
+
+fn decode_entity(r: &mut R<'_>) -> RResult<CadEntity> {
+    let space = r.u32()?;
+    let layer = r.u32()?;
+    let color = r.rgb()?;
+    let block_inst = r.u32()?;
+    let tag = r.u8()?;
+    let kind = match tag {
+        0 => {
+            let closed = r.u8()? != 0;
+            let filled = r.u8()? != 0;
+            let n = r.u32()? as usize;
+            if n > 2_000_000 {
+                return Err("corrupt polyline point count".into());
+            }
+            let mut pts = Vec::with_capacity(n);
+            for _ in 0..n {
+                pts.push([r.f64()?, r.f64()?]);
+            }
+            GeomKind::Polyline { pts, closed, filled }
+        }
+        1 => GeomKind::Circle {
+            cx: r.f64()?,
+            cy: r.f64()?,
+            r: r.f64()?,
+        },
+        2 => GeomKind::Arc {
+            cx: r.f64()?,
+            cy: r.f64()?,
+            r: r.f64()?,
+            start_deg: r.f64()?,
+            end_deg: r.f64()?,
+        },
+        3 => GeomKind::Point {
+            x: r.f64()?,
+            y: r.f64()?,
+        },
+        4 => GeomKind::Text {
+            x: r.f64()?,
+            y: r.f64()?,
+            height: r.f64()?,
+            rotation_deg: r.f64()?,
+            text: r.string()?,
+            h_align: r.u8()?,
+            v_align: r.u8()?,
+        },
+        other => return Err(format!("unknown entity tag {other} in rcad cache")),
+    };
+    let bbox = r.bbox()?;
+    Ok(CadEntity {
+        space,
+        layer,
+        color,
+        kind,
+        bbox,
+        block_inst,
+    })
+}
+
 pub fn encode_geom(g: &CadGeomData) -> Vec<u8> {
     let mut w = W::with_capacity(g.entities.len().saturating_mul(64) + 65_536);
     w.buf.extend_from_slice(MAGIC);
@@ -182,66 +305,18 @@ pub fn encode_geom(g: &CadGeomData) -> Vec<u8> {
                 w.str(f);
             }
             w.i32(v.status);
+            w.f64(v.twist_deg);
+            w.f64(v.target[0]);
+            w.f64(v.target[1]);
+            w.f64(v.view_center[0]);
+            w.f64(v.view_center[1]);
+            w.u8(v.is_paper_sheet as u8);
         }
     }
 
     w.u32(g.entities.len() as u32);
     for e in &g.entities {
-        w.u32(e.space);
-        w.u32(e.layer);
-        w.rgb(e.color);
-        match &e.kind {
-            GeomKind::Polyline { pts, closed, filled } => {
-                w.u8(0);
-                w.u8(*closed as u8);
-                w.u8(*filled as u8);
-                w.u32(pts.len() as u32);
-                for p in pts {
-                    w.f64(p[0]);
-                    w.f64(p[1]);
-                }
-            }
-            GeomKind::Circle { cx, cy, r } => {
-                w.u8(1);
-                w.f64(*cx);
-                w.f64(*cy);
-                w.f64(*r);
-            }
-            GeomKind::Arc {
-                cx,
-                cy,
-                r,
-                start_deg,
-                end_deg,
-            } => {
-                w.u8(2);
-                w.f64(*cx);
-                w.f64(*cy);
-                w.f64(*r);
-                w.f64(*start_deg);
-                w.f64(*end_deg);
-            }
-            GeomKind::Point { x, y } => {
-                w.u8(3);
-                w.f64(*x);
-                w.f64(*y);
-            }
-            GeomKind::Text {
-                x,
-                y,
-                height,
-                rotation_deg,
-                text,
-            } => {
-                w.u8(4);
-                w.f64(*x);
-                w.f64(*y);
-                w.f64(*height);
-                w.f64(*rotation_deg);
-                w.str(text);
-            }
-        }
-        w.bbox(&e.bbox);
+        encode_entity(&mut w, e);
     }
 
     w.u32(g.lod_items.len() as u32);
@@ -250,6 +325,58 @@ pub fn encode_geom(g: &CadGeomData) -> Vec<u8> {
         w.f64(item.x);
         w.f64(item.y);
         w.f64(item.size);
+    }
+
+    w.u32(g.block_defs.len() as u32);
+    for bd in &g.block_defs {
+        w.str(&bd.name);
+        w.opt_bbox(&bd.local_bbox);
+        w.u32(bd.entity_count);
+        w.u32(bd.preview_prims.len() as u32);
+        for pe in &bd.preview_prims {
+            encode_entity(&mut w, pe);
+        }
+    }
+
+    w.u32(g.block_instances.len() as u32);
+    for bi in &g.block_instances {
+        w.u32(bi.id);
+        w.u32(bi.block_idx);
+        w.u32(bi.space);
+        w.u32(bi.layer);
+        w.f64(bi.insert_pt[0]);
+        w.f64(bi.insert_pt[1]);
+        w.bbox(&bi.bbox);
+        w.f64(bi.scale[0]);
+        w.f64(bi.scale[1]);
+        w.f64(bi.rotation_deg);
+        w.u32(bi.attribs.len() as u32);
+        for (k, v) in &bi.attribs {
+            w.str(k);
+            w.str(v);
+        }
+    }
+
+    w.u32(g.images.len() as u32);
+    for img in &g.images {
+        w.u32(img.space);
+        w.u32(img.layer);
+        w.f64(img.origin[0]);
+        w.f64(img.origin[1]);
+        w.f64(img.u_vec[0]);
+        w.f64(img.u_vec[1]);
+        w.f64(img.v_vec[0]);
+        w.f64(img.v_vec[1]);
+        w.u32(img.clip_pts.len() as u32);
+        for p in &img.clip_pts {
+            w.f64(p[0]);
+            w.f64(p[1]);
+        }
+        w.u32(img.png_bytes.len() as u32);
+        w.buf.extend_from_slice(&img.png_bytes);
+        w.u32(img.pixel_width);
+        w.u32(img.pixel_height);
+        w.bbox(&img.bbox);
     }
     w.buf
 }
@@ -318,6 +445,10 @@ pub fn decode_geom(bytes: &[u8]) -> RResult<CadGeomData> {
                 frozen_layers.push(r.string()?);
             }
             let status = r.i32()?;
+            let twist_deg = r.f64()?;
+            let target = [r.f64()?, r.f64()?];
+            let view_center = [r.f64()?, r.f64()?];
+            let is_paper_sheet = r.u8()? != 0;
             viewports.push(ViewportInfo {
                 id,
                 layer,
@@ -325,6 +456,10 @@ pub fn decode_geom(bytes: &[u8]) -> RResult<CadGeomData> {
                 model_bbox,
                 frozen_layers,
                 status,
+                twist_deg,
+                target,
+                view_center,
+                is_paper_sheet,
             });
         }
         spaces.push(CadSpace {
@@ -342,57 +477,7 @@ pub fn decode_geom(bytes: &[u8]) -> RResult<CadGeomData> {
     }
     let mut entities = Vec::with_capacity(entity_count);
     for _ in 0..entity_count {
-        let space = r.u32()?;
-        let layer = r.u32()?;
-        let color = r.rgb()?;
-        let tag = r.u8()?;
-        let kind = match tag {
-            0 => {
-                let closed = r.u8()? != 0;
-                let filled = r.u8()? != 0;
-                let n = r.u32()? as usize;
-                if n > 2_000_000 {
-                    return Err("corrupt polyline point count".into());
-                }
-                let mut pts = Vec::with_capacity(n);
-                for _ in 0..n {
-                    pts.push([r.f64()?, r.f64()?]);
-                }
-                GeomKind::Polyline { pts, closed, filled }
-            }
-            1 => GeomKind::Circle {
-                cx: r.f64()?,
-                cy: r.f64()?,
-                r: r.f64()?,
-            },
-            2 => GeomKind::Arc {
-                cx: r.f64()?,
-                cy: r.f64()?,
-                r: r.f64()?,
-                start_deg: r.f64()?,
-                end_deg: r.f64()?,
-            },
-            3 => GeomKind::Point {
-                x: r.f64()?,
-                y: r.f64()?,
-            },
-            4 => GeomKind::Text {
-                x: r.f64()?,
-                y: r.f64()?,
-                height: r.f64()?,
-                rotation_deg: r.f64()?,
-                text: r.string()?,
-            },
-            other => return Err(format!("unknown entity tag {other} in rcad cache")),
-        };
-        let bbox = r.bbox()?;
-        entities.push(CadEntity {
-            space,
-            layer,
-            color,
-            kind,
-            bbox,
-        });
+        entities.push(decode_entity(&mut r)?);
     }
 
     let lod_count = r.u32()? as usize;
@@ -409,6 +494,107 @@ pub fn decode_geom(bytes: &[u8]) -> RResult<CadGeomData> {
         });
     }
 
+    let bdef_count = r.u32()? as usize;
+    if bdef_count > 500_000 {
+        return Err("corrupt block def count".into());
+    }
+    let mut block_defs = Vec::with_capacity(bdef_count);
+    for _ in 0..bdef_count {
+        let name = r.string()?;
+        let local_bbox = r.opt_bbox()?;
+        let entity_count = r.u32()?;
+        let pcount = r.u32()? as usize;
+        if pcount > 10_000 {
+            return Err("corrupt block preview prim count".into());
+        }
+        let mut preview_prims = Vec::with_capacity(pcount);
+        for _ in 0..pcount {
+            preview_prims.push(decode_entity(&mut r)?);
+        }
+        block_defs.push(CadBlockDef {
+            name,
+            preview_prims,
+            local_bbox,
+            entity_count,
+        });
+    }
+
+    let binst_count = r.u32()? as usize;
+    if binst_count > 2_000_000 {
+        return Err("corrupt block instance count".into());
+    }
+    let mut block_instances = Vec::with_capacity(binst_count);
+    for _ in 0..binst_count {
+        let id = r.u32()?;
+        let block_idx = r.u32()?;
+        let space = r.u32()?;
+        let layer = r.u32()?;
+        let insert_pt = [r.f64()?, r.f64()?];
+        let bbox = r.bbox()?;
+        let scale = [r.f64()?, r.f64()?];
+        let rotation_deg = r.f64()?;
+        let acount = r.u32()? as usize;
+        if acount > 10_000 {
+            return Err("corrupt attrib count".into());
+        }
+        let mut attribs = Vec::with_capacity(acount);
+        for _ in 0..acount {
+            attribs.push((r.string()?, r.string()?));
+        }
+        block_instances.push(CadBlockInstance {
+            id,
+            block_idx,
+            space,
+            layer,
+            insert_pt,
+            bbox,
+            scale,
+            rotation_deg,
+            attribs,
+        });
+    }
+
+    let img_count = r.u32()? as usize;
+    if img_count > 50_000 {
+        return Err("corrupt image count".into());
+    }
+    let mut images = Vec::with_capacity(img_count);
+    for _ in 0..img_count {
+        let space = r.u32()?;
+        let layer = r.u32()?;
+        let origin = [r.f64()?, r.f64()?];
+        let u_vec = [r.f64()?, r.f64()?];
+        let v_vec = [r.f64()?, r.f64()?];
+        let ccount = r.u32()? as usize;
+        if ccount > 100_000 {
+            return Err("corrupt image clip count".into());
+        }
+        let mut clip_pts = Vec::with_capacity(ccount);
+        for _ in 0..ccount {
+            clip_pts.push([r.f64()?, r.f64()?]);
+        }
+        let blen = r.u32()? as usize;
+        if blen > 64 * 1024 * 1024 {
+            return Err("corrupt image byte len".into());
+        }
+        let png_bytes = r.take(blen)?.to_vec();
+        let pixel_width = r.u32()?;
+        let pixel_height = r.u32()?;
+        let bbox = r.bbox()?;
+        images.push(CadRasterImage {
+            space,
+            layer,
+            origin,
+            u_vec,
+            v_vec,
+            clip_pts,
+            png_bytes,
+            pixel_width,
+            pixel_height,
+            bbox,
+        });
+    }
+
     Ok(CadGeomData {
         sha1,
         name,
@@ -422,6 +608,9 @@ pub fn decode_geom(bytes: &[u8]) -> RResult<CadGeomData> {
         lod_items,
         block_instance_count,
         block_defs_used,
+        block_defs,
+        block_instances,
+        images,
     })
 }
 
@@ -578,6 +767,7 @@ mod tests {
                     filled: false,
                 },
                 bbox: [0.0, 0.0, 10.0, 10.0],
+                block_inst: crate::cad::model::NO_BLOCK_INST,
             }],
             extents: Some([0.0, 0.0, 10.0, 10.0]),
             lod_items: vec![LodItem {
@@ -588,6 +778,9 @@ mod tests {
             }],
             block_instance_count: 0,
             block_defs_used: 0,
+            block_defs: vec![],
+            block_instances: vec![],
+            images: vec![],
         }
     }
 

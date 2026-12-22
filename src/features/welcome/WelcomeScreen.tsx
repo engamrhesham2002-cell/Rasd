@@ -36,7 +36,7 @@ export function WelcomeScreen() {
   const startBoot = useAppStore((s) => s.startBoot);
   const pushToast = useAppStore((s) => s.pushToast);
   const reduceMotion = usePrefsStore((s) => s.uiPrefs.reduceMotion);
-  const appVersion = appInfo?.version || 'v1.0.0';
+  const appVersion = appInfo?.version || 'v1.1.0';
   const telemetry = buildTelemetry(appVersion);
 
   const [password, setPassword] = useState('');

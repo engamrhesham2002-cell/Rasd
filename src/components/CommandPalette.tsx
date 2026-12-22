@@ -532,8 +532,8 @@ export function CommandPalette() {
 
     const aboutTitle = pick(
       lang,
-      `راصد v${(appInfo?.version ?? 'v1.0.0').replace(/^v/, '')}`,
-      `RASD v${(appInfo?.version ?? 'v1.0.0').replace(/^v/, '')}`,
+      `راصد v${(appInfo?.version ?? 'v1.1.0').replace(/^v/, '')}`,
+      `RASD v${(appInfo?.version ?? 'v1.1.0').replace(/^v/, '')}`,
     );
     const systemRows: ActionRow[] = [
       {

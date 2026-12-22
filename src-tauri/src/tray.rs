@@ -52,7 +52,12 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
                 show_main_window(tray.app_handle());
             }
         });
-    if let Some(icon) = app.default_window_icon().cloned() {
+    let theme_rgba = app
+        .try_state::<crate::state::AppState>()
+        .and_then(|s| s.current_theme_icon.lock().ok().and_then(|g| g.clone()));
+    if let Some(rgba) = theme_rgba {
+        builder = builder.icon(tauri::image::Image::new_owned(rgba, 64, 64));
+    } else if let Some(icon) = app.default_window_icon().cloned() {
         builder = builder.icon(icon);
     }
     builder

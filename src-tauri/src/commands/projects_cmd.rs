@@ -169,7 +169,7 @@ pub fn change_log_path(
     Ok(result)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_project_images(
     project: String,
     limit: Option<usize>,
@@ -215,7 +215,7 @@ pub fn empty_project_trash(project: String, state: State<'_, AppState>) -> Resul
     projects::empty_project_trash(&conn, &project).map_err(err_str)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_project_backup(project: String, state: State<'_, AppState>) -> Result<String, String> {
     let conn = lock_db(&state)?;
     projects::export_project_backup(
@@ -238,13 +238,13 @@ pub fn clear_all_relations(state: State<'_, AppState>) -> Result<usize, String> 
 // Workspace tools
 // ---------------------------------------------------------------------------
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_workspace_tools(scope: String, state: State<'_, AppState>) -> Result<Vec<WorkspaceTool>, String> {
     let conn = lock_db(&state)?;
     workspace_tools::list_workspace_tools(&conn, &scope).map_err(err_str)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_merged_workspace_tools(
     project: String,
     state: State<'_, AppState>,
@@ -297,14 +297,14 @@ pub fn import_workspace_tools(
 // Bookmarks
 // ---------------------------------------------------------------------------
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_bookmarks(scope: String, state: State<'_, AppState>) -> Result<Vec<Bookmark>, String> {
     let conn = lock_db(&state)?;
     bookmarks::ensure_default_bookmarks(&conn).map_err(err_str)?;
     bookmarks::list_bookmarks(&conn, &scope).map_err(err_str)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_all_bookmarks(state: State<'_, AppState>) -> Result<Vec<Bookmark>, String> {
     let conn = lock_db(&state)?;
     bookmarks::ensure_default_bookmarks(&conn).map_err(err_str)?;
@@ -426,7 +426,7 @@ fn resolve_app_executable(target: &str) -> Option<PathBuf> {
 /// Resolves the native icon / favicon for a bookmark, caches it on disk and stores the
 /// `/icon/<file>` or `/favicon/<file>` route in `bookmarks_v1`. Honest `None` when no
 /// icon can be produced (UI falls back to the Material symbol).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn resolve_bookmark_icon(
     id: String,
     state: State<'_, AppState>,
@@ -464,7 +464,7 @@ pub fn resolve_bookmark_icon(
 // Generic app settings (workspace tabs, UI prefs, palette config)
 // ---------------------------------------------------------------------------
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_app_setting(key: String, state: State<'_, AppState>) -> Result<Option<String>, String> {
     let key = key.trim();
     if key.is_empty() || key.len() > 128 {
@@ -474,7 +474,7 @@ pub fn get_app_setting(key: String, state: State<'_, AppState>) -> Result<Option
     Ok(rasd_core::db::get_app_setting(&conn, key))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_app_setting(key: String, value: String, state: State<'_, AppState>) -> Result<bool, String> {
     let key = key.trim();
     if key.is_empty() || key.len() > 128 {
@@ -489,7 +489,7 @@ pub fn set_app_setting(key: String, value: String, state: State<'_, AppState>) -
 // Backups (export / list / restore)
 // ---------------------------------------------------------------------------
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_app_backup(state: State<'_, AppState>) -> Result<BackupEntry, String> {
     let conn = lock_db(&state)?;
     backup::create_full_backup(
@@ -501,7 +501,7 @@ pub fn create_app_backup(state: State<'_, AppState>) -> Result<BackupEntry, Stri
     .map_err(err_str)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_app_backups(state: State<'_, AppState>) -> Result<Vec<BackupEntry>, String> {
     Ok(backup::list_backups(&state.paths.app_data_dir))
 }
@@ -520,7 +520,7 @@ fn atomic_copy_file(src: &Path, dst: &Path) -> std::io::Result<()> {
 
 /// Restores a full backup folder over the live database/config/covers.
 /// Returns the parsed manifest on success.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn restore_app_backup(path: String, state: State<'_, AppState>) -> Result<Value, String> {
     let dir = PathBuf::from(path.trim());
     let manifest = backup::validate_full_backup(&dir).map_err(err_str)?;

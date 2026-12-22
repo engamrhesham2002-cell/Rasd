@@ -21,7 +21,7 @@ use crate::resource_policy::ResourcePolicy;
 use crate::{CoreError, CoreResult};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -88,10 +88,23 @@ struct ScanShared<'a> {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Prepared filesystem walk results so callers can run parallel disk I/O
+/// WITHOUT holding the SQLite connection lock.
+pub struct WalkedProject {
+    project: String,
+    root_str: String,
+    rows: Vec<FileRow>,
+    scanned: usize,
+    errors: usize,
+    started: Instant,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn record_file_row(
     path: &Path,
+    cached_meta: Option<std::fs::Metadata>,
     root_abs: &Path,
-    rows: &Mutex<Vec<FileRow>>,
+    local_rows: &mut Vec<FileRow>,
     scanned: &AtomicUsize,
     errors: &AtomicUsize,
     limit: usize,
@@ -100,9 +113,9 @@ fn record_file_row(
     if is_task_internal_artifact(path) {
         return;
     }
-    let meta = match std::fs::metadata(path) {
-        Ok(m) => m,
-        Err(_) => {
+    let meta = match cached_meta.or_else(|| std::fs::metadata(path).ok()) {
+        Some(m) => m,
+        None => {
             errors.fetch_add(1, Ordering::Relaxed);
             return;
         }
@@ -115,25 +128,24 @@ fn record_file_row(
         scanned.fetch_sub(1, Ordering::Relaxed);
         return;
     }
-    let abs = clean_abs(path);
-    let abs_str = abs.to_string_lossy().to_string();
-    let rel = rel_posix(root_abs, &abs);
+    // `root_abs` is already canonical and `WalkDir` does not follow symlinks,
+    // so stripping verbatim prefix avoids a costly per-file `canonicalize` syscall.
+    let abs_str = crate::file_ops::strip_verbatim(&path.to_string_lossy());
+    let abs = Path::new(&abs_str);
+    let rel = rel_posix(root_abs, abs);
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
     let ext = ext_with_dot(path);
-    let row = FileRow {
+    local_rows.push(FileRow {
         path: abs_str,
         rel,
         name,
         ext,
         size: meta.len() as i64,
         mtime: unix_mtime(&meta),
-    };
-    if let Ok(mut guard) = rows.lock() {
-        guard.push(row);
-    }
+    });
     let count = prev + 1;
     if count.is_multiple_of(shared.progress_every) {
         if let Some(cb) = shared.progress {
@@ -150,7 +162,7 @@ fn record_file_row(
 fn walk_subtree(
     start: &Path,
     root_abs: &Path,
-    rows: &Mutex<Vec<FileRow>>,
+    local_rows: &mut Vec<FileRow>,
     scanned: &AtomicUsize,
     errors: &AtomicUsize,
     limit: usize,
@@ -178,7 +190,8 @@ fn walk_subtree(
                 if ent.file_type().is_dir() {
                     continue;
                 }
-                record_file_row(ent.path(), root_abs, rows, scanned, errors, limit, shared);
+                let meta = ent.metadata().ok();
+                record_file_row(ent.path(), meta, root_abs, local_rows, scanned, errors, limit, shared);
             }
             Err(_) => {
                 errors.fetch_add(1, Ordering::Relaxed);
@@ -189,7 +202,7 @@ fn walk_subtree(
 
 fn walk_root_files(
     root_abs: &Path,
-    rows: &Mutex<Vec<FileRow>>,
+    local_rows: &mut Vec<FileRow>,
     scanned: &AtomicUsize,
     errors: &AtomicUsize,
     limit: usize,
@@ -220,18 +233,19 @@ fn walk_root_files(
         if ft.is_dir() {
             continue;
         }
-        record_file_row(&entry.path(), root_abs, rows, scanned, errors, limit, shared);
+        let meta = entry.metadata().ok();
+        record_file_row(&entry.path(), meta, root_abs, local_rows, scanned, errors, limit, shared);
     }
 }
 
-/// Runs a parallel differential scan of `root` (normally `LOG/<project>`).
-pub fn scan_project(
-    conn: &Connection,
+/// Walks `root` in parallel WITHOUT touching SQLite so callers can avoid
+/// holding a database lock during filesystem I/O.
+pub fn walk_project_files(
     project: &str,
     root: &Path,
     policy: &ResourcePolicy,
     progress: Option<&(dyn Fn(ScanProgress) + Sync)>,
-) -> CoreResult<ScanReport> {
+) -> CoreResult<WalkedProject> {
     let started = Instant::now();
     if !root.is_dir() {
         return Err(CoreError::Other(format!(
@@ -242,7 +256,6 @@ pub fn scan_project(
     let root_canon = clean_abs(root);
     let root_abs = root_canon.clone();
     let root_str = root_abs.to_string_lossy().to_string();
-    let now = now_stamp();
     let limit = policy.scan_limit.max(1);
     let progress_every = policy.progress_every.max(1);
 
@@ -283,8 +296,14 @@ pub fn scan_project(
         progress_every,
     };
     std::thread::scope(|scope| {
-        // Main thread handles root-level files.
-        walk_root_files(&root_abs, &rows, &scanned, &errors, limit, &shared);
+        // Main thread handles root-level files in a local buffer.
+        let mut root_local: Vec<FileRow> = Vec::new();
+        walk_root_files(&root_abs, &mut root_local, &scanned, &errors, limit, &shared);
+        if !root_local.is_empty() {
+            if let Ok(mut guard) = rows.lock() {
+                guard.extend(root_local);
+            }
+        }
 
         for chunk in dirs.chunks(chunk_size) {
             let rows_ref = &rows;
@@ -293,11 +312,17 @@ pub fn scan_project(
             let root_ref = &root_abs;
             let shared_ref = &shared;
             scope.spawn(move || {
+                let mut local_rows: Vec<FileRow> = Vec::new();
                 for dir in chunk {
                     if scanned_ref.load(Ordering::Relaxed) >= limit {
                         break;
                     }
-                    walk_subtree(dir, root_ref, rows_ref, scanned_ref, errors_ref, limit, shared_ref);
+                    walk_subtree(dir, root_ref, &mut local_rows, scanned_ref, errors_ref, limit, shared_ref);
+                }
+                if !local_rows.is_empty() {
+                    if let Ok(mut guard) = rows_ref.lock() {
+                        guard.extend(local_rows);
+                    }
                 }
             });
         }
@@ -308,6 +333,29 @@ pub fn scan_project(
     let error_count = errors.load(Ordering::Relaxed);
     rows.sort_by(|a, b| a.path.cmp(&b.path));
     rows.dedup_by(|a, b| a.path == b.path);
+
+    Ok(WalkedProject {
+        project: project.to_string(),
+        root_str,
+        rows,
+        scanned: scanned_count,
+        errors: error_count,
+        started,
+    })
+}
+
+/// Applies the differential results of [`walk_project_files`] atomically to SQLite.
+pub fn apply_walked_project(conn: &Connection, walked: WalkedProject) -> CoreResult<ScanReport> {
+    let WalkedProject {
+        project,
+        root_str,
+        rows,
+        scanned: scanned_count,
+        errors: error_count,
+        started,
+    } = walked;
+    let project = project.as_str();
+    let now = now_stamp();
 
     // Load previous index rows.
     let mut old_by_path: HashMap<String, (i64, f64)> = HashMap::new();
@@ -334,7 +382,7 @@ pub fn scan_project(
     let first_scan = (scan_state.is_none() && old_by_path.is_empty())
         || scan_state.map(|done| done == 0).unwrap_or(false);
 
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut seen: HashSet<String> = HashSet::with_capacity(rows.len());
     let mut write_rows: Vec<FileRow> = Vec::new();
     let mut changes: Vec<(String, &'static str)> = Vec::new();
     for row in rows {
@@ -355,17 +403,15 @@ pub fn scan_project(
         }
     }
 
-    let indexed_paths: Vec<String> = old_by_path.keys().cloned().collect();
-    let internal: Vec<String> = indexed_paths
-        .iter()
-        .filter(|p| is_task_internal_artifact(Path::new(p)))
-        .cloned()
-        .collect();
-    let missing: Vec<String> = indexed_paths
-        .iter()
-        .filter(|p| !seen.contains(*p) && !internal.contains(p))
-        .cloned()
-        .collect();
+    let mut internal: Vec<String> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    for p in old_by_path.keys() {
+        if is_task_internal_artifact(Path::new(p)) {
+            internal.push(p.clone());
+        } else if !seen.contains(p) {
+            missing.push(p.clone());
+        }
+    }
     let removed: Vec<String> = if error_count == 0 {
         missing
     } else {
@@ -375,6 +421,26 @@ pub fn scan_project(
     let added_count = changes.iter().filter(|(_, k)| *k == "added").count();
     let modified_count = changes.iter().filter(|(_, k)| *k == "modified").count();
     let removed_count = removed.len();
+
+    // Fast path: nothing changed and initial_scan_done is already recorded — skip write transaction.
+    if write_rows.is_empty()
+        && changes.is_empty()
+        && removed.is_empty()
+        && internal.is_empty()
+        && scan_state == Some(1)
+    {
+        return Ok(ScanReport {
+            project: project.to_string(),
+            root: root_str,
+            scanned: scanned_count,
+            added: 0,
+            modified: 0,
+            removed: 0,
+            errors: error_count,
+            first_scan,
+            duration_ms: started.elapsed().as_millis() as u64,
+        });
+    }
 
     // Apply the diff atomically.
     let tx = conn.unchecked_transaction()?;
@@ -456,6 +522,18 @@ pub fn scan_project(
         first_scan,
         duration_ms: started.elapsed().as_millis() as u64,
     })
+}
+
+/// Runs a parallel differential scan of `root` (normally `LOG/<project>`).
+pub fn scan_project(
+    conn: &Connection,
+    project: &str,
+    root: &Path,
+    policy: &ResourcePolicy,
+    progress: Option<&(dyn Fn(ScanProgress) + Sync)>,
+) -> CoreResult<ScanReport> {
+    let walked = walk_project_files(project, root, policy, progress)?;
+    apply_walked_project(conn, walked)
 }
 
 // ---------------------------------------------------------------------------

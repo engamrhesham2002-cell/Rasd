@@ -327,12 +327,10 @@ fn layer_content(
                 height,
                 rotation_deg,
                 text,
+                h_align,
+                v_align,
             } => {
                 if !show_text {
-                    continue;
-                }
-                let visual = shape_arabic_visual(text);
-                if visual.is_empty() {
                     continue;
                 }
                 let size = height * map.scale;
@@ -342,63 +340,101 @@ fn layer_content(
                 let (tx, ty) = map.pt([*x, *y]);
                 let rad = rotation_deg.to_radians();
                 let (c, s) = (rad.cos(), rad.sin());
+                let lines: Vec<&str> = text.split('\n').collect();
+                let n_lines = lines.len().max(1);
+                let cap_h = size * 0.72;
+                let line_h = size * 1.25;
                 // PDF text uses the non-stroking fill color (`rg`), not `RG`.
                 let _ = writeln!(out, "{rgb_s} rg");
-                match face {
-                    Some(f) => {
-                        let mut hex = String::with_capacity(visual.len() * 4);
-                        for &ch in &visual {
-                            let mut gid = f.glyph_id(ch);
-                            if gid == 0 && ch.is_whitespace() {
-                                gid = space_gid;
-                            }
-                            if gid != 0 {
-                                used.entry(gid).or_insert(ch);
-                            }
-                            let _ = write!(hex, "{gid:04X}");
-                        }
-                        let _ = writeln!(
-                            out,
-                            "BT /F1 {} Tf {} {} {} {} {} {} Tm <{hex}> Tj ET",
-                            num(size),
-                            num(c),
-                            num(s),
-                            num(-s),
-                            num(c),
-                            num(tx),
-                            num(ty)
-                        );
+                for (line_idx, line) in lines.iter().enumerate() {
+                    let visual = shape_arabic_visual(line);
+                    if visual.is_empty() {
+                        continue;
                     }
-                    None => {
-                        let mut lit = String::with_capacity(visual.len() + 4);
-                        for &ch in &visual {
-                            let b = match ch as u32 {
-                                0x20..=0x7E => ch as u8,
-                                0xA0..=0xFF => ch as u8,
-                                _ => b'?',
-                            };
-                            match b {
-                                b'(' | b')' | b'\\' => {
-                                    lit.push('\\');
-                                    lit.push(b as char);
+                    let dy_local = match *v_align {
+                        0 => ((n_lines - 1 - line_idx) as f64) * line_h,
+                        1 => size * 0.18 + ((n_lines - 1 - line_idx) as f64) * line_h,
+                        2 => {
+                            -cap_h * 0.5
+                                + ((n_lines - 1) as f64 * 0.5 - line_idx as f64) * line_h
+                        }
+                        3 => -cap_h - (line_idx as f64) * line_h,
+                        _ => ((n_lines - 1 - line_idx) as f64) * line_h,
+                    };
+                    match face {
+                        Some(f) => {
+                            let mut hex = String::with_capacity(visual.len() * 4);
+                            let mut width_1000_sum = 0u64;
+                            for &ch in &visual {
+                                let mut gid = f.glyph_id(ch);
+                                if gid == 0 && ch.is_whitespace() {
+                                    gid = space_gid;
                                 }
-                                _ => lit.push(b as char),
+                                if gid != 0 {
+                                    used.entry(gid).or_insert(ch);
+                                }
+                                width_1000_sum += f.width_1000(gid) as u64;
+                                let _ = write!(hex, "{gid:04X}");
                             }
+                            let line_w = (width_1000_sum as f64 / 1000.0) * size;
+                            let dx_local = match *h_align {
+                                1 => -line_w * 0.5,
+                                2 => -line_w,
+                                _ => 0.0,
+                            };
+                            let px = tx + dx_local * c - dy_local * s;
+                            let py = ty + dx_local * s + dy_local * c;
+                            let _ = writeln!(
+                                out,
+                                "BT /F1 {} Tf {} {} {} {} {} {} Tm <{hex}> Tj ET",
+                                num(size),
+                                num(c),
+                                num(s),
+                                num(-s),
+                                num(c),
+                                num(px),
+                                num(py)
+                            );
                         }
-                        if lit.trim().is_empty() {
-                            continue;
+                        None => {
+                            let mut lit = String::with_capacity(visual.len() + 4);
+                            for &ch in &visual {
+                                let b = match ch as u32 {
+                                    0x20..=0x7E => ch as u8,
+                                    0xA0..=0xFF => ch as u8,
+                                    _ => b'?',
+                                };
+                                match b {
+                                    b'(' | b')' | b'\\' => {
+                                        lit.push('\\');
+                                        lit.push(b as char);
+                                    }
+                                    _ => lit.push(b as char),
+                                }
+                            }
+                            if lit.trim().is_empty() {
+                                continue;
+                            }
+                            let line_w = visual.len() as f64 * size * 0.56;
+                            let dx_local = match *h_align {
+                                1 => -line_w * 0.5,
+                                2 => -line_w,
+                                _ => 0.0,
+                            };
+                            let px = tx + dx_local * c - dy_local * s;
+                            let py = ty + dx_local * s + dy_local * c;
+                            let _ = writeln!(
+                                out,
+                                "BT /F1 {} Tf {} {} {} {} {} {} Tm ({lit}) Tj ET",
+                                num(size),
+                                num(c),
+                                num(s),
+                                num(-s),
+                                num(c),
+                                num(px),
+                                num(py)
+                            );
                         }
-                        let _ = writeln!(
-                            out,
-                            "BT /F1 {} Tf {} {} {} {} {} {} Tm ({lit}) Tj ET",
-                            num(size),
-                            num(c),
-                            num(s),
-                            num(-s),
-                            num(c),
-                            num(tx),
-                            num(ty)
-                        );
                     }
                 }
             }
@@ -584,6 +620,82 @@ fn build_pdf_inner(
     let mask = crate::cad::export::resolve_layer_mask(doc, opts.visible_layers.as_ref());
     let mut used: BTreeMap<u16, char> = BTreeMap::new();
 
+    // Embed visible raster images as PDF /XObject /Image beneath vector layer forms.
+    let space_idx = opts
+        .space
+        .as_deref()
+        .and_then(|s| doc.space_index(s))
+        .unwrap_or(0) as u32;
+    let mut image_refs: Vec<String> = Vec::new();
+    let mut image_draw_ops = String::new();
+    for (img_idx, img) in doc.geom.images.iter().enumerate() {
+        if img.space != space_idx || !mask.get(img.layer as usize).copied().unwrap_or(false) {
+            continue;
+        }
+        if img.bbox[2] < b[0] || img.bbox[0] > b[2] || img.bbox[3] < b[1] || img.bbox[1] > b[3] {
+            continue;
+        }
+        let Ok(decoded) = image::load_from_memory(&img.png_bytes) else {
+            continue;
+        };
+        let rgba = decoded.to_rgba8();
+        let (iw, ih) = (rgba.width(), rgba.height());
+        if iw == 0 || ih == 0 {
+            continue;
+        }
+        let mut rgb_bytes = Vec::with_capacity((iw * ih * 3) as usize);
+        let mut alpha_bytes = Vec::with_capacity((iw * ih) as usize);
+        let mut has_alpha = false;
+        for px in rgba.pixels() {
+            rgb_bytes.push(px[0]);
+            rgb_bytes.push(px[1]);
+            rgb_bytes.push(px[2]);
+            alpha_bytes.push(px[3]);
+            if px[3] < 255 {
+                has_alpha = true;
+            }
+        }
+        let smask_entry = if has_alpha {
+            let smask_dict = format!(
+                "/Type /XObject /Subtype /Image /Width {iw} /Height {ih} /ColorSpace /DeviceGray /BitsPerComponent 8"
+            );
+            let smask_id = builder.add_stream(&smask_dict, &alpha_bytes, true);
+            format!(" /SMask {smask_id} 0 R")
+        } else {
+            String::new()
+        };
+        let img_dict = format!(
+            "/Type /XObject /Subtype /Image /Width {iw} /Height {ih} /ColorSpace /DeviceRGB /BitsPerComponent 8{smask_entry}"
+        );
+        let img_obj_id = builder.add_stream(&img_dict, &rgb_bytes, true);
+        let name = format!("/Im{img_idx}");
+        image_refs.push(format!("{name} {img_obj_id} 0 R"));
+
+        // Map unit image square [0,1]x[0,1] -> PDF page coords (origin, u_vec, v_vec).
+        let p0 = map.pt(img.origin);
+        let pu = map.pt([img.origin[0] + img.u_vec[0], img.origin[1] + img.u_vec[1]]);
+        let pv = map.pt([img.origin[0] + img.v_vec[0], img.origin[1] + img.v_vec[1]]);
+        let _ = writeln!(image_draw_ops, "q");
+        if img.clip_pts.len() >= 3 {
+            for (ci, cp) in img.clip_pts.iter().enumerate() {
+                let pp = map.pt(*cp);
+                let op = if ci == 0 { 'm' } else { 'l' };
+                let _ = writeln!(image_draw_ops, "{} {} {}", num(pp.0), num(pp.1), op);
+            }
+            image_draw_ops.push_str("h W n\n");
+        }
+        let _ = writeln!(
+            image_draw_ops,
+            "{} {} {} {} {} {} cm {name} Do Q",
+            num(pu.0 - p0.0),
+            num(pu.1 - p0.1),
+            num(pv.0 - p0.0),
+            num(pv.1 - p0.1),
+            num(p0.0),
+            num(p0.1)
+        );
+    }
+
     // One Form XObject per visible layer.
     let mut form_refs: Vec<(usize, String)> = Vec::new();
     for (layer_idx, layer_entities) in per_layer.iter().enumerate() {
@@ -623,6 +735,9 @@ fn build_pdf_inner(
     if scene.is_cropped {
         let _ = writeln!(content, "q 0 0 {} {} re W n", num(w_pt), num(h_pt));
     }
+    if !image_draw_ops.is_empty() {
+        content.push_str(&image_draw_ops);
+    }
     for (layer_idx, _) in &form_refs {
         let _ = writeln!(content, "/L{layer_idx} Do");
     }
@@ -631,14 +746,12 @@ fn build_pdf_inner(
     }
     builder.set(content_id, stream_object("", content.as_bytes(), true));
 
-    let xobjects = form_refs
-        .iter()
-        .map(|(_, r)| r.as_str())
-        .collect::<Vec<_>>()
-        .join(" ");
+    let mut all_xobjects: Vec<&str> = image_refs.iter().map(|r| r.as_str()).collect();
+    all_xobjects.extend(form_refs.iter().map(|(_, r)| r.as_str()));
+    let xobjects = all_xobjects.join(" ");
     let page = format!(
         "<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {} {}] \
-         /Resources << /XObject << {xobjects} >> /ProcSet [/PDF /Text] >> \
+         /Resources << /XObject << {xobjects} >> /ProcSet [/PDF /Text /ImageC] >> \
          /Contents {content_id} 0 R >>",
         num(w_pt),
         num(h_pt)

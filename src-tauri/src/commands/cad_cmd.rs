@@ -21,6 +21,12 @@ use rasd_core::cad::model::{
 };
 use rasd_core::cad::osnap::osnap_nearest_point;
 use rasd_core::cad::preview::{describe_load_error, fast_preview, FastPreview};
+use rasd_core::cad::qs::{
+    build_block_schedule, export_qs_schedule, match_drawing_legend, pick_block, select_similar,
+    space_images_dto, BlockScheduleRequest, BlockScheduleResult, CadSpaceImageDto,
+    LegendMatchResult, PickBlockRequest, PickedBlockDto, QsExportRequest, SelectSimilarRequest,
+    SelectSimilarResult,
+};
 use rasd_core::cad::{clear_document_cache, load_document, viewport_buffer, CadError};
 use std::path::Path;
 use std::sync::Arc;
@@ -176,6 +182,73 @@ pub fn cad_osnap(
 ) -> Result<Option<SnapResult>, String> {
     let doc = cad_window::get_doc(&state, &sha1)?;
     Ok(osnap_nearest_point(&doc, &req))
+}
+
+// ---------------------------------------------------------------------------
+// Block QS, Select Similar, Auto-Legend & Space Raster Images
+// ---------------------------------------------------------------------------
+
+#[tauri::command(async)]
+pub fn cad_pick_block(
+    state: State<'_, AppState>,
+    sha1: String,
+    req: PickBlockRequest,
+) -> Result<Option<PickedBlockDto>, String> {
+    let doc = cad_window::get_doc(&state, &sha1)?;
+    Ok(pick_block(&doc, &req))
+}
+
+#[tauri::command(async)]
+pub fn cad_select_similar(
+    state: State<'_, AppState>,
+    sha1: String,
+    req: SelectSimilarRequest,
+) -> Result<SelectSimilarResult, String> {
+    let doc = cad_window::get_doc(&state, &sha1)?;
+    Ok(select_similar(&doc, &req))
+}
+
+#[tauri::command(async)]
+pub fn cad_block_schedule(
+    state: State<'_, AppState>,
+    sha1: String,
+    req: BlockScheduleRequest,
+) -> Result<BlockScheduleResult, String> {
+    let doc = cad_window::get_doc(&state, &sha1)?;
+    Ok(build_block_schedule(&doc, &req))
+}
+
+#[tauri::command(async)]
+pub fn cad_match_legend(
+    state: State<'_, AppState>,
+    sha1: String,
+    visible_layers: Option<Vec<String>>,
+) -> Result<LegendMatchResult, String> {
+    let doc = cad_window::get_doc(&state, &sha1)?;
+    Ok(match_drawing_legend(&doc, visible_layers.as_ref()))
+}
+
+#[tauri::command(async)]
+pub fn cad_export_qs_schedule(
+    state: State<'_, AppState>,
+    sha1: String,
+    req: QsExportRequest,
+) -> Result<CadExportResult, String> {
+    let doc = cad_window::get_doc(&state, &sha1)?;
+    let mut result = export_qs_schedule(&doc, &req, &state.paths).map_err(err_str)?;
+    result.path = cad_window::display_path(Path::new(&result.path));
+    Ok(result)
+}
+
+#[tauri::command(async)]
+pub fn cad_space_images(
+    state: State<'_, AppState>,
+    sha1: String,
+    space: Option<String>,
+    visible_layers: Option<Vec<String>>,
+) -> Result<Vec<CadSpaceImageDto>, String> {
+    let doc = cad_window::get_doc(&state, &sha1)?;
+    Ok(space_images_dto(&doc, space.as_deref(), visible_layers.as_ref()))
 }
 
 // ---------------------------------------------------------------------------
